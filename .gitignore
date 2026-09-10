@@ -1,0 +1,19 @@
+# --- venv ---
+.venv/
+
+# --- Stažená a vygenerovaná data ---
+data/raw/*
+!data/raw/.gitkeep
+data/*.sqlite
+data/*.db
+
+# --- Python ---
+__pycache__/
+*.pyc
+
+# --- Editor a operační systém ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
