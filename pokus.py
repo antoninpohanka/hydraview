@@ -1,32 +1,22 @@
 import requests
 
-URL = "https://opendata.chmi.cz/hydrology/recent/metadata/meta1-20260617.json"
+STANICE = [
+    ("0-203-1-247800", "Odry"),
+    ("0-203-1-252000", "Bartošovice"),
+    ("0-203-1-257000", "Svinov"),
+    ("0-203-1-294000", "Bohumín"),
+]
 
-odpoved = requests.get(URL)
-odpoved.raise_for_status()
-data = odpoved.json()
+ROKY = [1900, 1910, 1920, 1930, 1940, 1950,
+        1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025]
 
-# Informace o souboru samotném – budou se hodit později do auditu stahování
-print("Vytvořeno:", data["datumVytvoreni"])
-print("Verze dat:", data["verzeDat"])
-print()
-
-# O úroveň hlouběji
-vnitrek = data["data"]
-print("Klíče v 'data':", list(vnitrek.keys()))
-print("Typ obsahu:", vnitrek.get("type"))
-print()
-
-# A ještě o úroveň
-jadro = vnitrek["data"]
-print("Klíče v 'data' -> 'data':", list(jadro.keys()))
-print("Header:", jadro["header"])
-print()
-
-# Samotné záznamy
-zaznamy = jadro["values"]
-print("Počet záznamů:", len(zaznamy))
-print("Typ jednoho záznamu:", type(zaznamy[0]))
-print()
-print("První záznam:")
-print(zaznamy[0])
+for obj_id, jmeno in STANICE:
+    nalezeno = []
+    for rok in ROKY:
+        url = f"https://opendata.chmi.cz/hydrology/historical/data/daily/H_{obj_id}_DQ_{rok}.json"
+        try:
+            if requests.head(url, timeout=10).status_code == 200:
+                nalezeno.append(rok)
+        except requests.RequestException:
+            pass
+    print(f"{jmeno:14} {nalezeno}")
