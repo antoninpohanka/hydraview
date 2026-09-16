@@ -1,22 +1,31 @@
 import requests
 
-STANICE = [
-    ("0-203-1-247800", "Odry"),
+STANICE_ODRA = [
+    ("0-203-1-247800", "Odra"),
     ("0-203-1-252000", "Bartošovice"),
     ("0-203-1-257000", "Svinov"),
     ("0-203-1-294000", "Bohumín"),
 ]
 
-ROKY = [1900, 1910, 1920, 1930, 1940, 1950,
-        1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025]
+DATUM = "20260910"
 
-for obj_id, jmeno in STANICE:
-    nalezeno = []
-    for rok in ROKY:
-        url = f"https://opendata.chmi.cz/hydrology/historical/data/daily/H_{obj_id}_DQ_{rok}.json"
-        try:
-            if requests.head(url, timeout=10).status_code == 200:
-                nalezeno.append(rok)
-        except requests.RequestException:
-            pass
-    print(f"{jmeno:14} {nalezeno}")
+for obj_id, jmeno in STANICE_ODRA:
+    url = f"https://opendata.chmi.cz/hydrology/recent/data/{DATUM}_{obj_id}.json"
+
+    try:
+        odpoved = requests.get(url, timeout=30)
+        odpoved.raise_for_status()
+    except requests.RequestException as chyba:
+        print(f"{jmeno}: nepovedlo se stáhnout — {chyba}")
+        continue
+
+    data = odpoved.json()
+    rady = data["objList"][0]["tsList"]
+
+    print(f"{jmeno} ({obj_id}):")
+    for rada in rady:
+        hodnoty = rada["tsData"]
+        prvni = hodnoty[0]["dt"]
+        posledni = hodnoty[-1]["dt"]
+        print(f"{rada['tsConID']:2} [{rada['unit']:5}] {len(hodnoty):4} hodnot   {prvni} → {posledni}")
+    print()
