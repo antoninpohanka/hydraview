@@ -2,10 +2,7 @@
 .venv/
 
 # --- Stažená a vygenerovaná data ---
-data/raw/*
-!data/raw/.gitkeep
-data/*.sqlite
-data/*.db
+data/
 
 # --- Python ---
 __pycache__/
