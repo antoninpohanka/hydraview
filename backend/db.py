@@ -1,20 +1,3 @@
-"""
-db.py -- připojení k databázi a vytvoření tabulek.
-
-Databáze je jeden soubor (SQLite). Tenhle modul umí dvě věci: otevřít
-ho (když neexistuje, vznikne) a postarat se, aby v něm byly tabulky,
-které program potřebuje. Zápis dat dělá load.py, čtení bude dělat API.
-
-Zatím je tu jediná tabulka, observation: jeden řádek = jedna hodnota.
-Tabulky stanic a ukazatelů přibudou v dalších krocích. Databázi jde
-kdykoli smazat a naplnit znovu ze souborů v data/raw, proto se
-nebojíme tabulku později změnit.
-
-Spuštění pro kontrolu (ze složky projektu):
-  python -m backend.db
-Vypíše, kolik řádků v databázi je a jaké řady obsahuje.
-"""
-
 import os        # práce s cestami a složkami
 import sqlite3   # databáze SQLite, součást Pythonu (nic se neinstaluje)
 import sys
@@ -22,26 +5,99 @@ import sys
 # Kde databáze leží. Později se cesta přestěhuje do souboru s nastavením.
 VYCHOZI_DATABAZE = os.path.join("data", "hydro.sqlite")
 
-# Popis tabulky v jazyce SQL.
-#   - Sloupce se jmenují stejně jako klíče záznamů z parseru.
-#   - PRIMARY KEY je čtveřice, která určuje jednu hodnotu. Dva řádky se
-#     stejnou čtveřicí databáze nedovolí, takže totéž měření nejde
-#     uložit dvakrát.
-#   - issued_at je čas vydání předpovědi. U měření je to prázdný text.
-#   - value smí být NULL: hodnota chybí (nula to není).
+# Číslo stavby tabulek. Zvyšuje se pokaždé, když se tabulky změní.
+# Databáze si ho pamatuje, takže program pozná soubor ze starší verze.
+#   0 = úplně první verze: jen observation, i se sloupcem issued_at
+#       (číslo se tehdy ještě nezapisovalo, proto nula)
+#   1 = observation a forecast
+#   2 = navíc indicator, station a station_limit; cizí klíče
+VERZE_STAVBY = 2
+
+# Jména tabulek, na která se smí program ptát, a jejich popis pro výpisy.
+TABULKY = {
+    "indicator": "číselník ukazatelů",
+    "station": "stanice",
+    "station_limit": "limity",
+    "observation": "měření",
+    "forecast": "předpovědi",
+}
+
+# Popis tabulek v jazyce SQL.
+#   - PRIMARY KEY je sloupec nebo skupina sloupců, která určuje jeden
+#     řádek. Dva řádky se stejným klíčem databáze nedovolí, takže tutéž
+#     hodnotu nejde uložit dvakrát.
+#   - NOT NULL u klíče stanice a ukazatele je nutné napsat výslovně: SQLite
+#     by jinak v takovém klíči kvůli staré chybě povolilo prázdnou hodnotu.
+#   - REFERENCES je cizí klíč: hodnota sloupce musí existovat v jiné tabulce.
+#   - Prázdná hodnota (NULL) znamená „údaj chybí“, nula to není.
+#   - source_created: kdy ČHMÚ vytvořilo soubor, ze kterého řádek pochází
+#     (datumVytvoreni). Podle něj zápis pozná, které údaje jsou novější.
 #   - IF NOT EXISTS: když tabulka už existuje, příkaz neudělá nic.
-#   - WITHOUT ROWID: řádky leží seřazené podle klíče a databáze si
-#     k nim nepřidává vlastní skryté číslo řádku.
+#   - WITHOUT ROWID: řádky leží seřazené podle klíče a databáze si k nim
+#     nepřidává vlastní skryté číslo řádku.
+#   - origin_ts je počátek předpovědi: čas její první hodnoty. Všechny
+#     hodnoty jednoho běhu předpovědi ho mají stejný.
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS indicator (
+    tscon_id        TEXT NOT NULL PRIMARY KEY,   -- kód ukazatele: H, Q, H_F, HD, QM …
+    name            TEXT NOT NULL,               -- název: Vodní stav
+    unit_id         TEXT NOT NULL,               -- kód jednotky, jak je v datech: CM
+    unit            TEXT NOT NULL,               -- jednotka k zobrazení: cm
+    source_created  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS station (
+    station_id      TEXT NOT NULL PRIMARY KEY,   -- identifikátor WIGOS: 0-203-1-294000
+    dbc             TEXT NOT NULL,               -- číslo stanice ČHMÚ: 294000
+    name            TEXT NOT NULL,
+    stream          TEXT,                        -- tok; NULL = v katalogu chybí
+    lat             REAL,                        -- zeměpisná šířka (GEOGR1), WGS 84
+    lon             REAL,                        -- zeměpisná délka (GEOGR2), WGS 84
+    spa_typ         TEXT,                        -- SPA se vyhlašují podle H, nebo Q
+    has_forecast    INTEGER,                     -- 1 = ČHMÚ pro stanici vydává předpověď
+    area_km2        REAL,                        -- plocha povodí ke stanici (historická metadata)
+    hlgp4           TEXT,                        -- povodí IV. řádu (historická metadata)
+    chp_2           TEXT,                        -- povodí II. řádu (vymezení); NULL = mimo vymezení
+    source_created  TEXT NOT NULL                -- katalog, ze kterého jsou údaje o stanici
+);
+
+CREATE TABLE IF NOT EXISTS station_limit (
+    station_id      TEXT NOT NULL REFERENCES station (station_id),
+    quantity        TEXT NOT NULL,               -- H = vodní stav, Q = průtok
+    unit_id         TEXT,                        -- CM nebo M3_S
+    dry             REAL,                        -- limit sucha
+    spa1            REAL,                        -- 1. stupeň povodňové aktivity
+    spa2            REAL,
+    spa3            REAL,
+    q50             REAL,                        -- úroveň padesátiletého průtoku (v katalogu SPA4)
+    source_created  TEXT NOT NULL,               -- katalog, ze kterého limity jsou
+    PRIMARY KEY (station_id, quantity)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS observation (
-    station_id  TEXT NOT NULL,
-    tscon_id    TEXT NOT NULL,
-    issued_at   TEXT NOT NULL DEFAULT '',
-    ts          TEXT NOT NULL,
+    station_id  TEXT NOT NULL REFERENCES station (station_id),
+    tscon_id    TEXT NOT NULL REFERENCES indicator (tscon_id),
+    ts          TEXT NOT NULL,                   -- čas měření, UTC
     value       REAL,
-    PRIMARY KEY (station_id, tscon_id, issued_at, ts)
+    PRIMARY KEY (station_id, tscon_id, ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS forecast (
+    station_id  TEXT NOT NULL REFERENCES station (station_id),
+    tscon_id    TEXT NOT NULL REFERENCES indicator (tscon_id),
+    origin_ts   TEXT NOT NULL,                   -- počátek běhu předpovědi
+    ts          TEXT NOT NULL,                   -- čas, pro který hodnota platí
+    value       REAL,
+    PRIMARY KEY (station_id, tscon_id, origin_ts, ts)
 ) WITHOUT ROWID;
 """
+
+
+class StaraDatabaze(Exception):
+    """
+    Soubor databáze má jinou stavbu tabulek, než jakou čeká tato verze
+    programu. Řešení je soubor smazat a naplnit databázi znovu.
+    """
 
 
 def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
@@ -49,25 +105,86 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
     Otevře databázi a vrátí spojení na ni. Tabulky založí, pokud chybí.
 
     Dá se volat opakovaně: existující databázi jen otevře a data v ní
-    nechá být. Zvláštní cesta ":memory:" vytvoří databázi jen v paměti,
-    což se hodí v testech (po skončení testu po ní nic nezůstane).
-    Spojení je potřeba po práci zavřít metodou close().
+    nechá být. Když soubor pochází ze starší verze programu (jiná stavba
+    tabulek), skončí chybou StaraDatabaze a na soubor nesáhne.
+
+    Zvláštní cesta ":memory:" vytvoří databázi jen v paměti, což se hodí
+    v testech. Spojení je potřeba po práci zavřít metodou close().
     """
     slozka = os.path.dirname(cesta)            # "data/hydro.sqlite" -> "data"
     if slozka:                                 # u ":memory:" žádná složka není
         os.makedirs(slozka, exist_ok=True)     # když složka chybí, vytvoř ji
+
     spojeni = sqlite3.connect(cesta)           # když soubor neexistuje, vznikne prázdný
-    spojeni.executescript(SCHEMA)              # založí tabulky, které ještě nejsou
+    try:
+        # SQLite cizí klíče kvůli zpětné kompatibilitě sama nehlídá.
+        # Hlídání se zapíná pro každé spojení zvlášť, proto hned tady.
+        spojeni.execute("PRAGMA foreign_keys = ON")
+
+        # PRAGMA user_version je číslo, které si SQLite nese v souboru databáze.
+        # U nové databáze je 0, my do něj ukládáme VERZE_STAVBY.
+        verze = spojeni.execute("PRAGMA user_version").fetchone()[0]
+        # sqlite_master je seznam všeho, co v databázi je; ptáme se, kolik je tam tabulek
+        pocet_tabulek = spojeni.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+
+        if pocet_tabulek > 0 and verze != VERZE_STAVBY:
+            raise StaraDatabaze(
+                f"{cesta}: databáze má stavbu verze {verze}, program čeká verzi {VERZE_STAVBY}. "
+                "Smaž ten soubor a naplň databázi znovu ze stažených souborů.")
+
+        spojeni.executescript(SCHEMA)                               # založí tabulky, které ještě nejsou
+        spojeni.execute(f"PRAGMA user_version = {VERZE_STAVBY}")    # zapíše číslo stavby do souboru
+    except Exception:
+        spojeni.close()                        # při jakékoli chybě po sobě spojení zavřít
+        raise                                  # a chybu poslat dál beze změny
     return spojeni
+
+
+def pocet_radku(spojeni: sqlite3.Connection, tabulka: str = "observation") -> int:
+    """
+    Vrátí počet řádků v tabulce.
+
+    Jméno tabulky nejde do SQL dosadit bezpečným způsobem jako hodnotu,
+    musí se vložit do textu příkazu. Proto smí být jen jedno z TABULKY:
+    do příkazu SQL se nikdy nevkládá text, který jsme si neověřili.
+    """
+    if tabulka not in TABULKY:
+        raise ValueError(f"neznámá tabulka: {tabulka}")
+    # fetchone vrátí jeden řádek výsledku jako n-tici, tady (počet,); [0] z ní vezme to číslo
+    return spojeni.execute(f"SELECT COUNT(*) FROM {tabulka}").fetchone()[0]
+
+
+def pocty(spojeni: sqlite3.Connection) -> dict:
+    """Vrátí počty řádků všech tabulek: {"indicator": 21, "station": 545, …}."""
+    return {tabulka: pocet_radku(spojeni, tabulka) for tabulka in TABULKY}
+
+
+def prehled_stanic(spojeni: sqlite3.Connection) -> tuple:
+    """
+    Vrátí trojici: počet stanic, datum nejnovějšího katalogu a seznam
+    dvojic (povodí II. řádu, počet stanic) pro stanice, které ho mají
+    určené vymezením.
+    """
+    pocet, nejnovejsi = spojeni.execute(
+        "SELECT COUNT(*), MAX(source_created) FROM station").fetchone()   # n-tice se rozbalí do dvou proměnných
+    povodi = spojeni.execute("""
+        SELECT chp_2, COUNT(*)
+        FROM station
+        WHERE chp_2 IS NOT NULL           -- jen stanice s určeným povodím
+        GROUP BY chp_2
+        ORDER BY chp_2
+    """).fetchall()
+    return pocet, nejnovejsi, povodi
 
 
 def prehled(spojeni: sqlite3.Connection) -> list[tuple]:
     """
-    Vrátí pro každou řadu v databázi šestici: stanice, ukazatel,
-    počet hodnot, počet chybějících, první čas, poslední čas.
+    Vrátí pro každou řadu měření šestici: stanice, ukazatel, počet
+    hodnot, počet chybějících, první čas, poslední čas.
 
-    Tohle je první ukázka toho, proč databázi máme: souhrn si spočítá
-    sama jedním dotazem, nemusíme procházet záznamy v Pythonu.
+    Ukázka toho, proč databázi máme: souhrn si spočítá sama jedním
+    dotazem, nemusíme procházet záznamy v Pythonu.
     """
     dotaz = """
         SELECT station_id, tscon_id,
@@ -81,24 +198,57 @@ def prehled(spojeni: sqlite3.Connection) -> list[tuple]:
     return spojeni.execute(dotaz).fetchall()   # fetchall = všechny řádky výsledku jako seznam
 
 
-def pocet_radku(spojeni: sqlite3.Connection) -> int:
-    """Vrátí počet řádků v tabulce observation."""
-    # fetchone vrátí jeden řádek výsledku jako n-tici, tady (počet,); [0] z ní vezme to číslo
-    return spojeni.execute("SELECT COUNT(*) FROM observation").fetchone()[0]
+def prehled_predpovedi(spojeni: sqlite3.Connection) -> list[tuple]:
+    """
+    Vrátí pro každou předpovědní řadu šestici: stanice, ukazatel, počet
+    běhů předpovědi, počet hodnot, nejstarší počátek, nejnovější počátek.
+    """
+    dotaz = """
+        SELECT station_id, tscon_id,
+               COUNT(DISTINCT origin_ts),      -- kolik různých počátků = kolik běhů předpovědi
+               COUNT(*),
+               MIN(origin_ts), MAX(origin_ts)
+        FROM forecast
+        GROUP BY station_id, tscon_id
+        ORDER BY station_id, tscon_id
+    """
+    return spojeni.execute(dotaz).fetchall()
 
 
 def main(cesta: str = VYCHOZI_DATABAZE) -> int:
-    """Vypíše obsah databáze po řadách. Slouží ke kontrole očima."""
-    spojeni = pripoj(cesta)
+    """Vypíše obsah databáze: ukazatele, stanice, limity a řady hodnot. Slouží ke kontrole očima."""
     try:
-        radky = prehled(spojeni)
-        celkem = pocet_radku(spojeni)
+        spojeni = pripoj(cesta)
+    except (sqlite3.Error, StaraDatabaze) as chyba:
+        print(f"CHYBA: {chyba}")
+        return 1
+    try:
+        pocet = pocty(spojeni)
+        stanic, nejnovejsi, povodi = prehled_stanic(spojeni)
+        mereni = prehled(spojeni)
+        predpovedi = prehled_predpovedi(spojeni)
     finally:
         spojeni.close()                        # zavřít spojení i tehdy, když dotaz skončí chybou
 
-    print(f"{cesta}: řádků v tabulce observation: {celkem}")
-    for stanice, ukazatel, pocet, chybi, od, do in radky:   # každá šestice se rozbalí do proměnných
-        print(f"  {stanice} {ukazatel}: hodnot: {pocet}, chybějících: {chybi}, od {od} do {do}")
+    print(cesta)
+    print(f"číselník ukazatelů (tabulka indicator), ukazatelů: {pocet['indicator']}")
+    if stanic == 0:
+        print("stanice (tabulka station), stanic: 0 (načti katalog stanic)")
+    else:
+        print(f"stanice (tabulka station), stanic: {stanic}, nejnovější katalog: {nejnovejsi}")
+    if povodi:
+        rozpis = ", ".join(f"{chp}: {n}" for chp, n in povodi)    # [("2-01", 12), …] -> "2-01: 12, …"
+        print(f"  povodí II. řádu: {rozpis} (celkem {sum(n for _, n in povodi)})")
+    else:
+        print("  povodí II. řádu: zatím neurčeno (načti vymezení povodí)")
+    print(f"limity (tabulka station_limit), řádků: {pocet['station_limit']}")
+    print(f"měření (tabulka observation), řádků: {pocet['observation']}")
+    for stanice, ukazatel, n, chybi, od, do in mereni:     # každá šestice se rozbalí do proměnných
+        print(f"  {stanice} {ukazatel}: hodnot: {n}, chybějících: {chybi}, od {od} do {do}")
+    print(f"předpovědi (tabulka forecast), řádků: {pocet['forecast']}")
+    for stanice, ukazatel, behy, n, prvni, posledni in predpovedi:
+        print(f"  {stanice} {ukazatel}: běhů: {behy}, hodnot: {n}, "
+              f"počátky od {prvni} do {posledni}")
     return 0
 
 

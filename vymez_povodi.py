@@ -35,8 +35,8 @@ from shapely.geometry import Point # jeden bod v rovině
 
 # Katalog stanic: /hydrology/recent/metadata/meta1-<RRRRMMDD>.json
 # (meta2 je číselník veličin — pro vymezení ho nepotřebujeme)
-KATALOG = Path("data/meta1.json")
-ROZVODNICE = Path("data/povodi.geojson")   # vrstva rozvodnic z opendat ČHMÚ
+KATALOG = Path("data-input/meta1.json")
+ROZVODNICE = Path("data/rozvodnice.geojson")   # vrstva rozvodnic z opendat ČHMÚ
 VYSTUP = Path("data/stanice_povodi_odry.csv")
 VYSTUP_XLSX = Path("data/stanice_povodi_odry.xlsx")
 
