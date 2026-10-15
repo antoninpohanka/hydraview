@@ -4,6 +4,7 @@
 # --- Stažená a vygenerovaná data ---
 data/
 data/hydro.sqlite
+data-zkouska/
 
 # --- Python ---
 __pycache__/

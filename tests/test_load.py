@@ -473,7 +473,8 @@ class TestStaniceALimity(TestSDatabaziVPameti):
 class TestStavbaDatabaze(unittest.TestCase):
 
     def setUp(self):
-        slozka = tempfile.TemporaryDirectory()
+        # ignore_cleanup_errors: na Windows může soubor chvíli držet antivirus
+        slozka = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(slozka.cleanup)                           # po testu dočasnou složku smazat
         self.slozka = slozka.name
         self.databaze = os.path.join(self.slozka, "nova", "hydro.sqlite")   # složka "nova" zatím neexistuje
@@ -497,6 +498,35 @@ class TestStavbaDatabaze(unittest.TestCase):
     def test_databaze_vznikne_i_se_slozkou(self):
         db.pripoj(self.databaze).close()
         self.assertTrue(os.path.isfile(self.databaze))
+
+    def test_rezim_wal(self):
+        # Čtení a zápis se navzájem neblokují (režim WAL), databáze si režim pamatuje.
+        db.pripoj(self.databaze).close()
+        spojeni = sqlite3.connect(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_ctenar_neblokuje_otevreni_ani_zapis(self):
+        prvni = db.pripoj(self.databaze)
+        load.zapis_ciselniku(prvni, rozeber_metadata(vzorek_ciselnik()))
+        prvni.close()
+        ctenar = sqlite3.connect(self.databaze)
+        self.addCleanup(ctenar.close)
+        ctenar.execute("BEGIN")
+        ctenar.execute("SELECT * FROM indicator").fetchone()      # rozečtený výsledek drží čtení otevřené
+        spojeni = db.pripoj(self.databaze)                        # otevření nic nezapisuje, nečeká
+        self.addCleanup(spojeni.close)
+        load.zapis_ciselniku(spojeni, rozeber_metadata(vzorek_ciselnik_historical()))   # zápis také projde
+        self.assertEqual(db.pocty(spojeni)["indicator"], 11)
+
+    def test_otevreni_databazi_nezmeni(self):
+        # Otevření existující databáze do ní nic nezapisuje (třeba přehled python -m backend.db).
+        db.pripoj(self.databaze).close()
+        with open(self.databaze, "rb") as soubor:
+            pred = soubor.read()
+        db.pripoj(self.databaze).close()
+        with open(self.databaze, "rb") as soubor:
+            self.assertEqual(soubor.read(), pred)
 
     def test_nova_databaze_si_pamatuje_cislo_stavby(self):
         db.pripoj(self.databaze).close()
@@ -565,7 +595,7 @@ class TestStavbaDatabaze(unittest.TestCase):
 class TestPrikazovaRadka(unittest.TestCase):
 
     def setUp(self):
-        slozka = tempfile.TemporaryDirectory()
+        slozka = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)   # viz TestStavbaDatabaze
         self.addCleanup(slozka.cleanup)
         self.slozka = slozka.name
         self.databaze = os.path.join(self.slozka, "hydro.sqlite")

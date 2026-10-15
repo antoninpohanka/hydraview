@@ -1,3 +1,44 @@
+"""
+db.py -- připojení k databázi a stavba tabulek.
+
+Databáze je jeden soubor (SQLite). Tenhle modul umí tři věci: otevřít
+ho (když neexistuje, vznikne), postarat se, aby v něm byly tabulky,
+které program potřebuje, a vypsat přehled obsahu. Zápis dat dělá
+load.py, čtení bude dělat API.
+
+Tabulky:
+
+  indicator      číselník ukazatelů ČHMÚ: kód, název a jednotka (z meta2)
+  station        stanice: číslo, jméno, tok, souřadnice, podle čeho se
+                 vyhlašují SPA a zda má předpověď (z katalogu meta1);
+                 plocha povodí a povodí IV. řádu (z historických metadat);
+                 povodí II. řádu (z našeho vymezení povodí)
+  station_limit  limity stanice: sucho, 1. až 3. SPA a úroveň padesátiletého
+                 průtoku, zvlášť pro vodní stav (H) a pro průtok (Q)
+  observation    měření. Hodnotu určuje stanice, ukazatel a čas.
+  forecast       předpovědi ČHMÚ. Hodnotu určuje stanice, ukazatel,
+                 POČÁTEK PŘEDPOVĚDI a čas, pro který hodnota platí.
+
+Jak spolu tabulky souvisí: měření, předpovědi a limity patří ke
+stanici, měření a předpovědi navíc k ukazateli z číselníku. Tyhle
+odkazy (cizí klíče, FOREIGN KEY) databáze hlídá: nedovolí uložit
+hodnotu stanice, kterou nezná, ani ukazatele, který v číselníku není.
+Proto se do prázdné databáze musí nejdřív načíst číselník a katalog
+stanic a teprve potom data.
+
+Proč mají předpovědi vlastní tabulku a o jeden údaj v klíči víc:
+předpověď se vydává každý den znovu a běhy se překrývají, takže pro
+tutéž hodinu existuje několik různých předpovězených hodnot. Bez
+počátku v klíči by se navzájem přepisovaly. Vlastní tabulka navíc
+zaručuje, že se předpověď nikdy nepřimíchá mezi naměřené hodnoty.
+
+Databázi jde kdykoli smazat a naplnit znovu ze stažených souborů.
+
+Spuštění pro kontrolu (ze složky projektu):
+  python -m backend.db
+Vypíše, co v databázi je: ukazatele, stanice, limity a řady hodnot.
+"""
+
 import os        # práce s cestami a složkami
 import sqlite3   # databáze SQLite, součást Pythonu (nic se neinstaluje)
 import sys
@@ -115,7 +156,9 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
     if slozka:                                 # u ":memory:" žádná složka není
         os.makedirs(slozka, exist_ok=True)     # když složka chybí, vytvoř ji
 
-    spojeni = sqlite3.connect(cesta)           # když soubor neexistuje, vznikne prázdný
+    # timeout: když do databáze právě zapisuje jiný program, počkat na něj až 30 s,
+    # než to vzdát (bez něj by se čekalo jen 5 s)
+    spojeni = sqlite3.connect(cesta, timeout=30)   # když soubor neexistuje, vznikne prázdný
     try:
         # SQLite cizí klíče kvůli zpětné kompatibilitě sama nehlídá.
         # Hlídání se zapíná pro každé spojení zvlášť, proto hned tady.
@@ -133,8 +176,18 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
                 f"{cesta}: databáze má stavbu verze {verze}, program čeká verzi {VERZE_STAVBY}. "
                 "Smaž ten soubor a naplň databázi znovu ze stažených souborů.")
 
+        if cesta != ":memory:":
+            # Režim WAL: čtení (přehled, notebook, později API) a zápis (stahování)
+            # se navzájem neblokují. Bez něj by čtenář s rozečteným výsledkem
+            # zastavil zápis. Databáze si režim pamatuje. Za běhu programu proto
+            # vedle hydro.sqlite leží ještě hydro.sqlite-wal a hydro.sqlite-shm;
+            # když se poslední spojení zavře, zmizí.
+            spojeni.execute("PRAGMA journal_mode = WAL")
         spojeni.executescript(SCHEMA)                               # založí tabulky, které ještě nejsou
-        spojeni.execute(f"PRAGMA user_version = {VERZE_STAVBY}")    # zapíše číslo stavby do souboru
+        if verze != VERZE_STAVBY:
+            # Číslo stavby se zapisuje jen u nové databáze. Zbytečný zápis
+            # při každém otevření by musel čekat na ostatní programy.
+            spojeni.execute(f"PRAGMA user_version = {VERZE_STAVBY}")
     except Exception:
         spojeni.close()                        # při jakékoli chybě po sobě spojení zavřít
         raise                                  # a chybu poslat dál beze změny
