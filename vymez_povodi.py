@@ -1,21 +1,3 @@
-"""
-Vymezení české části povodí Odry — které stanice ČHMÚ do něj patří.
-
-Spouští se RUČNĚ a JEDNOU. Výstupem je CSV pro další zpracování a XLSX
-pro čtení, ze kterých se pak plní sloupec `sub_basin` v databázi.
-
-Metoda: prostorový průnik (point-in-polygon). Bod = souřadnice stanice,
-polygon = rozvodnice povodí od ČHMÚ. Stanice patří do povodí, pokud její
-bod leží uvnitř polygonu.
-
-Použití:
-    python vymez_povodi.py --inspect          <- první krok, jen se rozkouká
-    python vymez_povodi.py                    <- ostrý běh
-
-Závislosti:
-    pip install geopandas pyogrio openpyxl
-"""
-
 # Umožňuje psát typy jako `list[str]` a `str | None` i ve starších Pythonech
 # (3.7–3.9). Musí být úplně první příkaz souboru, hned za docstringem.
 from __future__ import annotations
@@ -48,13 +30,6 @@ SLOUPEC_CHP = None
 PREFIX_ODRA = "2"
 
 SLOUPEC_NAZEV_POVODI = "naz_pov"
-SLOUPEC_CHP2 = "chp_2"
-DILCI_POVODI = {
-    "2-01": "horni-odra",                    # Odra po Opavu
-    "2-02": "horni-odra",                    # Opava a Odra od Opavy po Ostravici
-    "2-03": "horni-odra",                    # Ostravice a Odra po Olši a Olše
-    "2-04": "luzicka-nisa-a-polske-pritoky", # Nisa a polské přítoky Odry v ČR
-}
 
 # Očekávaný řád velikosti výsledku — slouží jen ke kontrole, že výpočet
 # neselhal tiše. Katalog má 545 stanic pro celou ČR, povodí Odry je zhruba
@@ -83,7 +58,6 @@ HLAVICKY_XLSX = {
     "SPA3Q": "SPA 3 [m3/s]",
     "ISFORECAST": "Předpověď",
     "naz_pov": "Povodí II. řádu",
-    "sub_basin": "Dílčí povodí",
 }
 
 
@@ -438,22 +412,6 @@ def main() -> int:
     if not (OCEKAVANO_MIN <= pocet <= OCEKAVANO_MAX):
         print(f"!! Počet je mimo očekávaný rozsah {OCEKAVANO_MIN}–{OCEKAVANO_MAX}.")
         print("   Nemusí to být chyba, ale podívej se na výsledek na mapě.")
-
-    # --- Odvození dílčího povodí ---------------------------------------------
-    # Podmínka `in vysledek.columns` je pojistka: kdyby sloupec chyběl,
-    # přístup k němu by skript shodil.
-    if SLOUPEC_CHP2 in vysledek.columns:
-        vysledek["sub_basin"] = (          # přiřazení do neexistujícího sloupce ho vytvoří
-            vysledek[SLOUPEC_CHP2]
-            .map(DILCI_POVODI)             # překlad podle slovníku: "2-01" -> "horni-odra"
-            .fillna("?")                   # co se přeložit nedalo, dostane otazník
-        )
-        print("\nRozdělení podle dílčího povodí:")
-        # value_counts() spočítá, kolikrát se která hodnota vyskytla.
-        print(vysledek["sub_basin"].value_counts().to_string())
-
-        if (vysledek["sub_basin"] == "?").any():
-            print("!! Některé polygony mají kód mimo DILCI_POVODI — doplň mapování.")
 
     if SLOUPEC_NAZEV_POVODI in vysledek.columns:
         print("\nRozdělení podle povodí II. řádu:")
