@@ -1,0 +1,5 @@
+geopandas
+pyogrio
+openpyxl
+fastapi
+uvicorn
