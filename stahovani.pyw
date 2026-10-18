@@ -1,39 +1,28 @@
-r"""
-stahovani.pyw -- spouštěč stahování pro Plánovač úloh ve Windows.
-
-Dělá totéž co příkaz  python -m backend.pipeline.run  napsaný ve složce
-projektu. Zvláštní soubor je potřeba ze tří důvodů:
-
-  1. Plánovač úloh spouští programy ve složce C:\Windows\System32. Tam by
-     program nenašel složku data (cesty k datům jsou relativní, vůči složce,
-     ve které program běží). Spouštěč se proto nejdřív přesune do složky
-     projektu, té, ve které sám leží. Balíček backend Python najde i bez
-     toho: složku spuštěného souboru prohledává vždy.
-  2. Přípona .pyw: když ho spustí pythonw.exe, neotevře se černé okno
-     terminálu. Stahování tak každou hodinu nevyskočí přes rozdělanou
-     práci. Co se dělo, je v logu data\logs\stahovani-RRRR-MM.log.
-  3. Bez okna terminálu by se ztratila chyba, která nastane dřív, než
-     program otevře svůj log (třeba chybějící soubor programu). Takovou
-     chybu spouštěč zapíše do data\logs\spoustec-chyby.log. Ten soubor
-     vznikne, jen když se něco takového stane.
-
-Volby se předávají dál, třeba:  pythonw.exe stahovani.pyw --historie
-"""
+# Spouštěč stahování pro Plánovač úloh ve Windows. Dělá totéž co
+# "python -m backend.pipeline.run" ve složce projektu; volby předává dál
+# (pythonw.exe stahovani.pyw --historie).
+#
+# Proč zvláštní soubor:
+#  - Plánovač spouští programy v C:\Windows\System32, kde by program nenašel
+#    složku data (cesty jsou relativní). Spouštěč se proto nejdřív přesune
+#    do složky, ve které sám leží.
+#  - Přes pythonw.exe se neotevře okno terminálu. Co se dělo, je v logu
+#    data\logs\stahovani-RRRR-MM.log.
+#  - Bez terminálu by se ztratila chyba, která nastane dřív, než program
+#    otevře svůj log. Ta jde do data\logs\spoustec-chyby.log (soubor vznikne,
+#    jen když k tomu dojde).
 
 import os
-import runpy     # spustí modul tak, jako by byl spuštěný přes "python -m"
+import runpy
 import sys
 from datetime import datetime
 
-KOREN = os.path.dirname(os.path.abspath(__file__))   # složka, ve které tenhle soubor leží
+KOREN = os.path.dirname(os.path.abspath(__file__))
 
 
 class ChybovyLog:
-    """
-    Náhrada za chybový výstup (sys.stderr), který pythonw.exe nemá. Umí jen
-    to, co Python u chybového výstupu používá: write a flush. Soubor otevře
-    až při prvním zápisu a nahoru napíše čas.
-    """
+    # Náhrada sys.stderr, který pythonw.exe nemá. Python u něj používá jen write
+    # a flush. Soubor se otevře až při prvním zápisu.
 
     def __init__(self, cesta):
         self.cesta = cesta
@@ -53,7 +42,7 @@ class ChybovyLog:
             self.soubor.flush()
 
 
-if sys.stderr is None:                                # spuštěno přes pythonw.exe: terminál není
+if sys.stderr is None:                                # pythonw.exe: terminál není
     sys.stderr = ChybovyLog(os.path.join(KOREN, "data", "logs", "spoustec-chyby.log"))
-os.chdir(KOREN)                                       # relativní cesty (data\...) teď vedou do projektu
+os.chdir(KOREN)
 runpy.run_module("backend.pipeline.run", run_name="__main__", alter_sys=True)

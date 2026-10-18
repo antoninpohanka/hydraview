@@ -1,73 +1,39 @@
-"""
-run.py -- jedno kolo stahování: stáhne ze serveru ČHMÚ, co je nového,
-a hned to zapíše do databáze.
+# Jedno kolo stahování: stáhne ze serveru ČHMÚ, co je nového, a hned to zapíše do databáze.
+# Stahuje fetch.py, čte parse.py, zapisuje load.py; tady se jen rozhoduje, co a v jakém pořadí.
+#
+# Spuštění (ze složky projektu):
+#   python -m backend.pipeline.run                 běžné kolo
+#   python -m backend.pipeline.run --historie      navíc sekce historical
+#   python -m backend.pipeline.run --od 2026-01-01 projít recent od zadaného dne
+#   python -m backend.pipeline.run --zkouska       zkušební kolo do složky data-zkouska
+# Plánovač úloh ve Windows ho spouští přes stahovani.pyw.
+# Návratový kód: 0 = vše v pořádku, 1 = něco se nepodařilo, 2 = kolo nemohlo začít
+# (už běží jiné, stará nebo smazaná databáze, žádné stanice).
+#
+# Kolo: 1. metadata (katalog a číselník, jen když má být venku nový; s --historie i historická),
+# 2. seznam stanic z databáze (83 z vymezení), 3. now každé stanice, 4. recent (viz krok_recent),
+# 5. historical (jen s --historie).
+#
+# Každý stažený soubor se hned zapíše do databáze a pod svým jménem se na disk uloží, až když
+# zápis projde (fetch.stahni). Co je na disku, je tedy i v databázi; co se nepovedlo, na disku
+# není a příští kolo to zkusí znovu.
+#
+# Kopie souborů now s každým během předpovědi jdou do raw/now/predpovedi: ranní běh v pracovní
+# den je jen v now, recent ho nemá (nález B6), a databáze musí jít kdykoli postavit znovu ze souborů.
+#
+# Složka dat (u zkoušky data-zkouska):
+#   metadata/meta1-RRRRMMDD.json, meta2-RRRRMMDD.json    denní katalog a číselník
+#   metadata/historical/meta1.json, meta2.json             historická metadata
+#   raw/now/<objID>.json                                   poslední stažený now
+#   raw/now/predpovedi/<počátek>_<objID>.json              now s každým během předpovědi
+#   raw/recent/RRRR-MM/RRRRMMDD_<objID>.json
+#   raw/historical/<sada>/H_<objID>_<KÓD>_<RRRR>.json
+#   hydro.sqlite                                           databáze
+#   stav-stahovani.txt                                     stav recent (JSON; .txt, aby ho load.py nebral jako data)
+#   logs/stahovani-RRRR-MM.log                             log, jeden soubor na měsíc
+#   stahovani.lock                                         zámek proti dvěma kolům najednou
 
-Místo v programu:  stažení (fetch.py) -> parser (parse.py) -> zápis (load.py) -> databáze
-
-run.py je dirigent. Rozhoduje, co se stahuje a v jakém pořadí; samotnou
-práci dělají ostatní moduly. Kolo má pět kroků:
-
-  1. metadata: nejnovější katalog stanic a číselník ukazatelů (vycházejí
-     jednou denně, takže se stahují, jen když je venku nový), s volbou
-     --historie navíc historická metadata,
-  2. seznam stanic: stanice, které mají v databázi povodí II. řádu, tedy
-     našich 83 z vymezení (když vymezení v databázi ještě není, načte se
-     ze souboru data/stanice_povodi_odry.csv),
-  3. now: aktuální soubor každé stanice, v každém kole,
-  4. recent: dny, které ještě nejsou prošlé, a soubory, které se dřív
-     nepovedly (podrobně u funkce krok_recent),
-  5. historical: roky ze sekce historical, jen s volbou --historie.
-
-Každý stažený soubor se hned zapíše do databáze. Pod svým jménem se na
-disk uloží, až když se zápis povede (fetch.stahni). Když se nepovede,
-soubor na disku nebude a příští kolo ho stáhne a zkusí to znovu. Tak se
-nemůže stát, že by soubor ležel na disku a v databázi chyběl.
-
-Nepovedený soubor je jedno ze dvou (podrobně u třídy Prubeh):
-  - CHYBA: odpověď se souborem nepřišla (spojení, vypršený čas, chyba
-    nebo přetížení serveru), nebo nejde zapisovat do databáze. To se týká
-    všech souborů, proto po NEPOVEDLO_ZA_SEBOU takových chybách za sebou
-    kolo skončí.
-  - VADNÝ: server odpověděl, ale soubor nejde použít (třeba 403, obsah,
-    který není JSON, neznámý ukazatel). To se týká jen toho souboru.
-Nepovedený soubor recent se zkouší znovu v dalších kolech; když se
-nepovede ani v CEKAT_NA_OPRAVU různých dnech, program to vzdá a v logu
-nechá návod, jak ho dostahovat později.
-
-Proč se now archivuje: ranní běh předpovědi v pracovní den je jen v souboru
-now, soubor recent ho nemá (nález B6). Databáze ho uloží, ale aby šla
-kdykoli postavit znovu ze stažených souborů, schová se kopie souboru now
-s každým během předpovědi do raw/now/predpovedi. Ze stejného důvodu se
-now stahuje znovu i uprostřed dlouhého kola (první stažení celého roku,
-historie), vždy po NOW_ZNOVU_PO sekundách.
-
-Kam se co ukládá (pod složkou data, u zkušebního provozu data-zkouska):
-  metadata/meta1-RRRRMMDD.json            denní katalog stanic
-  metadata/meta2-RRRRMMDD.json            denní číselník ukazatelů
-  metadata/historical/meta1.json, meta2.json   historická metadata
-  raw/now/<objID>.json                    naposledy stažený soubor now
-  raw/now/predpovedi/<počátek>_<objID>.json    soubor now s každým během předpovědi
-  raw/recent/RRRR-MM/RRRRMMDD_<objID>.json     dny ze sekce recent
-  raw/historical/<sada>/H_<objID>_<KÓD>_<RRRR>.json   roky ze sekce historical
-  hydro.sqlite                            databáze
-  stav-stahovani.txt                      do kterého dne je recent prošlý a které
-                                          jeho soubory se mají zkusit znovu (zapsané
-                                          jako JSON; přípona .txt, aby ho load.py
-                                          při plnění databáze ze složky nebral jako data)
-  logs/stahovani-RRRR-MM.log              záznam o každém kole, jeden soubor na měsíc
-  stahovani.lock                          zámek proti dvěma kolům najednou (viz třída Zamek)
-
-Spuštění (ze složky projektu):
-  python -m backend.pipeline.run                 běžné kolo, ostrý provoz
-  python -m backend.pipeline.run --historie      navíc historická data
-  python -m backend.pipeline.run --od 2026-01-01 projít recent od zadaného dne
-  python -m backend.pipeline.run --zkouska       zkušební provoz do složky data-zkouska
-Plánovač úloh ve Windows ho spouští přes soubor stahovani.pyw.
-Návratový kód: 0 = vše v pořádku, 1 = něco se nepodařilo, 2 = kolo
-nemohlo začít (už běží jiné, stará nebo smazaná databáze, žádné stanice).
-"""
-
-import argparse        # volby z příkazové řádky (--zkouska, --od …)
+import argparse
 import json
 import logging
 import os
@@ -83,68 +49,47 @@ from backend.pipeline import fetch, load, parse
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Nastavení
-# ---------------------------------------------------------------------------
-
-SLOZKA_DAT = "data"               # ostrý provoz
-SLOZKA_ZKOUSKY = "data-zkouska"   # zkušební provoz (--zkouska)
+SLOZKA_DAT = "data"
+SLOZKA_ZKOUSKY = "data-zkouska"
 VYMEZENI = "stanice_povodi_odry.csv"   # výsledek vymez_povodi.py, leží ve složce dat
 
-# Které sady ze sekce historical se stahují s volbou --historie. Pro statistiku
-# v semestrální práci stačí denní a měsíční. Další sady (stačí dopsat jméno):
-#   "hourly"        hodinové průměry stavu a průtoku (HH, QH), velké soubory
-#   "monthly_max"   měsíční maxima průtoku (QK)
-#   "natural"       přirozené měsíční průtoky (QNEX, QNEY)
-#   "flowmeter"     přímá měření průtoku (QC)
-#   "measured_water_level", "measured_temperature"   okamžité hodnoty (HC, TO)
-#   "morning_water_level", "morning_temperature"     hodnoty v 7:00 (HR, TR)
+# Sady ze sekce historical pro --historie. Na statistiku v semestrálce stačí denní a měsíční.
+# Další (stačí dopsat): "hourly" (HH, QH, velké), "monthly_max" (QK), "natural" (QNEX, QNEY),
+# "flowmeter" (QC), "measured_water_level", "measured_temperature" (HC, TO),
+# "morning_water_level", "morning_temperature" (HR, TR)
 HISTORICKE_SADY = ("daily", "monthly")
 
-ZKUSEBNI_STANICE = ("0-203-1-294000",)   # Bohumín: měří stav i průtok a má předpověď
-PREKRYV_RECENT = 2                # o kolik dní před prošlým dnem se recent prochází znovu
+ZKUSEBNI_STANICE = ("0-203-1-294000",)   # Bohumín: stav, průtok i předpověď
+PREKRYV_RECENT = 2                # o kolik dní zpátky se recent prochází znovu (soubory se zpožděním)
 NEPOVEDLO_ZA_SEBOU = 5            # po tolika chybách (CHYBA) za sebou kolo skončí
 CEKAT_NA_OPRAVU = 7               # v tolika různých dnech se nepovedený soubor recent zkusí, pak se to vzdá
-NOW_ZNOVU_PO = 50 * 60            # s: jak často stáhnout now znovu uprostřed dlouhého kola
-# Nový katalog a číselník vznikají každý den ve 23:01 UTC. Od 23:05 UTC
-# se tedy čeká dnešní, do té doby včerejší.
-SNIMEK_METADAT_PO = (23, 5)
+NOW_ZNOVU_PO = 50 * 60            # s, jak často stáhnout now znovu uprostřed dlouhého kola
+SNIMEK_METADAT_PO = (23, 5)       # nový katalog a číselník vznikají ve 23:01 UTC, od 23:05 se čeká dnešní
 
-# Výsledky souborů v přehledech kola, vedle výsledků z fetch.stahni (nový,
-# změněný, beze změny, na serveru není):
-UZ_STAZENO = "už staženo"         # soubor na disku už byl, na server se program neptal
-CHYBA = "chyba"                   # odpověď se souborem nepřišla, nebo nejde zapisovat (důvod je v logu)
-VADNY = "vadný"                   # server odpověděl, ale soubor nejde použít (důvod je v logu)
-K_DOPLNENI = "k doplnění"         # soubor recent ze seznamu k doplnění: zkusí se až na konci kroku
-# Soubor, který po kroku leží na disku (dřív nebo teď stažený):
+# Výsledky souborů v přehledech kola (vedle výsledků fetch.stahni)
+UZ_STAZENO = "už staženo"         # soubor už na disku byl, na server se neptal
+CHYBA = "chyba"                   # odpověď nepřišla nebo nejde zapisovat (důvod v logu)
+VADNY = "vadný"                   # server odpověděl, ale soubor nejde použít (důvod v logu)
+K_DOPLNENI = "k doplnění"         # soubor ze seznamu k doplnění, zkusí se až na konci kroku recent
 NA_DISKU = (UZ_STAZENO, fetch.NOVY, fetch.ZMENENY, fetch.BEZE_ZMENY)
-# Jméno souboru recent RRRRMMDD_<objID>.json (kontrola souboru stavu; objID jako ve fetch.py).
 VZOR_JMENA_RECENT = re.compile(r"\d{8}_0-\d+-\d+-[0-9A-Za-z]+\.json", re.ASCII)
 
 
 class KoloPreruseno(Exception):
-    """Několik souborů za sebou se nepodařilo stáhnout nebo zapsat: nemá smysl pokračovat."""
+    pass                          # moc souborů za sebou se nepovedlo, nemá smysl pokračovat
 
 
 class KoloNemuzeZacit(Exception):
-    """Kolo nejde spustit: stará nebo smazaná databáze, prázdná tabulka stanic, chybí vymezení povodí …"""
+    pass                          # stará nebo smazaná databáze, žádné stanice, chybí vymezení …
 
 
 class KoloUzBezi(KoloNemuzeZacit):
-    """Jiné kolo ještě běží (třeba dlouhé ruční stahování historie). To není chyba, jen se počká."""
+    pass                          # jiné kolo ještě běží; není to chyba, jen se počká
 
 
-# ---------------------------------------------------------------------------
-# Hlavní funkce: jedno kolo
-# ---------------------------------------------------------------------------
-
+# Jedno kolo do složky koren, vrátí návratový kód. ted (UTC) si nastavují testy.
 def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None = None,
          zkouska: bool = False, ted: datetime | None = None) -> int:
-    """
-    Provede jedno kolo stahování do složky koren a vrátí návratový kód
-    (0, 1, 2; viz popis modulu). ted je „teď“ v UTC; testy si ho nastavují,
-    jinak se vezme skutečný čas.
-    """
     ted = ted or datetime.now(timezone.utc)
     s = slozky(koren)
     zacatek = time.monotonic()
@@ -162,8 +107,7 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
                 po = db.pocty(spojeni)
                 _uloz_do_hlavniho_souboru(spojeni)
             except sqlite3.Error as chyba:
-                # Databáze přestala fungovat uprostřed kola (poškozená, zamčená …).
-                # Chyby při zápisu souborů zachytí už Prubeh.stahni; tohle jsou ostatní dotazy.
+                # databáze přestala fungovat uprostřed kola; chyby zápisu souborů chytá už Prubeh.stahni
                 log.error("chyba databáze, kolo končí: %s", chyba)
                 return 1
             finally:
@@ -183,27 +127,20 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
 
 
 def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: datetime) -> None:
-    """Pět kroků kola (viz popis modulu). Chyby jednotlivých souborů jen počítá, kolo jde dál."""
     s = prubeh.s
     log.info("kolo stahování: složka %s%s", s["koren"], ", ZKUŠEBNÍ PROVOZ" if zkouska else "")
-    stav = None if zkouska else _nacti_stav(s)       # poškozený soubor stavu: kolo radši vůbec nezačne
+    stav = None if zkouska else _nacti_stav(s)       # poškozený soubor stavu: kolo radši nezačne
     try:
-        # 1. metadata
         stahni_metadata(prubeh, ted)
         if historie or zkouska:
             stahni_historicka_metadata(prubeh)
 
-        # 2. stanice
         prubeh.stanice = list(ZKUSEBNI_STANICE) if zkouska else stanice_z_databaze(prubeh)
         log.info("stanic ke stažení: %d", len(prubeh.stanice))
 
-        # 3. now
         stahni_now(prubeh)
-
-        # 4. recent
         krok_recent(prubeh, ted, recent_od, zkouska, stav)
 
-        # 5. historical
         if historie or zkouska:
             for sada in HISTORICKE_SADY:
                 stahni_historical(prubeh, sada, jen_posledni_rok=zkouska)
@@ -212,16 +149,12 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
         log.error("%s Kolo končí, příští to zkusí znovu.", chyba)
 
 
+# Databáze chybí, ale stažená data na disku jsou: nejspíš se smazala. Kolo by stáhlo jen
+# nové soubory a staré by v ní chyběly napořád (co je na disku, se znovu nestahuje).
 def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
-    """
-    Když soubor databáze není, ale na disku už stažená data jsou, databáze
-    se nejspíš smazala. Kolo by stáhlo jen to nové a staré soubory by v ní
-    chyběly napořád (co na disku je, se znovu nestahuje). Proto raději
-    skončí, databázi nezaloží a poradí, co dělat.
-    """
     if os.path.exists(s["databaze"]):
         return
-    # I metadata: číselník na disku se znovu nestáhne, takže by v nové databázi chyběl.
+    # i metadata: číselník na disku se znovu nestáhne, v nové databázi by chyběl
     for slozka in (s["metadata"], s["now"], s["recent"], s["historical"]):
         for _, _, jmena in os.walk(slozka):
             if any(jmeno.endswith(".json") for jmeno in jmena):
@@ -234,16 +167,10 @@ def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
                                       f"už jsou stažená data. {rada}")
 
 
+# Ve WAL jdou nové řádky do hydro.sqlite-wal. Když databázi drží otevřenou jiný program
+# (notebook, API), samy se do hlavního souboru při zavření nepřenesou, proto checkpoint.
+# PASSIVE nečeká na ostatní; co právě čtou, se přenese příště.
 def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
-    """
-    V režimu WAL (viz db.pripoj) jdou nové řádky nejdřív do souboru
-    hydro.sqlite-wal a do hlavního souboru se přenášejí po dávkách. Když
-    kolo zavírá databázi jako poslední, přenese se všechno samo. Když ji
-    ale zrovna drží otevřenou jiný program (notebook, API), přenese se na
-    konci kola všechno, co jde, hned, aby byl hydro.sqlite úplný.
-    PASSIVE = nečekat na ostatní programy; co se kvůli nim přenést nedá
-    (právě z databáze čtou), přenese se příště.
-    """
     try:
         spojeni.execute("PRAGMA wal_checkpoint(PASSIVE)")
     except sqlite3.Error as chyba:
@@ -251,17 +178,9 @@ def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
                     "data jsou v souboru hydro.sqlite-wal a přenesou se později", chyba)
 
 
-# ---------------------------------------------------------------------------
-# Jednotlivé kroky
-# ---------------------------------------------------------------------------
-
+# Nejnovější číselník (meta2) a katalog (meta1) ze sekce recent. Výpis složky (stovky souborů)
+# se stahuje, jen když na disku chybí snímek, který už má být venku.
 def stahni_metadata(prubeh, ted: datetime) -> None:
-    """
-    Stáhne a zapíše nejnovější číselník (meta2) a katalog stanic (meta1)
-    ze sekce recent. Na server se ptá, jen když nejnovější soubor na disku
-    je starší než ten, který už má být venku; jinak by se výpis složky
-    (stovky souborů) stahoval zbytečně každou hodinu.
-    """
     s = prubeh.s
     ocekavany = _ocekavany_snimek(ted)
     mistni = _mistni_snimky(s["metadata"])
@@ -274,7 +193,7 @@ def stahni_metadata(prubeh, ted: datetime) -> None:
         prubeh.chyba(f"metadata: {chyba}")
         return
     nejnovejsi = fetch.nejnovejsi_metadata(polozky)
-    for druh in ("meta2", "meta1"):                  # číselník před katalogem stanic
+    for druh in ("meta2", "meta1"):                  # číselník před katalogem
         jmeno = nejnovejsi.get(druh)
         if jmeno is None:
             prubeh.chyba(f"metadata: ve výpisu složky recent/metadata není žádný soubor {druh}")
@@ -287,12 +206,9 @@ def stahni_metadata(prubeh, ted: datetime) -> None:
             log.info("metadata: %s %s%s", jmeno, stav, f" ({prubeh.posledni_hlaseni})" if prubeh.posledni_hlaseni else "")
 
 
+# Historický číselník (meta2) a metadata stanic (meta1), když chybí nebo se změnily.
+# Bez číselníku nejdou zapsat historická data (HD, QD, QM …).
 def stahni_historicka_metadata(prubeh) -> None:
-    """
-    Stáhne číselník (meta2) a metadata stanic (meta1) sekce historical,
-    když na disku nejsou nebo se na serveru změnily. Číselník je nutný:
-    bez něj nejdou zapsat historická data (ukazatele HD, QD, QM …).
-    """
     s = prubeh.s
     try:
         polozky = prubeh.vypis(fetch.adresa("historical", "metadata", ""))
@@ -312,13 +228,8 @@ def stahni_historicka_metadata(prubeh) -> None:
                      f" ({prubeh.posledni_hlaseni})" if prubeh.posledni_hlaseni else "")
 
 
+# Stanice s povodím II. řádu. Když v databázi nejsou a soubor s vymezením je, nejdřív ho zapíše.
 def stanice_z_databaze(prubeh) -> list[str]:
-    """
-    Vrátí stanice, které mají v databázi povodí II. řádu (vymezení).
-    Když takové nejsou a ve složce dat leží soubor s vymezením, nejdřív
-    ho zapíše (třeba u úplně nové databáze). Když ani pak žádné nejsou,
-    vyhodí KoloNemuzeZacit s vysvětlením proč.
-    """
     s = prubeh.s
     dotaz = "SELECT station_id FROM station WHERE chp_2 IS NOT NULL ORDER BY station_id"
     stanice = [radek[0] for radek in prubeh.spojeni.execute(dotaz)]
@@ -346,11 +257,6 @@ def stanice_z_databaze(prubeh) -> list[str]:
 
 
 def stahni_now(prubeh) -> None:
-    """
-    Stáhne soubor now každé stanice a zapíše ho. Když soubor obsahuje
-    předpověď, uloží jeho kopii do složky predpovedi pod jménem podle
-    počátku běhu (jeden soubor na běh; novější verze téhož běhu ho přepíše).
-    """
     s = prubeh.s
     pocty = Counter()
     behu_pred = prubeh.novych_behu
@@ -364,56 +270,36 @@ def stahni_now(prubeh) -> None:
     prubeh.posledni_now = time.monotonic()
 
 
+# Krok recent. Soubory recent se po zveřejnění nemění, takže co je na disku, se nestahuje.
+# Stav (stav-stahovani.txt): recent_do = poslední prošlý den, ze kterého je na disku aspoň
+# jeden soubor; k_doplneni = soubory, které se nepovedly, a v kolika různých dnech.
+#  1. okno: od recent_do - PREKRYV_RECENT (první kolo od --od, jinak od 1. 1.) do včerejška
+#  2. kontrola serveru na posledních třech dnech okna: když nejde získat ani jeden soubor,
+#     krok se vynechá (jinak by při výpadku každé kolo zkoušelo pořád víc dní)
+#  3. dny okna, kromě souborů k doplnění; co se nepovede, přibude k doplnění
+#  4. nakonec soubory k doplnění, aby nové dny nečekaly na staré chyby; po CEKAT_NA_OPRAVU
+#     různých dnech se soubor vzdá a v logu je příkaz, jak ho dostahovat
+# Zkouška prochází jen dva poslední dny a stav neukládá.
 def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, stav: dict | None) -> None:
-    """
-    Krok 4 kola: soubory recent (jeden soubor na stanici a den). Soubory
-    recent se po zveřejnění nemění (na serveru mají i soubory z ledna pořád
-    čas vzniku), takže co na disku je, se znovu nestahuje.
-
-    Stav (soubor stav-stahovani.txt, viz _nacti_stav) si pamatuje:
-      - recent_do: poslední den, který program prošel a ze kterého má na
-        disku aspoň jeden soubor,
-      - k_doplneni: soubory, které se nepovedly (CHYBA nebo VADNY), a v kolika
-        různých dnech se nepovedly.
-
-    Postup:
-      1. Okno: dny od recent_do (s překryvem PREKRYV_RECENT dní, kdyby nějaký
-         soubor vyšel se zpožděním) do včerejška. První kolo začíná dnem
-         zadaným volbou --od, jinak 1. 1.; --od může okno rozšířit i dozadu.
-      2. Kontrola serveru (_server_vydava_recent): když za poslední tři dny
-         okna nejde získat ani jeden použitelný soubor, krok se vynechá a stav
-         se nemění. Jinak by při výpadku každé kolo zkoušelo všechny dny od
-         recent_do a těch by s každým dnem výpadku přibývalo.
-      3. Projdou se dny okna a stáhne se, co na disku chybí, kromě souborů
-         k doplnění. Co se nepovede, přibude mezi soubory k doplnění.
-         recent_do se posune na poslední den, ze kterého je na disku aspoň
-         jeden soubor; dny bez souborů na konci ČHMÚ ještě nezveřejnilo
-         (včerejšek do 00:20 UTC).
-      4. Až nakonec soubory k doplnění, aby nové dny nikdy nečekaly na staré
-         chyby. Když se soubor nepovede ani v CEKAT_NA_OPRAVU různých dnech,
-         program to vzdá: v logu je chyba i s příkazem, jak ho dostahovat.
-    Zkušební provoz prochází jen dva poslední dny a stav si neukládá.
-    """
     s = prubeh.s
     vcera = ted.date() - timedelta(days=1)
     if zkouska:
-        od = vcera - timedelta(days=1)                      # jen dva poslední dny
+        od = vcera - timedelta(days=1)
         stav = {"recent_do": od - timedelta(days=1), "k_doplneni": {}}
     elif stav is None:
-        od = recent_od or date(ted.year, 1, 1)               # první kolo: od 1. 1., odkud recent data má
+        od = recent_od or date(ted.year, 1, 1)               # recent má data od 1. 1.
         stav = {"recent_do": od - timedelta(days=1), "k_doplneni": {}}
     else:
         od = stav["recent_do"] - timedelta(days=PREKRYV_RECENT)
         if recent_od:
             od = min(od, recent_od)                          # --od smí jen přidat starší dny
-    if od > vcera:                                           # třeba první kolo 1. ledna: není co procházet
+    if od > vcera:                                           # třeba první kolo 1. ledna
         return
     try:
         _projdi_recent(prubeh, od, vcera, stav, ted.date())
     finally:
-        # Uložit i po přerušení kola (pojistka chyb za sebou, Ctrl+C): soubory,
-        # které se mezitím nepovedly, už jsou mezi soubory k doplnění, takže je
-        # další kolo zkusí až na konci a nové dny přijdou na řadu dřív.
+        # i po přerušení (pojistka, Ctrl+C): nepovedené soubory už jsou k doplnění,
+        # další kolo je zkusí až na konci
         if not zkouska:
             try:
                 _uloz_stav(s, stav)
@@ -422,16 +308,15 @@ def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, st
 
 
 def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
-    """Kroky 2 až 4 z popisu krok_recent (od <= do). Mění stav na místě; dnes je datum UTC."""
     k_doplneni = stav["k_doplneni"]
-    zkuseno = {}                                        # (den, stanice) -> výsledek souboru, na který se kolo už ptalo
+    zkuseno = {}                                        # (den, stanice) -> výsledek, na co se kolo už ptalo
 
-    # 2. Kontrola serveru
+    # 2. kontrola serveru
     kontrolni = [d for d in (do - timedelta(days=2), do - timedelta(days=1), do) if d >= od]
     if len(kontrolni) > 1:
         pred_kontrolou = {jmeno: dict(zaznam) for jmeno, zaznam in k_doplneni.items()}
         if not _server_vydava_recent(prubeh, kontrolni, zkuseno, k_doplneni, dnes):
-            # Výpadek: nepovedené soubory kontroly se nezapočítají, seznam zůstane, jak byl.
+            # výpadek: nepovedené soubory kontroly se nepočítají, seznam zůstane, jak byl
             k_doplneni.clear()
             k_doplneni.update(pred_kontrolou)
             prubeh.chyba(f"recent: za {kontrolni[0]} až {do} nejde získat ani jeden použitelný soubor "
@@ -439,17 +324,17 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
                          "zpracovat (chyby výš); krok recent se v tomhle kole vynechá")
             return
 
-    # 3. Dny okna
-    dny = {}                                            # den -> výsledky jeho souborů (Counter); dny jdou popořadě
+    # 3. dny okna
+    dny = {}                                            # den -> Counter výsledků jeho souborů
     den = od
     while den <= do:
-        prubeh.now_kdyz_je_cas()                        # v dlouhém kole občas i now
+        prubeh.now_kdyz_je_cas()
         pocty = Counter()
         for objid in prubeh.stanice:
             if (den, objid) in zkuseno:                 # stažený už při kontrole serveru
                 vysledek = zkuseno[(den, objid)]
             elif _jmeno_recent(den, objid) in k_doplneni and not os.path.exists(_cesta_recent(prubeh.s, den, objid)):
-                vysledek = K_DOPLNENI                   # zkusí se až v kroku 4
+                vysledek = K_DOPLNENI                   # až v kroku 4
             else:
                 vysledek = _zkus_recent(prubeh, den, objid, k_doplneni, dnes)
                 if vysledek != UZ_STAZENO:
@@ -460,19 +345,19 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
             log.info("recent %s: %s", den.isoformat(), _rozpis(pocty))
         den += timedelta(days=1)
 
-    _posun_recent_do(stav, dny)                         # hned teď, kdyby krok 4 nedoběhl
+    _posun_recent_do(stav, dny)                         # už teď, kdyby krok 4 nedoběhl
 
-    # 4. Soubory k doplnění
+    # 4. soubory k doplnění
     stanice = set(prubeh.stanice)
     for jmeno in sorted(k_doplneni):
         den, objid = _rozloz_jmeno_recent(jmeno)
-        if objid not in stanice:                        # stanice mezitím vypadla z vymezení
+        if objid not in stanice:                        # stanice vypadla z vymezení
             del k_doplneni[jmeno]
             continue
         if os.path.exists(_cesta_recent(prubeh.s, den, objid)):
-            del k_doplneni[jmeno]                       # stáhl se v tomhle kole (krok 2 nebo 3)
+            del k_doplneni[jmeno]                       # stáhl se v kroku 2 nebo 3
             continue
-        if (den, objid) in zkuseno:                     # v tomhle kole už zkoušený
+        if (den, objid) in zkuseno:
             vysledek = zkuseno[(den, objid)]
             if vysledek != fetch.CHYBI:
                 continue                                # nepovedený je už započítaný
@@ -483,7 +368,7 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
             k_doplneni.pop(jmeno, None)
             log.info("recent: doplněn soubor %s", jmeno)
             if den in dny:
-                dny[den][vysledek] += 1                 # den z okna teď má soubor na disku
+                dny[den][vysledek] += 1
         elif vysledek == fetch.CHYBI:
             k_doplneni.pop(jmeno, None)
             log.info("recent: soubor %s už na serveru není, dál se nezkouší", jmeno)
@@ -496,13 +381,9 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
         log.info("recent: k doplnění zůstává souborů: %d", len(k_doplneni))
 
 
+# recent_do jen dopředu, na poslední den okna, ze kterého je na disku aspoň jeden soubor.
+# Den bez jediného souboru, po kterém už soubory jsou, opravdu chybí: upozornění jednou.
 def _posun_recent_do(stav: dict, dny: dict) -> None:
-    """
-    Posune recent_do na poslední den okna, ze kterého je na disku aspoň
-    jeden soubor (nikdy zpátky). Den, ze kterého server nemá soubor ani
-    jedné stanice, a přesto po něm jsou dny se soubory, opravdu chybí:
-    ohlásí se jednou, když ho recent_do přeskočí.
-    """
     posledni = max((d for d, pocty in dny.items() if any(pocty[v] for v in NA_DISKU)), default=None)
     if posledni is None or posledni <= stav["recent_do"]:
         return
@@ -512,20 +393,12 @@ def _posun_recent_do(stav: dict, dny: dict) -> None:
     stav["recent_do"] = posledni
 
 
+# Zkouší soubory posledních dnů okna, dokud nenajde jeden použitelný (na disku, nebo stažený
+# a zapsaný). Soubory k doplnění až nakonec, ale taky (jinak by recent mohl stát navždy).
+# Výsledky jdou do zkuseno, takže kontrola nestojí žádný dotaz navíc.
 def _server_vydava_recent(prubeh, dny: list, zkuseno: dict, k_doplneni: dict, dnes: date) -> bool:
-    """
-    Vydává server použitelné soubory recent? Zkouší dny dny (poslední tři
-    dny okna; všechny už venku mají být, poslední ale až po 00:20 UTC),
-    soubor po souboru, dokud nenajde první, který na disku už je, nebo se
-    teď stáhl a zapsal. Soubory k doplnění zkouší až po ostatních (mají
-    menší naději), ale zkouší i je: kdyby byly celé poslední dny k doplnění,
-    recent by jinak stál navždy. Výsledky zapíše do zkuseno[(den, stanice)],
-    aby se v kroku recent nestahovaly znovu; kontrola tak nestojí žádný dotaz
-    navíc. False: nejde získat ani jeden soubor (server je nemá, odmítá je,
-    nebo nejdou zapsat).
-    """
     kandidati = [(den, objid) for den in dny for objid in prubeh.stanice]
-    kandidati.sort(key=lambda dvojice: _jmeno_recent(*dvojice) in k_doplneni)   # False (ostatní) před True
+    kandidati.sort(key=lambda dvojice: _jmeno_recent(*dvojice) in k_doplneni)   # False před True
     for den, objid in kandidati:
         vysledek = _zkus_recent(prubeh, den, objid, k_doplneni, dnes)
         if vysledek != UZ_STAZENO:
@@ -536,15 +409,11 @@ def _server_vydava_recent(prubeh, dny: list, zkuseno: dict, k_doplneni: dict, dn
 
 
 def _zkus_recent(prubeh, den: date, objid: str, k_doplneni: dict, dnes: date) -> str:
-    """
-    _stahni_recent_soubor, a když se soubor nepovede, zápis do seznamu
-    k doplnění. Zapíše se i soubor, po kterém pojistka chyb za sebou ukončí
-    kolo: další kolo ho tak zkusí až na konci a nové dny nezdrží.
-    """
     jmeno = _jmeno_recent(den, objid)
     try:
         vysledek = _stahni_recent_soubor(prubeh, den, objid)
     except KoloPreruseno:
+        # i soubor, po kterém pojistka ukončí kolo, jde k doplnění, ať nové dny příště nezdrží
         _nepovedeny(prubeh, k_doplneni, jmeno, CHYBA, dnes)
         raise
     if vysledek in (CHYBA, VADNY):
@@ -552,16 +421,11 @@ def _zkus_recent(prubeh, den: date, objid: str, k_doplneni: dict, dnes: date) ->
     return vysledek
 
 
+# Počítají se různé dny, ne kola (dny, kdy počítač neběžel, se nepočítají).
 def _nepovedeny(prubeh, k_doplneni: dict, jmeno: str, vysledek: str, dnes: date) -> None:
-    """
-    Zapíše do seznamu k doplnění, že se soubor recent nepovedl. Počítají se
-    různé dny, ne kola: když se soubor nepovede ani v CEKAT_NA_OPRAVU různých
-    dnech, program to vzdá a soubor ze seznamu vyřadí. Dny, kdy počítač
-    neběžel, se tak nepočítají.
-    """
     zaznam = k_doplneni.setdefault(jmeno, {"dni": 0, "naposledy": "", "chyba": vysledek})
     zaznam["chyba"] = vysledek
-    if zaznam["naposledy"] != dnes.isoformat():         # dnes poprvé
+    if zaznam["naposledy"] != dnes.isoformat():
         zaznam["dni"] += 1
         zaznam["naposledy"] = dnes.isoformat()
     if zaznam["dni"] >= CEKAT_NA_OPRAVU:
@@ -572,7 +436,6 @@ def _nepovedeny(prubeh, k_doplneni: dict, jmeno: str, vysledek: str, dnes: date)
 
 
 def _stahni_recent_soubor(prubeh, den: date, objid: str) -> str:
-    """Stáhne a zapíše soubor recent stanice za den, když na disku ještě není. Vrátí výsledek."""
     cil = _cesta_recent(prubeh.s, den, objid)
     if os.path.exists(cil):
         return UZ_STAZENO
@@ -580,28 +443,22 @@ def _stahni_recent_soubor(prubeh, den: date, objid: str) -> str:
 
 
 def _jmeno_recent(den: date, objid: str) -> str:
-    """Jméno souboru recent, stejné na serveru i na disku: 20261007_0-203-1-294000.json."""
-    return f"{den:%Y%m%d}_{objid}.json"
+    return f"{den:%Y%m%d}_{objid}.json"             # 20261007_0-203-1-294000.json
 
 
 def _rozloz_jmeno_recent(jmeno: str) -> tuple:
-    """Opak _jmeno_recent: "20261007_0-203-1-294000.json" -> (date(2026, 10, 7), "0-203-1-294000")."""
     datum, objid = jmeno[:-len(".json")].split("_", 1)
     return datetime.strptime(datum, "%Y%m%d").date(), objid
 
 
 def _cesta_recent(s: dict, den: date, objid: str) -> str:
-    """Kam se ukládá soubor recent: raw/recent/RRRR-MM/RRRRMMDD_<objID>.json."""
     return os.path.join(s["recent"], f"{den:%Y-%m}", _jmeno_recent(den, objid))
 
 
+# Soubory našich stanic z jedné sady historical (daily, monthly …). Co na serveru je a kdy se
+# to změnilo, je ve výpisu složky; stahuje se jen chybějící a změněné.
+# jen_posledni_rok: u každé stanice jen nejnovější rok (zkouška).
 def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None:
-    """
-    Stáhne soubory našich stanic z jedné sady sekce historical (daily,
-    monthly …). Které soubory na serveru jsou a kdy se změnily, zjistí
-    z výpisu složky; stahuje jen ty, které na disku nejsou nebo se změnily.
-    jen_posledni_rok: u každé stanice jen nejnovější rok (zkušební provoz).
-    """
     s = prubeh.s
     try:
         polozky = prubeh.vypis(fetch.adresa("historical", "data", sada, ""))
@@ -610,7 +467,7 @@ def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None
         return
     soubory = fetch.soubory_stanic(polozky, set(prubeh.stanice))
     if jen_posledni_rok:
-        posledni = {}                                  # stanice -> nejnovější (jméno, stanice, rok, čas)
+        posledni = {}                                  # stanice -> (jméno, stanice, rok, čas)
         for soubor in soubory:
             if soubor[1] not in posledni or soubor[2] > posledni[soubor[1]][2]:
                 posledni[soubor[1]] = soubor
@@ -624,53 +481,41 @@ def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None
         else:
             stav = prubeh.stahni(fetch.adresa("historical", "data", sada, jmeno), cil, cas_na_serveru=cas)
             pocty[stav] += 1
-        if poradi % 500 == 0:                          # u dlouhého stahování průběžná zpráva
+        if poradi % 500 == 0:                          # průběžná zpráva u dlouhého stahování
             log.info("historical %s: zatím %d z %d (%s)", sada, poradi, len(soubory), _rozpis(pocty))
     log.info("historical %s: souborů našich stanic na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
 
 
-# ---------------------------------------------------------------------------
-# Průběh kola: stažení se zápisem, počítání chyb
-# ---------------------------------------------------------------------------
-
+# Společné věci kola: spojení, složky, stanice a počítání chyb. Nepovedený soubor je:
+#  - CHYBA: nepřišel ani po několika pokusech (spojení, server), nebo nejde zapisovat do
+#    databáze či na disk. Týká se nejspíš všech souborů, proto po NEPOVEDLO_ZA_SEBOU
+#    takových za sebou kolo skončí.
+#  - VADNY: server odpověděl, ale soubor nejde použít (403, není JSON, neznámý ukazatel,
+#    chyba v programu). Týká se jen jeho, kolo jde dál a do pojistky se nepočítá, jinak by
+#    pár trvale vadných souborů zastavilo stahování všech stanic.
 class Prubeh:
-    """
-    Společné věci jednoho kola: spojení do databáze, složky, seznam stanic
-    a počítání chyb. Soubor, který se nepodaří stáhnout nebo zapsat, je:
-      - CHYBA: soubor nepřišel ani po několika pokusech (spojení selhalo,
-        vypršel čas, server hlásil chybu nebo přetížení), nebo nejde
-        zapisovat do databáze či na disk (zamčená nebo poškozená databáze,
-        plný disk). To se týká všech souborů, proto po NEPOVEDLO_ZA_SEBOU
-        takových chybách za sebou kolo skončí: když nejde nic, nemá smysl
-        zkoušet tisíce dalších.
-      - VADNY: server odpověděl, ale soubor nejde použít (odpověď 403, obsah,
-        který není JSON, neznámý ukazatel, chyba v programu). To se týká jen
-        toho souboru, kolo jde dál. Do pojistky se takové soubory nepočítají,
-        jinak by pár trvale vadných souborů zastavilo stahování všech stanic.
-    """
 
     def __init__(self, spojeni: sqlite3.Connection, s: dict):
         self.spojeni = spojeni
-        self.s = s                    # složky kola (funkce slozky)
-        self.stanice = []             # nastaví krok 2
+        self.s = s                    # složky kola (slozky)
+        self.stanice = []
         self.chyb = 0                 # chyby za celé kolo
-        self.za_sebou = 0             # chyby (CHYBA) bez odpovědi serveru mezi nimi
-        self.vypis_chyby_programu = True   # výpis, kde v programu chyba nastala, jen u první
-        self.novych_behu = 0          # nové běhy předpovědi uložené ze souborů now
+        self.za_sebou = 0             # CHYBA za sebou, bez odpovědi serveru mezi nimi
+        self.vypis_chyby_programu = True   # traceback jen u první neočekávané chyby
+        self.novych_behu = 0          # nové běhy předpovědi ze souborů now
         self.posledni_hlaseni = ""    # co hlásil zápis posledního souboru
-        self.posledni_now = None      # kdy (time.monotonic) proběhl krok now
+        self.posledni_now = None      # time.monotonic() posledního kroku now
 
     def chyba(self, zprava: str) -> None:
-        """Zapíše chybu do logu a započítá ji."""
         self.chyb += 1
         log.error("%s", zprava)
 
     def vypis(self, url: str) -> dict:
-        """fetch.vypis_slozky, započítaný do pojistky stejně jako soubory."""
+        # výpis složky se do pojistky počítá stejně jako soubory
         try:
             polozky = fetch.vypis_slozky(url)
         except fetch.ChybaStahovani as chyba:
-            if chyba.sit:                        # výpis nepřišel ani po několika pokusech
+            if chyba.sit:
                 self._nepovedlo_se(str(chyba))
             else:                                # server odpověděl, jen ne výpisem
                 self.za_sebou = 0
@@ -678,19 +523,13 @@ class Prubeh:
         self.za_sebou = 0
         return polozky
 
+    # Stáhne soubor a hned ho zapíše do databáze. Vrátí výsledek fetch.stahni, nebo CHYBA či VADNY.
+    # predpovedi = (složka, stanice) u souborů now, jejichž běhy předpovědi se archivují.
     def stahni(self, url: str, cil: str, predpovedi: tuple | None = None,
                cas_na_serveru: datetime | None = None) -> str:
-        """
-        Stáhne soubor a hned ho zapíše do databáze (vnitřní funkce zpracuj).
-        Vrátí výsledek z fetch.stahni, a když se to nepovede, CHYBA nebo
-        VADNY (co se stalo, je v logu). predpovedi: (složka, stanice)
-        u souborů now, jejichž běhy předpovědi se mají archivovat.
-        """
         self.posledni_hlaseni = ""
 
         def zpracuj(docasny):
-            # Funkce uvnitř funkce: fetch.stahni ji zavolá s dočasným souborem.
-            # Vidí proměnné okolní funkce (cil, predpovedi, self).
             obsah = precti_stazene(docasny, cil)
             self.posledni_hlaseni = load.zapis(self.spojeni, obsah)
             log.debug("%s: %s", cil, self.posledni_hlaseni)
@@ -701,30 +540,26 @@ class Prubeh:
             stav = fetch.stahni(url, cil, zpracuj=zpracuj, cas_na_serveru=cas_na_serveru)
         except fetch.ChybaStahovani as chyba:
             self.chyba(str(chyba))
-            if chyba.sit:                        # nepřišel ani po několika pokusech: týká se všech souborů
+            if chyba.sit:
                 self._nepovedlo_se(str(chyba))
                 return CHYBA
-            self.za_sebou = 0                    # odpověděl (403, obsah, který není JSON): jen tento soubor
+            self.za_sebou = 0                    # odpověděl (403, není JSON): jen tento soubor
             return VADNY
         except (parse.ChybaFormatu, load.NesouladSDatabazi, sqlite3.IntegrityError, sqlite3.DataError,
                 OverflowError) as chyba:
-            # Soubor přišel, ale nejde zapsat; týká se jen jeho (IntegrityError, DataError:
-            # hodnota, kterou databáze nepřijme; OverflowError: číslo, které neuloží).
+            # soubor přišel, ale nejde zapsat (hodnota, kterou databáze nepřijme); jen tento soubor
             self.chyba(f"{cil}: soubor se stáhl, ale nezapsal: {chyba}")
             self.za_sebou = 0
             return VADNY
         except (sqlite3.Error, OSError) as chyba:
-            # Ostatní chyby databáze (zamčená, poškozená) a disku (plný disk) se týkají
-            # všech souborů. Až za obsahovými chybami, protože IntegrityError a DataError
-            # jsou zvláštní případy sqlite3.Error.
+            # ostatní chyby databáze (zamčená, poškozená) a disku (plný) se týkají všech souborů;
+            # až za obsahovými, protože IntegrityError a DataError jsou podtřídy sqlite3.Error
             zprava = f"{cil}: chyba při zápisu: {chyba}"
             self.chyba(zprava)
             self._nepovedlo_se(zprava)
             return CHYBA
         except Exception as chyba:
-            # Chyba, se kterou program nepočítá (chyba v programu). Poprvé v kole jde do
-            # logu i s výpisem, kde nastala, aby šla opravit; pak už jen jedním řádkem.
-            # Bere se jako vadný soubor: týká se jen tohoto souboru, kolo jde dál.
+            # chyba v programu: bere se jako vadný soubor; poprvé do logu i s tracebackem
             self.chyb += 1
             if self.vypis_chyby_programu:
                 log.exception("%s: neočekávaná chyba při zpracování souboru", cil)
@@ -737,39 +572,31 @@ class Prubeh:
         return stav
 
     def _nepovedlo_se(self, zprava: str) -> None:
-        """Započítá chybu (CHYBA). Když jich je moc za sebou, ukončí kolo."""
         self.za_sebou += 1
         if self.za_sebou >= NEPOVEDLO_ZA_SEBOU:
             raise KoloPreruseno(f"{self.za_sebou} souborů za sebou se nepodařilo stáhnout nebo zapsat "
                                 f"(poslední: {zprava}).")
 
     def now_kdyz_je_cas(self) -> None:
-        """V dlouhém kole stáhne now znovu, když od posledního kroku now uběhlo NOW_ZNOVU_PO."""
         if self.posledni_now is not None and time.monotonic() - self.posledni_now >= NOW_ZNOVU_PO:
             stahni_now(self)
 
 
+# Jako parse.precti, jen hlášky parseru uvádějí pravé jméno souboru, ne dočasné .part.
 def precti_stazene(docasny: str, cil: str) -> dict:
-    """
-    Přečte stažený (zatím dočasný) soubor parserem. Totéž co parse.precti,
-    jen hlášky parseru uvádějí pravé jméno souboru (cil), ne dočasné.
-    """
     data = parse.nacti_json(docasny)
     if parse.urci_druh(data, cil) == "data":
         return {"druh": "data", "zaznamy": parse.rozeber(data, zdroj=cil)}
     return parse.rozeber_metadata(data, zdroj=cil)
 
 
+# Soubor s předpovědí zkopíruje do složky předpovědí pod jménem podle počátku běhu
+# (20261005T0500Z_0-203-1-294000.json). True = nový běh.
 def _archivuj_predpoved(obsah: dict, docasny: str, slozka: str, objid: str) -> bool:
-    """
-    Když soubor obsahuje předpověď, zkopíruje ho do složky předpovědí pod
-    jménem podle počátku běhu, třeba 20261005T0500Z_0-203-1-294000.json.
-    Vrátí True, když je ten běh nový (kopie dosud neexistovala).
-    """
     casy = [z["ts"] for z in obsah.get("zaznamy", []) if z["tscon_id"].endswith(load.PRIPONA_PREDPOVEDI)]
     if not casy:
         return False
-    pocatek = min(casy)                     # "2026-10-05T05:00:00Z"; časy jde porovnávat jako text
+    pocatek = min(casy)                     # časy jde porovnávat jako text
     kratce = pocatek[:10].replace("-", "") + "T" + pocatek[11:16].replace(":", "") + "Z"   # 20261005T0500Z
     archiv = os.path.join(slozka, f"{kratce}_{objid}.json")
     novy = not os.path.exists(archiv)
@@ -779,12 +606,7 @@ def _archivuj_predpoved(obsah: dict, docasny: str, slozka: str, objid: str) -> b
     return novy
 
 
-# ---------------------------------------------------------------------------
-# Pomocné funkce
-# ---------------------------------------------------------------------------
-
 def slozky(koren: str) -> dict:
-    """Cesty ke složkám a souborům kola (viz „Kam se co ukládá“ v popisu modulu)."""
     return {
         "koren": koren,
         "metadata": os.path.join(koren, "metadata"),
@@ -801,44 +623,35 @@ def slozky(koren: str) -> dict:
 
 
 def _ocekavany_snimek(ted: datetime) -> str:
-    """Datum (RRRRMMDD) nejnovějšího katalogu a číselníku, který už má na serveru být."""
+    # RRRRMMDD nejnovějšího katalogu a číselníku, který už má na serveru být
     hodina, minuta = SNIMEK_METADAT_PO
     den = ted.date() if (ted.hour, ted.minute) >= (hodina, minuta) else ted.date() - timedelta(days=1)
     return f"{den:%Y%m%d}"
 
 
 def _mistni_snimky(slozka: str) -> dict:
-    """Datum nejnovějšího katalogu a číselníku na disku: {"meta1": "20261010", …}."""
+    # {"meta1": "20261010", "meta2": …} podle souborů na disku
     nejnovejsi = {}
     if os.path.isdir(slozka):
         for jmeno in os.listdir(slozka):
-            shoda = fetch.VZOR_METADAT_RECENT.fullmatch(jmeno)   # .part a jiné soubory se nepočítají
+            shoda = fetch.VZOR_METADAT_RECENT.fullmatch(jmeno)   # .part se nepočítá
             if shoda and shoda.group(2) > nejnovejsi.get(shoda.group(1), ""):
                 nejnovejsi[shoda.group(1)] = shoda.group(2)
     return nejnovejsi
 
 
+# Soubor na disku má čas změny ze serveru (na sekundy), výpis složky ho má na minuty, proto se
+# porovnávají minuty. Jakýkoli rozdíl = stáhnout znovu (nezměněný obsah pozná fetch.stahni).
 def _je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
-    """
-    Je soubor na disku stejný jako na serveru? Soubor na disku má čas změny
-    ze serveru (na sekundy), výpis složky ho uvádí na minuty; proto se
-    porovnávají celé minuty. Jakýkoli rozdíl (i opačným směrem) znamená
-    soubor stáhnout znovu; když se nezměnil obsah, fetch.stahni to pozná.
-    Když čas ze serveru neznáme, rozhodne až stažení.
-    """
     if not os.path.exists(cesta) or cas_na_serveru is None:
         return False
     na_disku = datetime.fromtimestamp(int(os.path.getmtime(cesta)), timezone.utc).replace(second=0)
     return na_disku == cas_na_serveru
 
 
+# None = soubor stavu není (první kolo). Poškozený soubor kolo zastaví, jinak by se recent
+# potichu prošel celý znovu od začátku roku.
 def _nacti_stav(s: dict) -> dict | None:
-    """
-    Přečte stav stahování recent ze souboru stav-stahovani.txt (co v něm
-    je, popisuje krok_recent). None = soubor není, tedy první kolo. Když je
-    soubor poškozený (třeba po ruční úpravě), kolo nezačne: jinak by se
-    recent potichu prošel celý znovu od začátku roku.
-    """
     try:
         with open(s["stav"], encoding="utf-8") as soubor:
             obsah = json.load(soubor)
@@ -847,7 +660,7 @@ def _nacti_stav(s: dict) -> dict | None:
         for jmeno, zaznam in obsah["k_doplneni"].items():
             if not VZOR_JMENA_RECENT.fullmatch(jmeno):
                 raise ValueError(f"jméno souboru {jmeno!r}")
-            date.fromisoformat(zaznam["naposledy"])     # kontrola tvaru data
+            date.fromisoformat(zaznam["naposledy"])     # jen kontrola tvaru
             k_doplneni[jmeno] = {"dni": int(zaznam["dni"]), "naposledy": zaznam["naposledy"],
                                  "chyba": str(zaznam["chyba"])}
     except FileNotFoundError:
@@ -860,50 +673,37 @@ def _nacti_stav(s: dict) -> dict | None:
 
 
 def _uloz_stav(s: dict, stav: dict) -> None:
-    """Uloží stav stahování recent do stav-stahovani.txt jako JSON, čitelně (jde otevřít v editoru)."""
     obsah = {"recent_do": stav["recent_do"].isoformat(), "k_doplneni": stav["k_doplneni"]}
     text = json.dumps(obsah, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     _zapis_naraz(s["stav"], text.encode("utf-8"))
 
 
+# Zápis přes dočasný .part, fsync a přejmenování: na disku je buď celý starý, nebo celý nový soubor.
 def _zapis_naraz(cesta: str, data: bytes) -> None:
-    """
-    Zapíše soubor tak, aby byl na disku buď celý starý, nebo celý nový:
-    nejdřív do dočasného souboru .part, ten nechá uložit až na disk (fsync,
-    kvůli výpadku proudu) a pak ho naráz přejmenuje. Když se cokoli
-    nepovede, dočasný soubor smaže a chybu pošle dál.
-    """
     docasny = cesta + ".part"
     try:
         with open(docasny, "wb") as soubor:
             soubor.write(data)
-            soubor.flush()                   # z paměti Pythonu do systému
-            os.fsync(soubor.fileno())        # ze systému na disk
+            soubor.flush()
+            os.fsync(soubor.fileno())
         fetch.nahrad_soubor(docasny, cesta)
     except BaseException:
         try:
             os.remove(docasny)
         except OSError:
-            pass                             # dočasný soubor už není
+            pass
         raise
 
 
 def _rozpis(pocty: Counter) -> str:
-    """Counter({"nový": 80, "na serveru není": 3}) -> "na serveru není: 3, nový: 80" (podle abecedy)."""
+    # Counter({"nový": 80, "na serveru není": 3}) -> "na serveru není: 3, nový: 80"
     return ", ".join(f"{stav}: {pocet}" for stav, pocet in sorted(pocty.items())) or "nic"
 
 
+# Zámek proti dvěma kolům najednou (třeba ruční --historie a kolo z Plánovače). Kolo drží
+# stahovani.lock otevřený a zamčený zámkem systému; druhé ho nezamkne a skončí. Když kolo
+# skončí nebo spadne, systém zámek uvolní sám, soubor sám o sobě nic neznamená.
 class Zamek:
-    """
-    Zámek proti dvěma kolům najednou (třeba dlouhé ruční --historie a kolo
-    z Plánovače úloh). Kolo po celou dobu drží soubor stahovani.lock otevřený
-    a zamčený zámkem operačního systému. Druhé kolo ho zamknout nemůže,
-    pozná, že první ještě běží, a skončí. Když kolo skončí nebo spadne
-    (i když počítač mezitím usne), systém zámek uvolní sám; soubor sám
-    o sobě nic neznamená a může na disku zůstat.
-
-    Použití:  with Zamek(cesta): ...   (na konci bloku se zámek uvolní)
-    """
 
     def __init__(self, cesta: str):
         self.cesta = cesta
@@ -911,7 +711,7 @@ class Zamek:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.cesta) or ".", exist_ok=True)
-        soubor = open(self.cesta, "ab")          # "a": vytvoří, když není, a nic nemaže
+        soubor = open(self.cesta, "ab")          # "a" soubor vytvoří a nic nesmaže
         try:
             _zamkni(soubor)
         except OSError:
@@ -925,16 +725,15 @@ class Zamek:
             _odemkni(self._soubor)
         finally:
             self._soubor.close()
-        return False                             # případná chyba jde dál
+        return False
 
 
 def _zamkni(soubor) -> None:
-    """Zamkne soubor tak, aby ho jiný proces zamknout nemohl. Když už je zamčený, OSError."""
     soubor.seek(0)
-    if os.name == "nt":                          # Windows
+    if os.name == "nt":
         import msvcrt
-        msvcrt.locking(soubor.fileno(), msvcrt.LK_NBLCK, 1)   # 1 bajt od začátku, bez čekání
-    else:                                        # Linux, macOS
+        msvcrt.locking(soubor.fileno(), msvcrt.LK_NBLCK, 1)   # první bajt, bez čekání
+    else:
         import fcntl
         fcntl.flock(soubor.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -949,12 +748,8 @@ def _odemkni(soubor) -> None:
         fcntl.flock(soubor.fileno(), fcntl.LOCK_UN)
 
 
-# ---------------------------------------------------------------------------
-# Log a spuštění z příkazové řádky
-# ---------------------------------------------------------------------------
-
 class CeskyFormat(logging.Formatter):
-    """Formát řádku logu: čas, pak u upozornění a chyb české označení, pak zpráva."""
+    # čas, u upozornění a chyb české označení, zpráva
 
     OZNACENI = {logging.WARNING: "UPOZORNĚNÍ: ", logging.ERROR: "CHYBA: ", logging.CRITICAL: "CHYBA: "}
 
@@ -963,21 +758,17 @@ class CeskyFormat(logging.Formatter):
         return super().format(zaznam)
 
 
+# Log do logs/stahovani-RRRR-MM.log a do terminálu. Pod pythonw (Plánovač) terminál není
+# (sys.stdout je None), pak jen do souboru. Vrátí výstupy, aby šly na konci odebrat.
 def nastav_log(slozka: str, podrobne: bool = False) -> list:
-    """
-    Nastaví, kam jdou zprávy: do souboru logs/stahovani-RRRR-MM.log
-    a do terminálu. Vrátí seznam výstupů (handler), aby šly na konci odebrat.
-    Při spuštění z Plánovače úloh (pythonw) terminál není (sys.stdout je
-    None); pak se píše jen do souboru.
-    """
     os.makedirs(slozka, exist_ok=True)
     soubor = os.path.join(slozka, f"stahovani-{datetime.now():%Y-%m}.log")
-    tvar = CeskyFormat("%(asctime)s  %(oznaceni)s%(message)s", "%Y-%m-%d %H:%M:%S")   # čas, označení, zpráva
+    tvar = CeskyFormat("%(asctime)s  %(oznaceni)s%(message)s", "%Y-%m-%d %H:%M:%S")
     uroven = logging.DEBUG if podrobne else logging.INFO
     vystupy = [logging.FileHandler(soubor, encoding="utf-8")]
     if sys.stdout is not None:
         vystupy.append(logging.StreamHandler(sys.stdout))
-    korenovy = logging.getLogger()                   # společný předek všech loggerů (i parseru)
+    korenovy = logging.getLogger()                   # společný předek všech loggerů, i parseru
     korenovy.setLevel(logging.DEBUG)
     for vystup in vystupy:
         vystup.setFormatter(tvar)
@@ -987,7 +778,6 @@ def nastav_log(slozka: str, podrobne: bool = False) -> list:
 
 
 def main(argumenty: list[str]) -> int:
-    """Zpracuje volby z příkazové řádky, nastaví log a spustí kolo."""
     parser = argparse.ArgumentParser(
         prog="python -m backend.pipeline.run",
         description="Stáhne nová data ČHMÚ a zapíše je do databáze (jedno kolo).")
@@ -1009,8 +799,7 @@ def main(argumenty: list[str]) -> int:
             recent_od = date.fromisoformat(volby.od)
         except ValueError:
             parser.error(f"--od: datum musí mít tvar RRRR-MM-DD, je tam {volby.od!r}")
-        # Sekce recent má jen letošní rok a nejvýš včerejšek. Starší den by
-        # znamenal tisíce zbytečných dotazů na soubory, které na serveru nejsou.
+        # recent má jen letošek do včerejška; starší den = tisíce zbytečných dotazů
         zacatek_roku, vcera = date(ted.year, 1, 1), ted.date() - timedelta(days=1)
         if vcera < zacatek_roku:
             parser.error("--od: dnes (UTC) je 1. ledna, letošní dny v sekci recent ještě nejsou")
@@ -1030,8 +819,7 @@ def main(argumenty: list[str]) -> int:
         log.warning("kolo přerušeno klávesami Ctrl+C; co se stihlo uložit, platí")
         return 1
     except Exception:
-        # Neočekávaná chyba (chyba v programu). Do logu i s výpisem, kde nastala,
-        # protože z Plánovače úloh by se jinak nikdo nedozvěděl, co se stalo.
+        # chyba v programu; z Plánovače by se o ní jinak nikdo nedozvěděl
         log.exception("neočekávaná chyba, kolo skončilo")
         return 1
     finally:
@@ -1040,6 +828,5 @@ def main(argumenty: list[str]) -> int:
             vystup.close()
 
 
-# Spustí se jen při "python -m backend.pipeline.run", ne při importu.
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
