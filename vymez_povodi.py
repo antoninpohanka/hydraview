@@ -2,7 +2,7 @@
 Vymezení české části povodí Odry — které stanice ČHMÚ do něj patří.
 
 Spouští se RUČNĚ a JEDNOU. Výstupem je CSV pro další zpracování a XLSX
-pro čtení, ze kterých se pak plní sloupec `chp_2` v databázi.
+pro čtení, ze kterých se pak plní sloupec `sub_basin` v databázi.
 
 Metoda: prostorový průnik (point-in-polygon). Bod = souřadnice stanice,
 polygon = rozvodnice povodí od ČHMÚ. Stanice patří do povodí, pokud její
@@ -48,6 +48,13 @@ SLOUPEC_CHP = None
 PREFIX_ODRA = "2"
 
 SLOUPEC_NAZEV_POVODI = "naz_pov"
+SLOUPEC_CHP2 = "chp_2"
+DILCI_POVODI = {
+    "2-01": "horni-odra",                    # Odra po Opavu
+    "2-02": "horni-odra",                    # Opava a Odra od Opavy po Ostravici
+    "2-03": "horni-odra",                    # Ostravice a Odra po Olši a Olše
+    "2-04": "luzicka-nisa-a-polske-pritoky", # Nisa a polské přítoky Odry v ČR
+}
 
 # Očekávaný řád velikosti výsledku — slouží jen ke kontrole, že výpočet
 # neselhal tiše. Katalog má 545 stanic pro celou ČR, povodí Odry je zhruba
