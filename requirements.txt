@@ -1,5 +1,7 @@
-geopandas
-pyogrio
-openpyxl
-fastapi
-uvicorn
+geopandas        # vymez_povodi.py: průnik stanic s rozvodnicemi
+pyogrio          # čtení mapových vrstev pro geopandas
+openpyxl         # soubory Excelu: vymez_povodi.py a export z API
+fastapi          # webové API (backend/api.py)
+uvicorn          # server, na kterém API běží
+httpx2           # jen pro testy API (TestClient)
+tzdata           # časová pásma na Windows: místní čas v exportu z API
