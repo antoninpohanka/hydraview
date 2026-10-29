@@ -33,13 +33,16 @@ from backend import db
 from backend.pipeline import fetch, load, run
 from tests.server_chmu import ServerCHMU
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
-                              vzorek_ciselnik_historical, vzorek_denni, vzorek_katalog, vzorek_mesicni,
-                              HLAVICKA_METADAT_STANIC)
+                              vzorek_ciselnik_historical, vzorek_denni, vzorek_katalog, vzorek_krivka,
+                              vzorek_mdq, vzorek_mesicni, vzorek_monq, vzorek_ny, HLAVICKA_METADAT_STANIC)
 
 BOHUMIN = "0-203-1-294000"
 BUDISOV = "0-203-1-247100"
 TED = datetime(2026, 10, 10, 12, 0, tzinfo=timezone.utc)   # „teď“ většiny testů: sobota 10. 10. 2026 v poledne UTC
 UTC = timezone.utc
+CHARAKTERISTIKY = "characteristic/data/hydrological_characteristic/"
+KRIVKY = "characteristic/data/discharge_rating_curve/"
+CAS_KRIVKY = datetime(2026, 10, 10, 2, 17, 4, tzinfo=timezone.utc)   # křivky ČHMÚ přegeneruje každou noc
 
 
 def katalog_se_stanicemi(vytvoreno="2026-10-09T23:00:04Z"):
@@ -97,6 +100,14 @@ def denni_historicky(objid, rok):
         for radek in rada["tsData"]["data"]["values"]:
             radek[0] = f"{rok}{radek[0][4:]}"
     return data
+
+
+def hodinovy_historicky(objid, rok):
+    """Hodinový historický soubor (historical/data/hourly): dvě hodiny řad HH a QH."""
+    def rada(kod, jednotka, hodnoty):
+        return {"tsConID": kod, "unit": jednotka, "tsData": {"type": "DataCollection", "data": {
+            "header": "DT,VAL", "values": [[f"{rok}-01-01T{i:02d}:00:00Z", h] for i, h in enumerate(hodnoty)]}}}
+    return {"objID": objid, "tsList": [rada("HH", "CM", [150, 151]), rada("QH", "M3_S", [9.1, 9.3])]}
 
 
 class TestKola(unittest.TestCase):
@@ -164,6 +175,14 @@ class TestKola(unittest.TestCase):
         s.pridej("historical/data/daily/H_0-203-1-001000_DQ_1919.json", denni_historicky("0-203-1-001000", 1919),
                  cas=cas_hist)                          # cizí stanice
         s.pridej(f"historical/data/monthly/H_{BOHUMIN}_MQ_2025.json", vzorek_mesicni(), cas=cas_hist)
+        # charakteristiky a křivka Bohumína; Budišov je nemá, cizí stanice ano
+        cas_char = datetime(2026, 5, 13, 7, 51, 3, tzinfo=UTC)
+        for jmeno, data in (("CHAR_MDQ", vzorek_mdq()), ("CHAR_MONQ", vzorek_monq()), ("NY", vzorek_ny())):
+            s.pridej(f"{CHARAKTERISTIKY}{jmeno}_{BOHUMIN}.json", data, cas=cas_char)
+        cizi = vzorek_mdq()
+        cizi["objID"] = "0-203-1-001000"
+        s.pridej(f"{CHARAKTERISTIKY}CHAR_MDQ_0-203-1-001000.json", cizi, cas=cas_char)
+        s.pridej(f"{KRIVKY}RC_{BOHUMIN}.json", vzorek_krivka(), cas=CAS_KRIVKY)
 
     # --- pomocné funkce --------------------------------------------------------
 
@@ -384,7 +403,8 @@ class TestBeznyProvoz(TestKola):
     def test_now_i_uprostred_dlouheho_kola(self):
         with mock.patch.object(run, "NOW_ZNOVU_PO", 0):           # „dlouhé kolo“: now znovu před každým dnem
             self.assertEqual(self.kolo(), 0)
-        self.assertEqual(self.zpravy().count("now:"), 1 + 3)      # krok now a pak před každým ze tří dnů
+        # krok now, pak před každým ze tří dnů recent a před každým ze čtyř souborů charakteristik
+        self.assertEqual(self.zpravy().count("now:"), 1 + 3 + 4)
 
     def test_cteni_neblokuje_zapis(self):
         self.kolo()
@@ -821,7 +841,7 @@ class TestPoruchy(TestKola):
         spojeni.execute("CREATE TABLE observation (station_id TEXT, ts TEXT, value REAL)")   # stavba verze 0
         spojeni.close()
         self.assertEqual(self.kolo(), 2)
-        self.assertIn("program čeká verzi 2", self.zpravy())
+        self.assertIn("program čeká verzi 3", self.zpravy())
         self.assertEqual(self.server.dotazy, [])
 
     def test_bez_vymezeni(self):
@@ -945,6 +965,122 @@ class TestHistorieAZkouska(TestKola):
                          [f"H_{BOHUMIN}_DQ_2025.json"])                                     # jen poslední rok
         self.assertFalse(self.existuje("stav-stahovani.txt"))
         self.assertIn("ZKUŠEBNÍ PROVOZ", self.zpravy())
+        self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
+        self.assertFalse(self.existuje("raw", "historical", "hourly"))
+
+
+# ---------------------------------------------------------------------------
+# 3a. Charakteristiky, měrné křivky a hodinová data
+# ---------------------------------------------------------------------------
+
+class TestCharakteristiky(TestKola):
+
+    def dotazy_charakteristik(self):
+        return [c for c, _ in self.server.dotazy if c.startswith("characteristic/")]
+
+    def novy_den(self, krivka=None):
+        """Na server přidá katalog a číselník z 10. 10. a znovu vygenerovanou křivku. Vrátí čas dalšího kola."""
+        cas = datetime(2026, 10, 10, 23, 1, 9, tzinfo=UTC)
+        self.server.pridej("recent/metadata/meta1-20261010.json", katalog_se_stanicemi("2026-10-10T23:00:04Z"), cas=cas)
+        self.server.pridej("recent/metadata/meta2-20261010.json", ciselnik_recent("2026-10-10T23:00:06Z"), cas=cas)
+        self.server.pridej(f"{KRIVKY}RC_{BOHUMIN}.json", krivka or vzorek_krivka(), cas=CAS_KRIVKY + timedelta(days=1))
+        self.server.dotazy.clear()
+        self.vymaz_zpravy()
+        return datetime(2026, 10, 10, 23, 10, tzinfo=UTC)
+
+    def test_prvni_kolo_stahne_charakteristiky(self):
+        self.assertEqual(self.kolo(), 0)
+        slozka = os.path.join(self.koren, "raw", "characteristic", "hydrological_characteristic")
+        self.assertEqual(sorted(os.listdir(slozka)), [f"CHAR_MDQ_{BOHUMIN}.json", f"CHAR_MONQ_{BOHUMIN}.json",
+                                                      f"NY_{BOHUMIN}.json"])      # cizí stanice ne
+        self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic WHERE station_id = ?", BOHUMIN), [(58,)])
+        self.assertEqual(self.dotaz("SELECT COUNT(*), MIN(curve_id) FROM rating_curve"), [(10, "65")])
+        self.assertIn("charakteristiky hydrological_characteristic: souborů našich stanic na serveru: 3; nový: 3",
+                      self.zpravy())
+        self.assertIn("charakteristiky discharge_rating_curve: souborů našich stanic na serveru: 1; nový: 1",
+                      self.zpravy())
+
+    def test_bez_noveho_katalogu_se_nekontroluji(self):
+        self.kolo()
+        self.server.dotazy.clear()
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 0)
+        self.assertEqual(self.dotazy_charakteristik(), [])
+
+    def test_s_novym_katalogem_se_zkontroluji(self):
+        self.kolo()
+        ted = self.novy_den()                                       # křivka se stejným obsahem
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertEqual(self.dotazy_charakteristik(), [CHARAKTERISTIKY, KRIVKY, f"{KRIVKY}RC_{BOHUMIN}.json"])
+        self.assertIn("charakteristiky hydrological_characteristic: souborů našich stanic na serveru: 3; "
+                      "už staženo: 3", self.zpravy())
+        self.assertIn("charakteristiky discharge_rating_curve: souborů našich stanic na serveru: 1; "
+                      "beze změny: 1", self.zpravy())
+        # křivka má čas nového souboru, další kontrola ji tedy nestáhne znovu
+        self.server.dotazy.clear()
+        self.kolo(historie=True, ted=ted + timedelta(hours=1), recent_od=None)
+        self.assertEqual(self.dotazy_charakteristik(), [CHARAKTERISTIKY, KRIVKY])
+
+    def test_nova_krivka(self):
+        self.kolo()
+        nova = vzorek_krivka()
+        nova["curveID"] = "66"
+        nova["dtFrom"] = "01.10.2026"
+        nova["curveData"]["data"]["values"][0] = [100, 2.7]
+        ted = self.novy_den(krivka=nova)
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertEqual(self.dotaz("SELECT DISTINCT curve_id, valid_from FROM rating_curve"), [("66", "2026-10-01")])
+        self.assertEqual(self.dotaz("SELECT q FROM rating_curve WHERE h = 100"), [(2.7,)])
+        self.assertIn(f"charakteristiky: měrná křivka stanice {BOHUMIN} č. 66: zapsáno bodů: 10 "
+                      "(nahradila křivku č. 65)", self.zpravy())
+
+    def test_nepovedeny_vypis_se_zkusi_v_dalsim_kole(self):
+        self.server.porucha(CHARAKTERISTIKY, "403")
+        self.assertEqual(self.kolo(), 1)
+        self.assertIn("CHYBA: charakteristiky hydrological_characteristic: ", self.zpravy())
+        self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
+        # bez nového katalogu, ale složka sady je prázdná: zkusí se hned v dalším kole
+        self.server.dotazy.clear()
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 0)
+        self.assertIn(CHARAKTERISTIKY, self.dotazy_charakteristik())
+        self.assertNotIn(f"{KRIVKY}RC_{BOHUMIN}.json", self.dotazy_charakteristik())   # křivka už je aktuální
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic"), [(58,)])
+
+    def test_vadna_krivka_nezastavi_ostatni(self):
+        vadna = vzorek_krivka()
+        vadna["curveData"]["data"]["values"] = []
+        self.server.pridej(f"{KRIVKY}RC_{BOHUMIN}.json", vadna, cas=CAS_KRIVKY)
+        self.assertEqual(self.kolo(), 1)
+        self.assertIn("měrná křivka nemá žádný bod", self.zpravy())
+        self.assertFalse(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic"), [(58,)])
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM rating_curve"), [(0,)])
+
+    def test_smazana_databaze_se_stazenymi_charakteristikami(self):
+        self.kolo()
+        os.remove(os.path.join(self.koren, "hydro.sqlite"))
+        for slozka in (("raw", "now"), ("raw", "recent"), ("metadata",)):
+            shutil.rmtree(os.path.join(self.koren, *slozka))
+        self.assertEqual(self.kolo(ted=TED + timedelta(days=1), recent_od=None), 2)
+        self.assertIn(f"ve složce {os.path.join(self.koren, 'raw', 'characteristic')}", self.zpravy())
+
+    def test_hodinova_data_jen_s_volbou(self):
+        self.server.pridej(f"historical/data/hourly/H_{BOHUMIN}_HQ_2025.json", hodinovy_historicky(BOHUMIN, 2025),
+                           cas=datetime(2026, 5, 21, 11, 30, 4, tzinfo=UTC))
+        self.assertEqual(self.kolo(historie=True), 0)
+        self.assertFalse(self.existuje("raw", "historical", "hourly"))
+        self.assertEqual(self.kolo(historie=True, hodinova=True, recent_od=None), 0)
+        self.assertTrue(self.existuje("raw", "historical", "hourly", f"H_{BOHUMIN}_HQ_2025.json"))
+        self.assertEqual(self.dotaz("SELECT tscon_id, COUNT(*) FROM observation WHERE tscon_id IN ('HH', 'QH') "
+                                    "GROUP BY tscon_id ORDER BY tscon_id"), [("HH", 2), ("QH", 2)])
+        self.assertIn("historical hourly: souborů našich stanic na serveru: 1; nový: 1", self.zpravy())
+
+    def test_zkouska_hodinova_data_nestahuje(self):
+        # příkazová řádka tu kombinaci nepustí, kolo() ji ale musí zvládnout samo
+        self.server.pridej(f"historical/data/hourly/H_{BOHUMIN}_HQ_2025.json", hodinovy_historicky(BOHUMIN, 2025),
+                           cas=datetime(2026, 5, 21, 11, 30, 4, tzinfo=UTC))
+        self.assertEqual(self.kolo(zkouska=True, hodinova=True, recent_od=None), 0)
+        self.assertFalse(self.existuje("raw", "historical", "hourly"))
 
 
 # ---------------------------------------------------------------------------
@@ -991,6 +1127,16 @@ class TestPrikazovaRadka(TestKola):
             with mock.patch.object(run, "datetime", wraps=datetime) as hodiny, redirect_stdout(io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()) as chyby:
                 hodiny.now.return_value = ted
+                with self.assertRaises(SystemExit) as konec:
+                    run.main(argumenty)
+            self.assertEqual(konec.exception.code, 2)
+            self.assertIn(zprava, chyby.getvalue())
+
+    def test_hodinova_jen_s_historii(self):
+        pripady = ((["--hodinova"], "--hodinova jde jen spolu se --historie"),
+                   (["--historie", "--hodinova", "--zkouska"], "--hodinova nejde použít se --zkouska"))
+        for argumenty, zprava in pripady:
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()) as chyby:
                 with self.assertRaises(SystemExit) as konec:
                     run.main(argumenty)
             self.assertEqual(konec.exception.code, 2)

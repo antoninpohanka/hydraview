@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Testy frontendu</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; }
+    li.ok { color: #1b6b3a; } li.chyba { color: #b3261e; }
+    small { color: #555; }
+  </style>
+</head>
+<body>
+  <div id="vysledek">Testy běží…</div>
+  <!-- detail.js potřebuje Chart.js (graf.js), Leaflet ne -->
+  <script src="vendor/chartjs/chart.umd.min.js"></script>
+  <script type="module" src="js/testy.js"></script>
+</body>
+</html>

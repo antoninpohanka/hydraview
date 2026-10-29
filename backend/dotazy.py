@@ -2,6 +2,7 @@
 # časové řady a předpovědi. Jen čte. Na FastAPI nezávisí (HTTP řeší api.py),
 # takže jde použít i z testů nebo z notebooku.
 
+import math
 import os
 import re
 import sqlite3
@@ -123,6 +124,11 @@ def otevri_pro_cteni(cesta: str) -> sqlite3.Connection:
         raise DatabazeNedostupna(f"databáze {cesta} nejde otevřít: {chyba}") from None
     try:
         verze = spojeni.execute("PRAGMA user_version").fetchone()[0]
+        if verze in db.PREVODITELNE:
+            # API jen čte, převést databázi samo nesmí
+            raise DatabazeNedostupna(f"databáze {cesta} má stavbu verze {verze}, program čeká "
+                                     f"{db.VERZE_STAVBY}. Převede ji příští kolo stahování, nebo hned "
+                                     "příkaz python -m backend.db")
         if verze != db.VERZE_STAVBY:
             raise DatabazeNedostupna(f"databáze {cesta} má stavbu verze {verze}, program čeká "
                                      f"{db.VERZE_STAVBY} (prázdný nebo starý soubor)")
@@ -396,6 +402,14 @@ def detail_stanice(spojeni, oznaceni: str) -> dict | None:
         s["predpovedi"][velicina] = spojeni.execute("""
             SELECT MAX(origin_ts) FROM forecast WHERE station_id = ? AND tscon_id = ?
         """, (s["id"], velicina + "_F")).fetchone()[0]      # počátek posledního běhu, nebo None
+
+    s["charakteristiky"] = charakteristiky(spojeni, s["id"])
+    krivka = merna_krivka(spojeni, s["id"])
+    s["merna_krivka"] = None
+    if krivka["body"]:
+        stavy = [b["h"] for b in krivka["body"]]
+        s["merna_krivka"] = {k: krivka[k] for k in ("cislo", "platnost_od", "platnost_do")}
+        s["merna_krivka"].update(bodu=len(stavy), h_od=min(stavy), h_do=max(stavy))
     return s
 
 
@@ -419,6 +433,50 @@ def _rady(spojeni, stanice_id: str) -> list[dict]:
                 "do": do,
             })
     return rady
+
+
+# Dlouhodobé charakteristiky ČHMÚ ve tvaru pro web; None, když je stanice nemá.
+# Průtoky v m3/s, srážka v mm.
+def charakteristiky(spojeni, stanice_id: str) -> dict | None:
+    hodnoty, obdobi = {}, {}
+    for typ, param, hodnota, per in spojeni.execute("""
+            SELECT char_type, param, value, period FROM characteristic
+            WHERE station_id = ? ORDER BY char_type, param
+            """, (stanice_id,)):
+        hodnoty.setdefault(typ, {})[param] = hodnota
+        obdobi[typ] = per
+    if not hodnoty:
+        return None
+    mesice = sorted(set().union(*(hodnoty.get(typ, {}) for typ in ("QM_AVG", "QM_MIN", "QM_MAX"))))
+    return {
+        "prumerny_prutok": hodnoty.get("QA", {}).get(0),     # Qa
+        "prumerna_srazka": hodnoty.get("PA", {}).get(0),     # Pa, srážka na povodí za rok
+        "obdobi": obdobi.get("QM") or obdobi.get("QA"),
+        "m_denni": [{"m": m, "q": q} for m, q in sorted(hodnoty.get("QM", {}).items())],
+        "mesicni": [{"mesic": mesic,
+                     "prumer": hodnoty.get("QM_AVG", {}).get(mesic),
+                     "min": hodnoty.get("QM_MIN", {}).get(mesic),
+                     "max": hodnoty.get("QM_MAX", {}).get(mesic)} for mesic in mesice],
+        "mesicni_obdobi": obdobi.get("QM_AVG") or obdobi.get("QM_MIN") or obdobi.get("QM_MAX"),
+        "n_lete": [{"n": n, "q": q} for n, q in sorted(hodnoty.get("QN", {}).items())],
+        "n_lete_vyhodnoceno": obdobi.get("QN"),
+    }
+
+
+def merna_krivka(spojeni, stanice_id: str) -> dict:
+    radky = spojeni.execute("""
+        SELECT h, q, curve_id, valid_from, valid_to FROM rating_curve WHERE station_id = ? ORDER BY h
+    """, (stanice_id,)).fetchall()
+    jednotky = _jednotky(spojeni)
+    return {
+        "stanice": stanice_id,
+        "cislo": radky[0][2] if radky else None,
+        "platnost_od": radky[0][3] if radky else None,
+        "platnost_do": radky[0][4] if radky else None,
+        "jednotka_h": jednotky.get("H"),
+        "jednotka_q": jednotky.get("Q"),
+        "body": [{"h": h, "q": q} for h, q, _, _, _ in radky],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -639,15 +697,146 @@ def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = Non
     if pocatek is not None and not body:
         return None
 
-    nazev, jednotka = spojeni.execute(
-        "SELECT name, unit FROM indicator WHERE tscon_id = ?", (kod,)).fetchone() or (None, None)
+    nazev, jednotka = _ukazatel(spojeni, kod)
     return {
         "stanice": stanice_id,
         "velicina": velicina,
         "nazev": nazev,
         "jednotka": jednotka,
         "pocatek": pocatek_text,
+        "nejvyssi": _nejvyssi(spojeni, stanice_id, velicina, body),
         "body": body,
+    }
+
+
+def _ukazatel(spojeni, kod: str) -> tuple:
+    return spojeni.execute("SELECT name, unit FROM indicator WHERE tscon_id = ?", (kod,)).fetchone() or (None, None)
+
+
+# Nejvyšší hodnota běhu a stav, kterého by podle ní stanice dosáhla. Stav jen u veličiny,
+# podle které se vyhlašují SPA (C10); druhou veličinu není s čím porovnat.
+def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | None:
+    s_hodnotou = [b for b in body if b["hodnota"] is not None]
+    if not s_hodnotou:
+        return None
+    nejvyssi = max(s_hodnotou, key=lambda b: b["hodnota"])          # při shodě ten dřívější
+    stav = None
+    spa_typ = spojeni.execute("SELECT spa_typ FROM station WHERE station_id = ?", (stanice_id,)).fetchone()
+    if spa_typ and spa_typ[0] == velicina:
+        limity = _limity(spojeni, stanice_id).get(stanice_id, {})
+        h, q = (nejvyssi["hodnota"], None) if velicina == "H" else (None, nejvyssi["hodnota"])
+        stav = urci_stav(velicina, limity, h, q)
+    return {"cas": nejvyssi["cas"], "hodnota": nejvyssi["hodnota"], "stav": stav, "stav_nazev": STAVY.get(stav)}
+
+
+def _okno_pocatku(od: str | None, do: str | None) -> tuple:
+    od_cas = precti_cas(od, "od") if od else None
+    do_cas = precti_cas(do, "do", konec_dne=True) if do else None
+    if od_cas and do_cas and od_cas > do_cas:
+        raise ChybaParametru("od musí být dřív než do")
+    return (na_text(od_cas) if od_cas else None), (na_text(do_cas) if do_cas else None)
+
+
+# Víc běhů i s hodnotami, třeba pro srovnání v grafu: nejnovějších nejvýš `pocet` běhů
+# s počátkem v okně [od, do], seřazené od nejstaršího.
+def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None,
+         pocet: int = 20) -> dict:
+    od_text, do_text = _okno_pocatku(od, do)
+    kod = velicina + "_F"
+    pocatky = [radek[0] for radek in spojeni.execute("""
+        SELECT DISTINCT origin_ts FROM forecast
+        WHERE station_id = ? AND tscon_id = ? AND (? IS NULL OR origin_ts >= ?) AND (? IS NULL OR origin_ts <= ?)
+        ORDER BY origin_ts DESC LIMIT ?
+    """, (stanice_id, kod, od_text, od_text, do_text, do_text, pocet))]
+    pocatky.reverse()
+
+    body = {}
+    if pocatky:
+        # vybrané počátky jdou v klíči tabulky za sebou, stačí jeden průchod od prvního k poslednímu
+        for pocatek, ts, hodnota in spojeni.execute("""
+                SELECT origin_ts, ts, value FROM forecast
+                WHERE station_id = ? AND tscon_id = ? AND origin_ts >= ? AND origin_ts <= ?
+                ORDER BY origin_ts, ts
+                """, (stanice_id, kod, pocatky[0], pocatky[-1])):
+            body.setdefault(pocatek, []).append({"cas": ts, "hodnota": hodnota})
+
+    nazev, jednotka = _ukazatel(spojeni, kod)
+    return {
+        "stanice": stanice_id,
+        "velicina": velicina,
+        "nazev": nazev,
+        "jednotka": jednotka,
+        "behy": [{"pocatek": p, "body": body.get(p, [])} for p in pocatky],
+    }
+
+
+# Přesnost předpovědí podle předstihu (o kolik hodin dopředu hodnota platí): každá hodnota
+# běhu se porovná s měřením ve stejný čas. Pro srovnání „setrvalý stav“: předpověď, že
+# zůstane poslední měření před počátkem běhu (nejvýš hodinu staré). Počátek je čas první
+# hodnoty běhu; ČHMÚ ho vydává pár minut předtím (HPPS: vydáno 6:55, první hodnota 7:00).
+def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None) -> dict:
+    od_text, do_text = _okno_pocatku(od, do)
+    parametry = {"stanice": stanice_id, "kod_f": velicina + "_F", "kod_o": PROVOZNI[velicina],
+                 "od": od_text, "do": do_text}
+    # dvojice předpověď – měření: hodnota běhu a měření ve stejný čas
+    tabulky = """
+        FROM forecast f
+        JOIN observation o ON o.station_id = f.station_id AND o.tscon_id = :kod_o AND o.ts = f.ts
+    """
+    podminky = """
+        WHERE f.station_id = :stanice AND f.tscon_id = :kod_f
+          AND (:od IS NULL OR f.origin_ts >= :od) AND (:do IS NULL OR f.origin_ts <= :do)
+          AND f.value IS NOT NULL AND o.value IS NOT NULL
+    """
+    behu, prvni, posledni = spojeni.execute(
+        f"SELECT COUNT(DISTINCT f.origin_ts), MIN(f.origin_ts), MAX(f.origin_ts) {tabulky} {podminky}",
+        parametry).fetchone()
+
+    radky = spojeni.execute(f"""
+        WITH vychozi AS (
+            SELECT origin_ts,
+                   (SELECT value FROM observation m
+                    WHERE m.station_id = :stanice AND m.tscon_id = :kod_o AND m.value IS NOT NULL
+                      AND m.ts < b.origin_ts
+                      AND m.ts >= strftime('%Y-%m-%dT%H:%M:%SZ', b.origin_ts, '-1 hour')
+                    ORDER BY m.ts DESC LIMIT 1) AS hodnota
+            FROM (SELECT DISTINCT origin_ts FROM forecast
+                  WHERE station_id = :stanice AND tscon_id = :kod_f
+                    AND (:od IS NULL OR origin_ts >= :od) AND (:do IS NULL OR origin_ts <= :do)) AS b
+        )
+        SELECT CAST(ROUND((julianday(f.ts) - julianday(f.origin_ts)) * 24) AS INTEGER) AS predstih,
+               COUNT(*),
+               AVG(f.value - o.value),
+               AVG(ABS(f.value - o.value)),
+               AVG((f.value - o.value) * (f.value - o.value)),
+               MAX(ABS(f.value - o.value)),
+               COUNT(v.hodnota),
+               AVG(ABS(v.hodnota - o.value))
+        {tabulky}
+        JOIN vychozi v ON v.origin_ts = f.origin_ts
+        {podminky}
+        GROUP BY predstih
+        ORDER BY predstih
+    """, parametry).fetchall()
+
+    return {
+        "stanice": stanice_id,
+        "velicina": velicina,
+        "nazev": VELICINY[velicina],
+        "jednotka": _ukazatel(spojeni, PROVOZNI[velicina])[1],
+        "behu": behu,
+        "od": prvni,
+        "do": posledni,
+        "predstih": [{
+            "hodin": hodin,
+            "dvojic": n,
+            "chyba": _zaokrouhli(chyba),                  # průměrná chyba: + = předpověď vyšší než skutečnost
+            "abs_chyba": _zaokrouhli(abs_chyba),          # průměrná absolutní chyba (MAE)
+            "kv_chyba": _zaokrouhli(math.sqrt(ctverec)),  # odmocnina z průměru čtverců (RMSE)
+            "max_chyba": _zaokrouhli(nejvetsi),
+            "setrvalost": _zaokrouhli(setrvalost),        # průměrná absolutní chyba setrvalého stavu
+            "dvojic_setrvalost": n_setrvalost,
+        } for hodin, n, chyba, abs_chyba, ctverec, nejvetsi, n_setrvalost, setrvalost in radky],
     }
 
 

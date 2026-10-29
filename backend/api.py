@@ -5,6 +5,7 @@
 # Dokumentace, ve které jde všechno vyzkoušet: http://127.0.0.1:8000/docs
 
 import argparse
+import mimetypes
 import multiprocessing
 import os
 import signal
@@ -24,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend import db, dotazy, export
 
-VERZE = "1.0"
+VERZE = "1.1"
 MAX_RADKU_EXPORTU = 1_000_000        # list Excelu unese 1 048 576 řádků
 
 POPIS_API = """
@@ -155,6 +156,33 @@ def predpovedi(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: Parametr
     return dotazy.pocatky_predpovedi(spojeni, s["id"], velicina, pocet)
 
 
+@router.get("/stanice/{stanice_id}/behy", tags=["data"],
+            summary="Víc běhů předpovědi i s hodnotami (srovnání v grafu)")
+def behy(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelicinaPredpovedi = "H",
+         od: Annotated[str | None, Query(description="nejstarší počátek běhu, včetně")] = None,
+         do: Annotated[str | None, Query(description="nejnovější počátek běhu, včetně; "
+                                                     "samotné datum = celý den")] = None,
+         pocet: Annotated[int, Query(ge=1, le=100, description="nejvýš tolik nejnovějších běhů z okna")] = 20):
+    s = _stanice_nebo_404(spojeni, stanice_id)
+    return dotazy.behy(spojeni, s["id"], velicina, od, do, pocet)
+
+
+@router.get("/stanice/{stanice_id}/presnost", tags=["data"],
+            summary="Přesnost předpovědí ČHMÚ podle předstihu, se srovnáním se setrvalým stavem")
+def presnost(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelicinaPredpovedi = "H",
+             od: Annotated[str | None, Query(description="jen běhy s počátkem od, včetně")] = None,
+             do: Annotated[str | None, Query(description="jen běhy s počátkem do, včetně")] = None):
+    s = _stanice_nebo_404(spojeni, stanice_id)
+    return dotazy.presnost(spojeni, s["id"], velicina, od, do)
+
+
+@router.get("/stanice/{stanice_id}/merna-krivka", tags=["stanice"],
+            summary="Platná měrná křivka stanice (vodní stav -> průtok)")
+def merna_krivka(stanice_id: OznaceniStanice, spojeni: Spojeni):
+    s = _stanice_nebo_404(spojeni, stanice_id)
+    return dotazy.merna_krivka(spojeni, s["id"])
+
+
 @router.get("/stanice/{stanice_id}/export", tags=["data"],
             summary="Stažení řady jako CSV (pro programy) nebo XLSX (pro Excel)")
 def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
@@ -228,6 +256,16 @@ def _na_dokumentaci():
     return RedirectResponse("/docs")
 
 
+# Soubory stránky s hlavičkou Cache-Control: no-cache: prohlížeč se před každým použitím zeptá,
+# jestli se soubor nezměnil (nezměněný = krátká odpověď 304). Bez ní by po nahrání nové verze
+# mohl ještě den používat staré skripty z mezipaměti, třeba napůl staré a napůl nové.
+class SouboryStranky(StaticFiles):
+    def file_response(self, *args, **kwargs) -> Response:
+        odpoved = super().file_response(*args, **kwargs)
+        odpoved.headers["Cache-Control"] = "no-cache"
+        return odpoved
+
+
 # Aplikace jako funkce: testy si vytvoří vlastní s pokusnou databází.
 def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = "frontend") -> FastAPI:
     app = FastAPI(title="Hydrologická data povodí Odry", version=VERZE, description=POPIS_API)
@@ -243,10 +281,15 @@ def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = 
     app.add_exception_handler(export.ChybaExportu, _chyba_exportu)
     app.include_router(router)
 
-    # Až bude ve složce frontend index.html, stránka poběží na stejné adrese jako API.
-    # Musí být až za adresami API, jinak by „/“ zachytilo i je.
+    # Stránka (složka frontend) běží na stejné adrese jako API. Musí být až za adresami API,
+    # jinak by „/“ zachytilo i je.
     if frontend and os.path.isfile(os.path.join(frontend, "index.html")):
-        app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+        # Windows bere typy souborů z registru, kde u .js bývá text/plain; moduly JavaScriptu
+        # s takovým typem prohlížeč odmítne spustit. Proto typy souborů stránky napevno.
+        for typ, pripona in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"),
+                             ("application/geo+json", ".geojson")):
+            mimetypes.add_type(typ, pripona)
+        app.mount("/", SouboryStranky(directory=frontend, html=True), name="frontend")
     else:
         app.add_api_route("/", _na_dokumentaci, include_in_schema=False)
     return app
@@ -268,7 +311,7 @@ def main(argumenty: list[str] | None = None) -> int:
     if not os.path.isfile(volby.databaze):
         print(f"UPOZORNĚNÍ: databáze {volby.databaze} neexistuje, API bude odpovídat chybou 503.")
     adresa = f"http://{'127.0.0.1' if volby.host == '0.0.0.0' else volby.host}:{volby.port}"
-    print(f"API: {adresa}/api/info   dokumentace: {adresa}/docs   ukončení: Ctrl+C")
+    print(f"stránka: {adresa}/   dokumentace API: {adresa}/docs   ukončení: Ctrl+C")
     uvicorn.run(vytvor_aplikaci(volby.databaze), host=volby.host, port=volby.port)
     return 0
 

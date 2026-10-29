@@ -39,6 +39,8 @@ CHYBI = "na serveru není"
 # Identifikátor stanice může mít na konci i písmena (0-203-1-CB110100).
 VZOR_METADAT_RECENT = re.compile(r"(meta[12])-(\d{8})\.json", re.ASCII)
 VZOR_HISTORICAL = re.compile(r"H_(0-\d+-\d+-[0-9A-Za-z]+)_([A-Z0-9]+)_(\d{4})\.json", re.ASCII)
+# CHAR_MDQ_0-203-1-294000.json, CHAR_MONQ_…, NY_… (charakteristiky), RC_… (měrná křivka)
+VZOR_CHARAKTERISTIK = re.compile(r"(CHAR_MDQ|CHAR_MONQ|NY|RC)_(0-\d+-\d+-[0-9A-Za-z]+)\.json", re.ASCII)
 
 # Řádek výpisu složky:  <a href="meta1.json">meta1.json</a>       06-Feb-2026 11:08      154554
 # VZOR_ODKAZU vezme odkaz a zbytek řádku až po další odkaz, VZOR_CASU v něm najde čas.
@@ -269,4 +271,14 @@ def soubory_stanic(polozky: dict, stanice) -> list[tuple]:
         shoda = VZOR_HISTORICAL.fullmatch(jmeno)
         if shoda and shoda.group(1) in stanice:
             vybrane.append((jmeno, shoda.group(1), int(shoda.group(3)), cas))
+    return sorted(vybrane)
+
+
+# Soubory zadaných stanic z výpisu sekce characteristic, seřazené: [(jméno, stanice, čas), …]
+def soubory_charakteristik(polozky: dict, stanice) -> list[tuple]:
+    vybrane = []
+    for jmeno, cas in polozky.items():
+        shoda = VZOR_CHARAKTERISTIK.fullmatch(jmeno)
+        if shoda and shoda.group(2) in stanice:
+            vybrane.append((jmeno, shoda.group(2), cas))
     return sorted(vybrane)

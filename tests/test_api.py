@@ -13,7 +13,10 @@ TestClient z FastAPI (dotazy jdou rovnou do aplikace, server se nespouští).
 import csv
 import hashlib
 import io
+import json
+import mimetypes
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -23,6 +26,8 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from backend import api, db, dotazy, export
+from backend.pipeline import load, parse
+from tests.test_parse import vzorek_krivka, vzorek_mdq, vzorek_monq, vzorek_ny
 
 A = "0-203-1-294000"      # Bohumín: SPA podle H, předpověď, historická data
 B = "0-203-1-277000"      # Šance pod nádrží: SPA podle Q, teplota
@@ -133,7 +138,17 @@ def postav_databazi(cesta: str) -> None:
             for i, ts in enumerate(casy(pocatek, "2026-10-21T00:00:00Z", 60)[:66]):
                 predpovedi.append((A, "H_F", pocatek, ts, 150.0 + i + posun))
                 predpovedi.append((A, "Q_F", pocatek, ts, 9.0 + posun))
+        for i, ts in enumerate(casy("2026-10-16T05:00:00Z", "2026-10-19T00:00:00Z", 60)[:66]):
+            predpovedi.append((K, "H_F", "2026-10-16T05:00:00Z", ts, 250.0 + i))     # do 315 cm: 1. SPA
         spojeni.executemany("INSERT INTO forecast VALUES (?, ?, ?, ?, ?)", predpovedi)
+
+    # charakteristiky a křivka Bohumína ze skutečných souborů, u stanice C jen N-leté průtoky
+    for data in (vzorek_mdq(), vzorek_monq(), vzorek_ny()):
+        load.zapis(spojeni, parse.rozeber_charakteristiky(data))
+    load.zapis(spojeni, parse.rozeber_mernou_krivku(vzorek_krivka()))
+    jen_n_lete = vzorek_ny()
+    jen_n_lete["objID"] = C
+    load.zapis(spojeni, parse.rozeber_charakteristiky(jen_n_lete))
     spojeni.close()
 
 
@@ -568,6 +583,130 @@ class TestPredpovedi(SPokusnouDatabazi):
         self.assertEqual(len(self.json("/api/stanice/294000/predpovedi?pocet=1")), 1)
         self.json("/api/stanice/294000/predpovedi?pocet=0", kod=422)
 
+    def test_nejvyssi_hodnota_behu(self):
+        nejvyssi = self.json("/api/stanice/294000/predpoved")["nejvyssi"]
+        self.assertEqual(nejvyssi, {"cas": "2026-10-20T22:00:00Z", "hodnota": 225.0, "stav": "normalni",
+                                    "stav_nazev": "Normální stav"})
+        # průtok: SPA se v Bohumíně vyhlašují podle vodního stavu, stav se tedy neurčuje
+        nejvyssi = self.json("/api/stanice/294000/predpoved?velicina=Q")["nejvyssi"]
+        self.assertEqual(nejvyssi, {"cas": "2026-10-18T05:00:00Z", "hodnota": 19.0, "stav": None,
+                                    "stav_nazev": None})
+        nejvyssi = self.json(f"/api/stanice/{K}/predpoved")["nejvyssi"]
+        self.assertEqual((nejvyssi["hodnota"], nejvyssi["stav"]), (315.0, "spa1"))
+        self.assertIsNone(self.json("/api/stanice/257000/predpoved")["nejvyssi"])
+
+    def test_behy_s_hodnotami(self):
+        vysledek = self.json("/api/stanice/294000/behy")
+        self.assertEqual([b["pocatek"] for b in vysledek["behy"]], ["2026-10-17T05:00:00Z", "2026-10-18T05:00:00Z"])
+        self.assertEqual([len(b["body"]) for b in vysledek["behy"]], [66, 66])
+        self.assertEqual(vysledek["behy"][1]["body"][0], {"cas": "2026-10-18T05:00:00Z", "hodnota": 160.0})
+        self.assertEqual(vysledek["jednotka"], "cm")
+        self.assertEqual([b["pocatek"] for b in self.json("/api/stanice/294000/behy?od=2026-10-18")["behy"]],
+                         ["2026-10-18T05:00:00Z"])
+        self.assertEqual([b["pocatek"] for b in self.json("/api/stanice/294000/behy?do=2026-10-17")["behy"]],
+                         ["2026-10-17T05:00:00Z"])
+        self.assertEqual([b["pocatek"] for b in self.json("/api/stanice/294000/behy?pocet=1")["behy"]],
+                         ["2026-10-18T05:00:00Z"])                       # nejnovější
+        self.assertEqual(self.json("/api/stanice/257000/behy")["behy"], [])
+        self.json("/api/stanice/294000/behy?od=2026-10-19&do=2026-10-18", kod=422)
+        self.json("/api/stanice/294000/behy?pocet=101", kod=422)
+
+    def test_presnost(self):
+        # Běh ze 17. 10. má hodnoty 150 + předstih, ze 18. 10. 160 + předstih; měření je 150 cm
+        # a od 18. 10. 9:00 stoupá na 170 cm ve 12:00 (vodni_stav_a). Páry jsou do 12:00.
+        presnost = self.json("/api/stanice/294000/presnost")
+        self.assertEqual((presnost["behu"], presnost["od"], presnost["do"]),
+                         (2, "2026-10-17T05:00:00Z", "2026-10-18T05:00:00Z"))
+        self.assertEqual(presnost["jednotka"], "cm")
+        predstih = {p["hodin"]: p for p in presnost["predstih"]}
+        self.assertEqual(sorted(predstih), list(range(32)))              # 17. 10. 5:00 + 31 h = 18. 10. 12:00
+        self.assertEqual(predstih[0], {"hodin": 0, "dvojic": 2, "chyba": 5.0, "abs_chyba": 5.0, "kv_chyba": 7.07107,
+                                       "max_chyba": 10.0, "setrvalost": 0.0, "dvojic_setrvalost": 2})
+        # 7 h: první běh +7 cm, druhý 167 proti 170 (−3); setrvalý stav 150 proti 150 a 170
+        self.assertEqual(predstih[7], {"hodin": 7, "dvojic": 2, "chyba": 2.0, "abs_chyba": 5.0, "kv_chyba": 5.38516,
+                                       "max_chyba": 7.0, "setrvalost": 10.0, "dvojic_setrvalost": 2})
+        self.assertEqual((predstih[29]["dvojic"], predstih[29]["chyba"]), (1, 22.3333))
+
+    def test_presnost_setrvaly_stav_z_mereni_pred_pocatkem(self):
+        """Setrvalý stav = poslední měření před počátkem běhu, nejvýš hodinu staré."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as slozka:
+            spojeni = db.pripoj(os.path.join(slozka, "hydro.sqlite"))
+            try:
+                with spojeni:
+                    spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'CM', 'cm', '2026-10-17T23:00:04Z')",
+                                        [("H", "Vodní stav"), ("H_F", "Modelová předpověď vodního stavu")])
+                    spojeni.execute("INSERT INTO station VALUES (?, '294000', 'Bohumín', 'Odra', 49.9, 18.3, 'H', 1, "
+                                    "NULL, NULL, '2-03', '2026-10-17T23:00:04Z')", (A,))
+                    # 1. běh: ve 4:50 naměřeno 100, přesně v počátku 5:00 už 200, to ale při vydání
+                    # předpovědi ještě známé nebylo. 2. běh: poslední měření před ním je 2 h staré.
+                    spojeni.executemany("INSERT INTO observation VALUES (?, 'H', ?, ?)", [
+                        (A, "2026-10-10T04:50:00Z", 100.0), (A, "2026-10-10T05:00:00Z", 200.0),
+                        (A, "2026-10-10T06:00:00Z", 200.0), (A, "2026-10-11T03:00:00Z", 50.0),
+                        (A, "2026-10-11T05:00:00Z", 60.0), (A, "2026-10-11T06:00:00Z", 70.0)])
+                    spojeni.executemany("INSERT INTO forecast VALUES (?, 'H_F', ?, ?, ?)", [
+                        (A, "2026-10-10T05:00:00Z", "2026-10-10T05:00:00Z", 190.0),
+                        (A, "2026-10-10T05:00:00Z", "2026-10-10T06:00:00Z", 210.0),
+                        (A, "2026-10-11T05:00:00Z", "2026-10-11T05:00:00Z", 60.0),
+                        (A, "2026-10-11T05:00:00Z", "2026-10-11T06:00:00Z", 75.0)])
+                presnost = dotazy.presnost(spojeni, A, "H")
+            finally:
+                spojeni.close()
+        self.assertEqual(presnost["behu"], 2)
+        self.assertEqual(presnost["predstih"], [
+            {"hodin": 0, "dvojic": 2, "chyba": -5.0, "abs_chyba": 5.0, "kv_chyba": 7.07107, "max_chyba": 10.0,
+             "setrvalost": 100.0, "dvojic_setrvalost": 1},
+            {"hodin": 1, "dvojic": 2, "chyba": 7.5, "abs_chyba": 7.5, "kv_chyba": 7.90569, "max_chyba": 10.0,
+             "setrvalost": 100.0, "dvojic_setrvalost": 1},
+        ])
+
+    def test_presnost_v_okne_a_pro_prutok(self):
+        presnost = self.json("/api/stanice/294000/presnost?od=2026-10-18")
+        self.assertEqual((presnost["behu"], len(presnost["predstih"])), (1, 8))
+        prutok = self.json("/api/stanice/294000/presnost?velicina=Q")
+        self.assertEqual((prutok["predstih"][0]["chyba"], prutok["predstih"][0]["setrvalost"]), (5.0, 0.0))
+        self.assertEqual(prutok["jednotka"], "m3/s")
+        bez = self.json("/api/stanice/257000/presnost")
+        self.assertEqual((bez["behu"], bez["od"], bez["predstih"]), (0, None, []))
+        self.json("/api/stanice/294000/presnost?velicina=T", kod=422)
+
+
+class TestCharakteristik(SPokusnouDatabazi):
+
+    def test_detail_s_charakteristikami(self):
+        detail = self.json("/api/stanice/294000")
+        ch = detail["charakteristiky"]
+        self.assertEqual((ch["prumerny_prutok"], ch["prumerna_srazka"], ch["obdobi"]), (41, 795, "1991 - 2020"))
+        self.assertEqual(ch["m_denni"][0], {"m": 30, "q": 88.6})
+        self.assertEqual(len(ch["m_denni"]), 13)
+        self.assertEqual(ch["mesicni"][6], {"mesic": 7, "prumer": 45.1, "min": 6.44, "max": 1830})
+        self.assertEqual(ch["mesicni_obdobi"], "1991 - 2020")
+        self.assertEqual(ch["n_lete"][-1], {"n": 100, "q": 1810})
+        self.assertEqual(ch["n_lete_vyhodnoceno"], "2014")
+        self.assertEqual(detail["merna_krivka"], {"cislo": "65", "platnost_od": "2025-07-28", "platnost_do": None,
+                                                  "bodu": 10, "h_od": 100, "h_do": 750})
+
+    def test_jen_nektere_charakteristiky(self):
+        detail = self.json(f"/api/stanice/{C}")
+        ch = detail["charakteristiky"]
+        self.assertEqual((ch["prumerny_prutok"], ch["m_denni"], ch["mesicni"], ch["obdobi"]), (None, [], [], None))
+        self.assertEqual(len(ch["n_lete"]), 7)
+        self.assertIsNone(detail["merna_krivka"])
+
+    def test_stanice_bez_charakteristik(self):
+        detail = self.json("/api/stanice/277000")
+        self.assertIsNone(detail["charakteristiky"])
+        self.assertIsNone(detail["merna_krivka"])
+
+    def test_merna_krivka(self):
+        krivka = self.json("/api/stanice/294000/merna-krivka")
+        self.assertEqual((krivka["cislo"], krivka["platnost_od"], krivka["jednotka_h"], krivka["jednotka_q"]),
+                         ("65", "2025-07-28", "cm", "m3/s"))
+        self.assertEqual(krivka["body"][0], {"h": 100, "q": 2.75})
+        self.assertEqual(len(krivka["body"]), 10)
+        bez = self.json("/api/stanice/277000/merna-krivka")
+        self.assertEqual((bez["cislo"], bez["body"]), (None, []))
+        self.json("/api/stanice/123456/merna-krivka", kod=404)
+
 
 class TestExportu(SPokusnouDatabazi):
 
@@ -660,6 +799,15 @@ class TestCteniDatabaze(unittest.TestCase):
         self.assertEqual(odpoved.status_code, 503)
         self.assertIn("verze 1", odpoved.json()["detail"])
 
+    def test_databaze_verze_2_poradi_prevod(self):
+        # API jen čte, převést ji samo nesmí; poradí, čím to udělat
+        spojeni = sqlite3.connect(self.databaze)
+        spojeni.execute("PRAGMA user_version = 2")
+        spojeni.close()
+        odpoved = self.klient().get("/api/stanice")
+        self.assertEqual(odpoved.status_code, 503)
+        self.assertIn("python -m backend.db", odpoved.json()["detail"])
+
     def test_soubor_neni_databaze(self):
         cesta = os.path.join(self.slozka, "text.sqlite")
         with open(cesta, "w", encoding="utf-8") as soubor:
@@ -732,3 +880,82 @@ class TestAplikace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# Stránka (složka frontend)
+# ---------------------------------------------------------------------------
+
+PROJEKT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FRONTEND = os.path.join(PROJEKT, "frontend")
+
+
+class TestFrontendu(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.slozka = tempfile.TemporaryDirectory()
+        databaze = os.path.join(cls.slozka.name, "hydro.sqlite")
+        postav_databazi(databaze)
+        cls.klient = TestClient(api.vytvor_aplikaci(databaze, frontend=FRONTEND))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.slozka.cleanup()
+
+    def test_stranka_i_api_na_jedne_adrese(self):
+        stranka = self.klient.get("/")
+        self.assertEqual(stranka.status_code, 200)
+        self.assertTrue(stranka.headers["content-type"].startswith("text/html"))
+        self.assertIn("<title>Hydrologická data povodí Odry</title>", stranka.text)
+        self.assertEqual(self.klient.get("/api/info").json()["stanic"], 7)     # adresy API stránka nezakryje
+
+    def test_typy_souboru(self):
+        # Moduly JavaScriptu prohlížeč spustí jen s typem JavaScript. Na Windows bývá v registru
+        # u .js text/plain; tady se to napodobí, aplikace to musí při vytvoření opravit.
+        mimetypes.add_type("text/plain", ".js")
+        mimetypes.add_type("text/plain", ".css")
+        self.addCleanup(mimetypes.add_type, "text/javascript", ".js")      # pro další testy jako dřív
+        self.addCleanup(mimetypes.add_type, "text/css", ".css")
+        klient = TestClient(api.vytvor_aplikaci(os.path.join(self.slozka.name, "hydro.sqlite"), frontend=FRONTEND))
+        for adresa, typ in (("/js/app.js", "text/javascript"), ("/css/tokens.css", "text/css"),
+                            ("/vendor/fonty/roboto-flex-latin-wght-normal.woff2", "font/woff2"),
+                            ("/data/povodi.geojson", "application/geo+json")):
+            with self.subTest(adresa=adresa):
+                odpoved = klient.get(adresa)
+                self.assertEqual(odpoved.status_code, 200)
+                self.assertTrue(odpoved.headers["content-type"].startswith(typ), odpoved.headers["content-type"])
+
+    def test_soubory_stranky_se_vzdy_overi(self):
+        """Po nahrání nové verze prohlížeč nesmí použít staré soubory z mezipaměti."""
+        odpoved = self.klient.get("/js/app.js")
+        self.assertEqual(odpoved.headers["cache-control"], "no-cache")
+        znovu = self.klient.get("/js/app.js", headers={"If-None-Match": odpoved.headers["etag"]})
+        self.assertEqual(znovu.status_code, 304)                    # nezměněný soubor se neposílá znovu
+        self.assertEqual(znovu.headers["cache-control"], "no-cache")
+        self.assertEqual(self.klient.get("/").headers["cache-control"], "no-cache")
+        self.assertNotIn("cache-control", self.klient.get("/api/info").headers)
+
+    def test_odkazy_vedou_na_existujici_soubory(self):
+        """Každý soubor, na který stránky, styly a skripty odkazují, ve složce frontend je."""
+        odkazy = []
+        for stranka in ("index.html", "testy.html"):
+            with open(os.path.join(FRONTEND, stranka), encoding="utf-8") as soubor:
+                odkazy += [(stranka, o) for o in re.findall(r'(?:href|src)="([^"#][^"]*)"', soubor.read())]
+        for slozka, vzor in (("css", r"url\(([^)]+)\)"), ("js", r'from "(\./[^"]+)"')):
+            for jmeno in os.listdir(os.path.join(FRONTEND, slozka)):
+                with open(os.path.join(FRONTEND, slozka, jmeno), encoding="utf-8") as soubor:
+                    odkazy += [(f"{slozka}/{jmeno}", o.strip("\"'")) for o in re.findall(vzor, soubor.read())]
+        self.assertGreater(len(odkazy), 30)
+        for odkud, odkaz in odkazy:
+            if re.match(r"(https?:|data:|mailto:)", odkaz):
+                continue
+            zaklad = os.path.dirname(os.path.join(FRONTEND, odkud))
+            with self.subTest(odkud=odkud, odkaz=odkaz):
+                self.assertTrue(os.path.isfile(os.path.normpath(os.path.join(zaklad, odkaz))))
+
+    def test_obrys_povodi(self):
+        with open(os.path.join(FRONTEND, "data", "povodi.geojson"), encoding="utf-8") as soubor:
+            povodi = json.load(soubor)
+        self.assertEqual([p["properties"]["chp_2"] for p in povodi["features"]], ["2-01", "2-02", "2-03", "2-04"])
+        self.assertEqual(povodi["features"][0]["properties"]["nazev"], dotazy.POVODI["2-01"])

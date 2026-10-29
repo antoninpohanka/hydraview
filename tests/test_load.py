@@ -22,10 +22,11 @@ from contextlib import redirect_stdout
 
 from backend import db
 from backend.pipeline import load
-from backend.pipeline.parse import rozeber, rozeber_metadata
+from backend.pipeline.parse import rozeber, rozeber_charakteristiky, rozeber_metadata, rozeber_mernou_krivku
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
-                              vzorek_ciselnik_historical, vzorek_katalog, vzorek_mesicni,
-                              vzorek_metadata_stanic, vzorek_recent, HLAVICKA_KATALOGU)
+                              vzorek_ciselnik_historical, vzorek_katalog, vzorek_krivka, vzorek_mdq,
+                              vzorek_mesicni, vzorek_metadata_stanic, vzorek_monq, vzorek_ny, vzorek_recent,
+                              HLAVICKA_KATALOGU)
 
 # Jednotky ukazatelů, jak je uvádí číselník. Pomocná funkce zaznam() podle
 # nich dá záznamu správnou jednotku, aby prošel kontrolou jednotek.
@@ -158,8 +159,8 @@ class TestZapisMereni(TestSDatabaziVPameti):
         data["tsList"][1]["tsData"]["data"]["values"][0][1] = None   # leden u řady TM bez hodnoty
         load.zapis_zaznamy(self.spojeni, rozeber(data))
         self.assertEqual(db.prehled(self.spojeni), [
-            ("0-203-1-294000", "QM", 12, 0, "2025-01-01T00:00:00Z", "2025-12-01T00:00:00Z"),
-            ("0-203-1-294000", "TM", 12, 1, "2025-01-01T00:00:00Z", "2025-12-01T00:00:00Z"),
+            ("0-203-1-294000", "QM", 12, 0, "2025-01-01T00:00:00Z", "2025-12-01T00:00:00Z", 13.8232, 38.3933),
+            ("0-203-1-294000", "TM", 12, 1, "2025-01-01T00:00:00Z", "2025-12-01T00:00:00Z", 2.8286, 20.6452),
         ])
 
 
@@ -245,7 +246,7 @@ class TestZapisPredpovedi(TestSDatabaziVPameti):
         load.zapis_zaznamy(self.spojeni, beh_predpovedi("2026-09-29", 11, hodnota=145))
         load.zapis_zaznamy(self.spojeni, beh_predpovedi("2026-09-30", 11, hodnota=146))
         self.assertEqual(db.prehled_predpovedi(self.spojeni), [
-            ("X", "H_F", 2, 8, "2026-09-29T11:00:00Z", "2026-09-30T11:00:00Z"),   # 2 běhy, 8 hodnot
+            ("X", "H_F", 2, 8, "2026-09-29T11:00:00Z", "2026-09-30T11:00:00Z", 145.0, 146.0),   # 2 běhy, 8 hodnot
         ])
 
     def test_predpoved_jde_porovnat_se_skutecnosti(self):
@@ -467,6 +468,127 @@ class TestStaniceALimity(TestSDatabaziVPameti):
 
 
 # ---------------------------------------------------------------------------
+# 5a. Charakteristiky a měrné křivky
+# ---------------------------------------------------------------------------
+
+BOHUMIN = "0-203-1-294000"
+
+
+class TestCharakteristiky(TestSDatabaziVPameti):
+
+    def charakteristiky(self):
+        """Řádky tabulky characteristic: (typ, parametr, hodnota, období), seřazené."""
+        return self.spojeni.execute(
+            "SELECT char_type, param, value, period FROM characteristic ORDER BY char_type, param").fetchall()
+
+    def krivka(self):
+        """Řádky tabulky rating_curve: (h, q, číslo křivky, platnost od, platnost do)."""
+        return self.spojeni.execute(
+            "SELECT h, q, curve_id, valid_from, valid_to FROM rating_curve ORDER BY h").fetchall()
+
+    def test_zapis_charakteristik(self):
+        hlaseni = load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_mdq()))
+        self.assertEqual(hlaseni, f"hydrologické charakteristiky stanice {BOHUMIN}: zapsáno hodnot: 15")
+        radky = self.charakteristiky()
+        self.assertEqual(len(radky), 15)
+        self.assertEqual(radky[:2], [("PA", 0, 795.0, "1991 - 2020"), ("QA", 0, 41.0, "1991 - 2020")])
+        self.assertIn(("QM", 355, 8.36, "1991 - 2020"), radky)
+
+    def test_soubory_ruznych_typu_se_neprepisuji(self):
+        for data in (vzorek_mdq(), vzorek_monq(), vzorek_ny()):
+            load.zapis(self.spojeni, rozeber_charakteristiky(data))
+        self.assertEqual(len(self.charakteristiky()), 15 + 36 + 7)
+
+    def test_novy_soubor_nahradi_stary(self):
+        load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_mdq()))
+        load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_ny()))
+        data = vzorek_mdq()
+        del data["charList"][0]["Pa"]                                     # novější soubor už srážku nemá
+        data["charList"][0]["charData"]["data"]["values"][0][1] = 90.1    # a Q30 je jiné
+        load.zapis(self.spojeni, rozeber_charakteristiky(data))
+        radky = self.charakteristiky()
+        self.assertNotIn("PA", [r[0] for r in radky])                     # stará srážka nezůstala
+        self.assertIn(("QM", 30, 90.1, "1991 - 2020"), radky)
+        self.assertEqual(len(radky), 14 + 7)                              # N-leté průtoky se nezměnily
+
+    def test_opakovany_zapis_nic_nezdvoji(self):
+        for _ in range(2):
+            load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_monq()))
+        self.assertEqual(len(self.charakteristiky()), 36)
+
+    def test_stanice_mimo_katalog(self):
+        data = vzorek_ny()
+        data["objID"] = "0-203-1-999999"
+        with self.assertRaises(load.NesouladSDatabazi) as zachycena:
+            load.zapis(self.spojeni, rozeber_charakteristiky(data))
+        self.assertIn("stanice 0-203-1-999999 není v tabulce stanic", str(zachycena.exception))
+        self.assertEqual(self.charakteristiky(), [])
+
+    def test_merna_krivka(self):
+        hlaseni = load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        self.assertEqual(hlaseni, f"měrná křivka stanice {BOHUMIN} č. 65: zapsáno bodů: 10")
+        radky = self.krivka()
+        self.assertEqual(radky[0], (100.0, 2.75, "65", "2025-07-28", None))
+        self.assertIn((400.0, 288.0, "65", "2025-07-28", None), radky)    # 1. SPA: 400 cm odpovídá 288 m3/s
+
+    def test_nova_krivka_nahradi_starou(self):
+        load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        data = vzorek_krivka()
+        data["curveID"] = "66"
+        data["dtFrom"] = "01.11.2026"
+        data["curveData"]["data"]["values"] = [[90, 2.2], [100, 2.7]]
+        hlaseni = load.zapis(self.spojeni, rozeber_mernou_krivku(data))
+        self.assertIn("č. 66: zapsáno bodů: 2 (nahradila křivku č. 65)", hlaseni)
+        self.assertEqual(self.krivka(), [(90.0, 2.2, "66", "2026-11-01", None), (100.0, 2.7, "66", "2026-11-01", None)])
+
+    def test_tataz_krivka_podruhe(self):
+        load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        hlaseni = load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        self.assertNotIn("nahradila", hlaseni)
+        self.assertEqual(len(self.krivka()), 10)
+
+    def test_opakovany_vodni_stav_plati_posledni(self):
+        data = vzorek_krivka()
+        data["curveData"]["data"]["values"].append([100, 2.9])
+        with self.assertLogs("backend.pipeline.parse", level="WARNING"):
+            obsah = rozeber_mernou_krivku(data)
+        load.zapis(self.spojeni, obsah)
+        self.assertEqual(self.krivka()[0][:2], (100.0, 2.9))
+        self.assertEqual(len(self.krivka()), 10)
+
+    def test_chyba_pri_zapisu_krivky_necha_starou(self):
+        load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        vadna = rozeber_mernou_krivku(vzorek_krivka())
+        vadna["curve_id"] = "66"
+        del vadna["body"][5]["q"]                  # bod bez průtoku: příkaz SQL nedostane :q a skončí chybou
+        with self.assertRaises(sqlite3.Error):
+            load.zapis(self.spojeni, vadna)
+        self.assertEqual({r[2] for r in self.krivka()}, {"65"})   # smazání staré křivky se vrátilo
+        self.assertEqual(len(self.krivka()), 10)
+
+    def test_krivka_stanice_mimo_katalog(self):
+        data = vzorek_krivka()
+        data["objID"] = "0-203-1-999999"
+        with self.assertRaises(load.NesouladSDatabazi):
+            load.zapis(self.spojeni, rozeber_mernou_krivku(data))
+
+    def test_prehled_charakteristik(self):
+        load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_mdq()))
+        load.zapis(self.spojeni, rozeber_charakteristiky(vzorek_ny()))
+        load.zapis(self.spojeni, rozeber_mernou_krivku(vzorek_krivka()))
+        self.assertEqual(db.prehled_charakteristik(self.spojeni), (
+            [("PA", 1, 1), ("QA", 1, 1), ("QM", 1, 13), ("QN", 1, 7)],
+            (1, 10, "2025-07-28", "2025-07-28")))
+
+    def test_pocatky_a_delky_behu_predpovedi(self):
+        load.zapis_zaznamy(self.spojeni, beh_predpovedi("2026-09-29", 11, hodnota=145))
+        load.zapis_zaznamy(self.spojeni, beh_predpovedi("2026-09-30", 11, hodnota=146, pocet=3))
+        load.zapis_zaznamy(self.spojeni, beh_predpovedi("2026-09-30", 5, hodnota=146, station_id="Y"))
+        self.assertEqual(db.pocatky_podle_hodiny(self.spojeni), [("05", 1), ("11", 2)])
+        self.assertEqual(db.delky_behu(self.spojeni), [("H_F", 3, 1), ("H_F", 4, 2)])
+
+
+# ---------------------------------------------------------------------------
 # 6. Stavba databáze a její verze
 # ---------------------------------------------------------------------------
 
@@ -493,7 +615,8 @@ class TestStavbaDatabaze(unittest.TestCase):
         spojeni = db.pripoj(self.databaze)
         self.addCleanup(spojeni.close)
         self.assertEqual(db.pocty(spojeni), {"indicator": 0, "station": 0, "station_limit": 0,
-                                             "observation": 0, "forecast": 0})
+                                             "observation": 0, "forecast": 0, "characteristic": 0,
+                                             "rating_curve": 0})
 
     def test_databaze_vznikne_i_se_slozkou(self):
         db.pripoj(self.databaze).close()
@@ -556,7 +679,7 @@ class TestStavbaDatabaze(unittest.TestCase):
                              "INSERT INTO observation VALUES ('X', 'H', '', '2025-01-01T00:00:00Z', 1.5)"], verze=0)
         with self.assertRaises(db.StaraDatabaze) as zachycena:
             db.pripoj(self.databaze)
-        self.assertIn("má stavbu verze 0, program čeká verzi 2", str(zachycena.exception))
+        self.assertIn("má stavbu verze 0, program čeká verzi 3", str(zachycena.exception))
         self.assertIn("Smaž ten soubor", str(zachycena.exception))
 
         kontrola = sqlite3.connect(self.databaze)                 # na starý soubor se nesáhlo
@@ -572,7 +695,31 @@ class TestStavbaDatabaze(unittest.TestCase):
                             verze=1)
         with self.assertRaises(db.StaraDatabaze) as zachycena:
             db.pripoj(self.databaze)
-        self.assertIn("má stavbu verze 1, program čeká verzi 2", str(zachycena.exception))
+        self.assertIn("má stavbu verze 1, program čeká verzi 3", str(zachycena.exception))
+
+    def test_databaze_z_verze_2_se_prevede(self):
+        # Verze 2 (do 28. 10. 2026) měla všechny tabulky kromě charakteristik a křivek.
+        # Převod je jen doplní, data zůstanou.
+        stavba_2 = db.SCHEMA.split("-- Dlouhodobé charakteristiky")[0]
+        self.assertNotIn("characteristic", stavba_2)
+        os.makedirs(os.path.dirname(self.databaze))
+        stara = sqlite3.connect(self.databaze)
+        stara.executescript(stavba_2)
+        stara.execute("INSERT INTO indicator VALUES ('H', 'Vodní stav', 'CM', 'cm', '2026-10-09T23:00:06Z')")
+        stara.execute("PRAGMA user_version = 2")
+        stara.commit()
+        stara.close()
+
+        spojeni = db.pripoj(self.databaze)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(db.pocty(spojeni)["indicator"], 1)
+        self.assertEqual(db.pocty(spojeni)["characteristic"], 0)
+        spojeni.close()
+        with open(self.databaze, "rb") as soubor:
+            pred = soubor.read()
+        db.pripoj(self.databaze).close()                          # převedená se už jen otevře
+        with open(self.databaze, "rb") as soubor:
+            self.assertEqual(soubor.read(), pred)
 
     def test_soubor_ktery_neni_databaze(self):
         os.makedirs(os.path.dirname(self.databaze))
@@ -769,3 +916,37 @@ class TestPrikazovaRadka(unittest.TestCase):
         self.assertIn("předpovědi (tabulka forecast), řádků: 2", text)
         self.assertIn("0-203-1-294000 H_F: běhů: 1, hodnot: 2, "
                       "počátky od 2026-09-29T11:00:00Z do 2026-09-29T11:00:00Z", text)
+
+    def test_charakteristiky_z_prikazove_radky(self):
+        # soubory charakteristik zadané před katalogem: zapíšou se až po něm
+        soubory = [self.uloz_json(os.path.join("raw", "characteristic", "discharge_rating_curve",
+                                               "RC_0-203-1-294000.json"), vzorek_krivka()),
+                   self.uloz_json(os.path.join("raw", "characteristic", "hydrological_characteristic",
+                                               "CHAR_MDQ_0-203-1-294000.json"), vzorek_mdq())]
+        kod, text = self.spust(soubory + self.uloz_metadata())
+        self.assertEqual(kod, 0)
+        self.assertLess(text.index("katalog stanic z"), text.index("hydrologické charakteristiky stanice"))
+        self.assertLess(text.index("hydrologické charakteristiky stanice"), text.index("měrná křivka stanice"))
+        self.assertIn("charakteristiky: řádků před zápisem: 0, po zápisu: 15", text)
+        self.assertIn("měrné křivky: řádků před zápisem: 0, po zápisu: 10", text)
+        vystup = io.StringIO()
+        with redirect_stdout(vystup):
+            db.main(self.databaze)
+        prehled = vystup.getvalue()
+        self.assertIn("charakteristiky (tabulka characteristic), řádků: 15", prehled)
+        self.assertIn("  QM: stanic: 1, hodnot: 13", prehled)
+        self.assertIn("měrné křivky (tabulka rating_curve), stanic: 1, bodů: 10, "
+                      "začátky platnosti od 2025-07-28 do 2025-07-28", prehled)
+
+    def test_prehled_predpovedi_z_prikazove_radky(self):
+        self.spust(self.uloz_metadata() + [self.uloz_json("recent.json", vzorek_recent())])
+        vystup = io.StringIO()
+        with redirect_stdout(vystup):
+            db.main(self.databaze)
+        text = vystup.getvalue()
+        self.assertIn("0-203-1-294000 H: hodnot: 3, chybějících: 0, od 2026-09-29T00:00:00Z do "
+                      "2026-09-29T04:20:00Z, hodnoty od 146 do 147", text)
+        self.assertIn("počátky od 2026-09-29T11:00:00Z do 2026-09-29T11:00:00Z, hodnoty od 144 do 145", text)
+        self.assertIn("počátky běhů podle hodiny (UTC): 11: 1", text)
+        self.assertIn("délka běhů H_F: 2 hodnot: 1", text)
+        self.assertIn("měrné křivky (tabulka rating_curve), stanic: 0, bodů: 0\n", text)

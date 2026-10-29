@@ -1,0 +1,151 @@
+# Hydrologická data povodí Odry
+
+Webová platforma pro zpracování a vizualizaci hydrologických dat české části povodí řeky Odry.
+Semestrální práce, VUT FEKT, 2026 (Antonín Pohanka; vedoucí Ing. Matěj Ištvánek, Ph.D.).
+
+Program stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro 83 stanic
+povodí, ukládá je do databáze SQLite a ukazuje je na webové stránce: mapa stanic obarvená
+podle stavu, grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé
+charakteristiky, měrné křivky a export do CSV a Excelu.
+
+```
+opendata.chmi.cz ──▶ stahování (backend/pipeline) ──▶ data/hydro.sqlite ──▶ API (backend/api.py) ──▶ stránka (frontend)
+```
+
+Data: ČHMÚ, [opendata.chmi.cz](https://opendata.chmi.cz/hydrology/), licence CC BY 4.0.
+
+## Co je potřeba
+
+- **Python 3.10 nebo novější** (vyzkoušeno 3.10 až 3.14), z [python.org](https://www.python.org/downloads/).
+- **Git**, kvůli stažení repozitáře.
+- Prohlížeč (Firefox, Chrome, Edge).
+- Internet: stahování z ČHMÚ a podklad mapy (OpenStreetMap).
+
+## Spuštění na novém počítači
+
+Příkazy jsou pro PowerShell ve Windows (v Antigravity: Terminal → New Terminal). Pro Linux a macOS
+jsou rozdíly v poznámkách.
+
+### 1. Repozitář
+
+```powershell
+git clone https://github.com/antoninpohanka/private-oder-hydrology.git
+cd private-oder-hydrology
+```
+
+Repozitář je soukromý, Git se při prvním stažení zeptá na přihlášení ke GitHubu.
+
+### 2. Virtuální prostředí a knihovny
+
+Složka `.venv` v repozitáři není a být nemá: obsahuje Python a knihovny sestavené pro jeden
+konkrétní počítač (cesty, verze Pythonu, operační systém) a má stovky MB. Na každém počítači se
+proto založí nová a knihovny se do ní nainstalují podle seznamu `requirements.txt`:
+
+```powershell
+py -m venv .venv                         # nové prázdné prostředí ve složce projektu
+.venv\Scripts\Activate.ps1               # zapnout ho (na začátku řádku se objeví (.venv))
+python -m pip install -r requirements.txt
+```
+
+- Když PowerShell hlásí, že spouštění skriptů je zakázané (*running scripts is disabled*),
+  povol skripty pro svůj účet a zkus to znovu: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- Prostředí se zapíná v každém novém terminálu znovu. Bez zapnutí jde psát rovnou
+  `.venv\Scripts\python.exe` místo `python`.
+- Linux a macOS: `python3 -m venv .venv` a `source .venv/bin/activate`.
+
+**Stejné verze knihoven jako na původním počítači.** `requirements.txt` říká *které* knihovny,
+ne *jaké verze*; nainstalují se nejnovější. Přesný seznam verzí, které fungují, vznikne na
+počítači, kde program běží:
+
+```powershell
+python -m pip freeze > requirements-lock.txt
+```
+
+Soubor patří do gitu. Na novém počítači se pak místo `requirements.txt` instaluje
+`python -m pip install -r requirements-lock.txt`.
+
+### 3. Kontrola
+
+```powershell
+python -m unittest
+```
+
+Na konci má být `OK` (počet testů je ve výpisu nad tím). Testy nepotřebují internet ani data.
+
+### 4. Data
+
+Složka `data` v gitu není: databáze a stažené soubory mají dohromady stovky MB a jdou
+kdykoli stáhnout znovu. Dvě možnosti:
+
+**A. Přenést data z původního počítače** (rychlejší, zachová i ranní běhy předpovědí, které
+už na serveru ČHMÚ nejsou). Na původním počítači zastav stahování a API (Plánovač úloh:
+`schtasks /Change /TN "Odra stahovani" /DISABLE`, API: Ctrl+C) a zkopíruj celou složku `data`
+do nového projektu. Když nic neběží, databáze je celá v souboru `data\hydro.sqlite`.
+
+**B. Stáhnout data znovu** ze serveru ČHMÚ:
+
+```powershell
+python -m backend.pipeline.load data-input          # katalog stanic, ze kterého vzniklo vymezení
+python -m backend.pipeline.run --od 2026-01-01      # metadata, now a recent od 1. 1.
+python -m backend.pipeline.run --historie           # historická data
+```
+
+Pro tuhle cestu musí být ve složce `data` výsledek vymezení povodí `stanice_povodi_odry.csv`.
+`.gitignore` ho spolu s vrstvou rozvodnic `data\rozvodnice.geojson` do gitu pouští, takže po
+stažení repozitáře na místě je, pokud byl commitnutý. Jinak ho zkopíruj z původního počítače,
+nebo ho vytvoř znovu: `python vymez_povodi.py` (potřebuje `data-input\meta1.json` a vrstvu
+rozvodnic z opendat ČHMÚ). Ranní běhy předpovědí z minulých dní se znovu stáhnout nedají.
+
+Obě kola stahování trvají dlouho (historie trvala 16. 10. 2026 na původním počítači 32 minut).
+Přerušit je jde kdykoli klávesami Ctrl+C a stejným příkazem pak navázat; co je staženo,
+se znovu nestahuje.
+
+### 5. Stránka
+
+```powershell
+python -m backend.api
+```
+
+V prohlížeči pak otevři **http://127.0.0.1:8000/**. Dokumentace API je na
+http://127.0.0.1:8000/docs. Server se ukončí klávesami Ctrl+C. Stahování a stránka můžou běžet
+zároveň.
+
+### 6. Pravidelné stahování
+
+Plánovač úloh je nastavení Windows, ne součást repozitáře; na novém počítači se úloha zakládá
+znovu, s cestami k novému umístění projektu (cesta s mezerami musí být v uvozovkách):
+
+```powershell
+schtasks /Create /TN "Odra stahovani" /SC HOURLY /ST 00:35 /TR "<cesta k projektu>\.venv\Scripts\pythonw.exe <cesta k projektu>\stahovani.pyw" /F
+```
+
+## Struktura
+
+```
+backend/
+  api.py              webové API (FastAPI) a stránka na jedné adrese
+  dotazy.py           čtení z databáze: stanice, stav, řady, předpovědi, charakteristiky
+  export.py           export řady do CSV a XLSX
+  db.py               databáze: tabulky, převod starší stavby, přehled (python -m backend.db)
+  pipeline/
+    fetch.py          stažení jednoho souboru ze serveru ČHMÚ
+    parse.py          soubory ČHMÚ -> záznamy
+    load.py           zápis do databáze
+    run.py            jedno kolo stahování (python -m backend.pipeline.run)
+frontend/             stránka: HTML, CSS, JavaScript bez sestavování, knihovny ve vendor/
+tests/                testy (python -m unittest); frontend/testy.html testy stránky v prohlížeči
+data-input/meta1.json katalog stanic ze 17. 9. 2026, ze kterého vzniklo vymezení
+vymez_povodi.py       vymezení povodí (spouští se ručně, jednou)
+obrys_povodi.py       zjednodušený obrys povodí pro mapu (frontend/data/povodi.geojson)
+stahovani.pyw         spouštěč stahování pro Plánovač úloh
+```
+
+## Knihovny a podklady
+
+Python: FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (jen vymezení a obrys povodí),
+httpx2 (jen testy). Stránka: Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), součástky a tokeny
+Material 3 z @material/web 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo
+Roboto Flex (SIL OFL 1.1); licence jsou u souborů ve `frontend/vendor`. Podklad mapy © přispěvatelé
+OpenStreetMap (ODbL).
+
+Část kódu vznikla s pomocí generativní AI (Claude, Anthropic); podrobnosti uvádí text práce.

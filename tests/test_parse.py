@@ -188,6 +188,54 @@ def vzorek_metadata_stanic():
     ], vytvoreno="2026-02-06T11:07:39Z")
 
 
+def charakteristika(char_type, header, values, **navic):
+    """Jedna položka charList ve tvaru sekce characteristic."""
+    return dict(charType=char_type, **navic,
+                charData={"type": "DataCollection", "data": {"header": header, "values": values}})
+
+
+def vzorek_mdq():
+    """characteristic/data/hydrological_characteristic/CHAR_MDQ_0-203-1-294000.json (stažen 28. 10. 2026), celý."""
+    return {"objID": "0-203-1-294000", "charList": [charakteristika(
+        "QM", "m,Q", [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [180, 26.8], [210, 23.1],
+                      [240, 19.6], [270, 16.8], [300, 14.2], [330, 11.3], [355, 8.36], [364, 6.55]],
+        referencePeriod="1991 - 2020", Pa=795, Qa=41)]}
+
+
+def vzorek_monq():
+    """CHAR_MONQ_0-203-1-294000.json (stažen 28. 10. 2026), celý."""
+    return {"objID": "0-203-1-294000", "charList": [
+        charakteristika("QM_AVG", "M,Q", [[1, 35.6], [2, 43], [3, 65], [4, 60.7], [5, 50.2], [6, 40], [7, 45.1],
+                                          [8, 25.9], [9, 35], [10, 33.7], [11, 29.1], [12, 29]],
+                        referencePeriod="1991 - 2020"),
+        charakteristika("QM_MAX", "M,Q", [[1, 266], [2, 230], [3, 563], [4, 412], [5, 1020], [6, 455], [7, 1830],
+                                          [8, 339], [9, 594], [10, 668], [11, 252], [12, 167]],
+                        referencePeriod="1991 - 2020"),
+        charakteristika("QM_MIN", "M,Q", [[1, 6.28], [2, 11.8], [3, 12.9], [4, 12.2], [5, 10.4], [6, 7.8],
+                                          [7, 6.44], [8, 4.56], [9, 6.54], [10, 6.47], [11, 8.3], [12, 7.7]],
+                        referencePeriod="1991 - 2020"),
+    ]}
+
+
+def vzorek_ny():
+    """NY_0-203-1-294000.json (stažen 28. 10. 2026), celý. Místo referencePeriod má evalYear."""
+    return {"objID": "0-203-1-294000", "charList": [charakteristika(
+        "QN", "n,Q", [[1, 336], [2, 493], [5, 738], [10, 950], [20, 1180], [50, 1520], [100, 1810]],
+        evalYear=2014)]}
+
+
+def vzorek_krivka():
+    """
+    characteristic/data/discharge_rating_curve/RC_0-203-1-294000.json (28. 10. 2026),
+    výňatek: soubor má 651 bodů po 1 cm od 100 do 750 cm. Body 400, 500, 600 a 686 cm
+    dávají přesně průtoky limitů SPA a Q50 z katalogu stanic.
+    """
+    return {"objID": "0-203-1-294000", "curveID": "65", "dtFrom": "28.07.2025", "curveData": {
+        "type": "DataCollection", "data": {"header": "H,Q", "values": [
+            [100, 2.75], [101, 2.8], [102, 2.86], [144, 8.17], [145, 8.58], [400, 288], [500, 510],
+            [600, 896], [686, 1450], [750, 2550]]}}}
+
+
 # Výňatek z data/stanice_povodi_odry.csv: hlavička je celá, řádky dva
 # (Budišov nad Budišovkou a Bohumín). Soubor zapsal pandas na Windows:
 # na začátku je značka BOM (\ufeff) a řádky končí \r\n.
@@ -664,6 +712,10 @@ class TestChybyMetadat(unittest.TestCase):
     def test_data_nejsou_metadata(self):
         self.overit_chybu(vzorek_recent(), "soubor s daty, ne s metadaty")
 
+    def test_charakteristiky_nejsou_metadata(self):
+        self.overit_chybu(vzorek_mdq(), "soubor druhu hydrologické charakteristiky, ne s metadaty")
+        self.overit_chybu(vzorek_krivka(), "soubor druhu měrná křivka, ne s metadaty")
+
 
 class TestUpozorneniMetadat(unittest.TestCase):
 
@@ -775,6 +827,8 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
             "katalog": self.uloz_json("meta1.json", vzorek_katalog()),
             "metadata_stanic": self.uloz_json("meta1-historical.json", vzorek_metadata_stanic()),
             "vymezeni": self.uloz_csv(),
+            "charakteristiky": self.uloz_json("CHAR_MDQ_0-203-1-294000.json", vzorek_mdq()),
+            "merna_krivka": self.uloz_json("RC_0-203-1-294000.json", vzorek_krivka()),
         }
         for druh, cesta in soubory.items():
             with self.subTest(druh=druh):
@@ -797,7 +851,9 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
         cesty = [self.uloz_json("meta2.json", vzorek_ciselnik()),
                  self.uloz_json("meta1.json", vzorek_katalog()),
                  self.uloz_json("meta1-historical.json", vzorek_metadata_stanic()),
-                 self.uloz_csv()]
+                 self.uloz_csv(),
+                 self.uloz_json("CHAR_MONQ_0-203-1-294000.json", vzorek_monq()),
+                 self.uloz_json("RC_0-203-1-294000.json", vzorek_krivka())]
         vystup = io.StringIO()
         with redirect_stdout(vystup):
             kod = parse.main(cesty)
@@ -807,3 +863,201 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
         self.assertIn("katalog stanic z 2026-09-17T23:00:04Z: stanic: 5, s předpovědí: 1", text)
         self.assertIn("metadata stanic z 2026-02-06T11:07:39Z: stanic: 2", text)
         self.assertIn("vymezení povodí: stanic: 2 (2-01: 1, 2-03: 1)", text)
+        self.assertIn("hydrologické charakteristiky stanice 0-203-1-294000: QM_AVG: 12, QM_MAX: 12, QM_MIN: 12", text)
+        self.assertIn("měrná křivka stanice 0-203-1-294000 č. 65, platná od 2025-07-28: bodů: 10, "
+                      "vodní stav od 100 do 750 cm", text)
+
+# ---------------------------------------------------------------------------
+# 9. Charakteristiky a měrné křivky (sekce characteristic)
+# ---------------------------------------------------------------------------
+
+class TestCharakteristiky(unittest.TestCase):
+
+    def overit_chybu(self, data, cast_hlasky):
+        """rozeber_charakteristiky(data) musí skončit ChybaFormatu, v hlášce musí být cast_hlasky."""
+        with self.assertRaises(ChybaFormatu) as zachycena:
+            parse.rozeber_charakteristiky(data, zdroj="CHAR.json")
+        self.assertIn(cast_hlasky, str(zachycena.exception))
+
+    def test_druh_souboru_podle_obsahu(self):
+        # mají objID jako data, poznají se podle charList a curveData
+        for data in (vzorek_mdq(), vzorek_monq(), vzorek_ny()):
+            self.assertEqual(urci_druh(data), "charakteristiky")
+        self.assertEqual(urci_druh(vzorek_krivka()), "merna_krivka")
+
+    def test_m_denni_prutoky(self):
+        obsah = parse.rozeber_charakteristiky(vzorek_mdq())
+        self.assertEqual(obsah["druh"], "charakteristiky")
+        self.assertEqual(obsah["station_id"], "0-203-1-294000")
+        self.assertEqual(obsah["typy"], ["QM", "QA", "PA"])
+        self.assertEqual(len(obsah["radky"]), 13 + 2)
+        self.assertEqual(obsah["radky"][0], {"station_id": "0-203-1-294000", "char_type": "QM", "param": 30,
+                                             "value": 88.6, "period": "1991 - 2020"})
+        # Q355 je limit sucha z katalogu stanic (8,36 m3/s)
+        self.assertIn({"station_id": "0-203-1-294000", "char_type": "QM", "param": 355, "value": 8.36,
+                       "period": "1991 - 2020"}, obsah["radky"])
+        self.assertEqual(obsah["radky"][-2:], [
+            {"station_id": "0-203-1-294000", "char_type": "QA", "param": 0, "value": 41, "period": "1991 - 2020"},
+            {"station_id": "0-203-1-294000", "char_type": "PA", "param": 0, "value": 795, "period": "1991 - 2020"}])
+
+    def test_mesicni_prutoky(self):
+        obsah = parse.rozeber_charakteristiky(vzorek_monq())
+        self.assertEqual(obsah["typy"], ["QM_AVG", "QM_MAX", "QM_MIN"])
+        self.assertEqual(len(obsah["radky"]), 36)
+        cervenec = [r["value"] for r in obsah["radky"] if r["param"] == 7]
+        self.assertEqual(cervenec, [45.1, 1830, 6.44])                  # průměr, maximum, minimum
+
+    def test_n_lete_prutoky_maji_rok_vyhodnoceni(self):
+        obsah = parse.rozeber_charakteristiky(vzorek_ny())
+        self.assertEqual(obsah["typy"], ["QN"])
+        self.assertEqual([(r["param"], r["value"]) for r in obsah["radky"]],
+                         [(1, 336), (2, 493), (5, 738), (10, 950), (20, 1180), (50, 1520), (100, 1810)])
+        self.assertEqual({r["period"] for r in obsah["radky"]}, {"2014"})
+
+    def test_bez_qa_a_pa_typy_zustanou(self):
+        # zápis pak smaže i staré QA a PA, které už soubor nenese
+        data = vzorek_mdq()
+        del data["charList"][0]["Pa"], data["charList"][0]["Qa"]
+        obsah = parse.rozeber_charakteristiky(data)
+        self.assertEqual(obsah["typy"], ["QM", "QA", "PA"])
+        self.assertEqual(len(obsah["radky"]), 13)
+
+    def test_bez_obdobi(self):
+        data = vzorek_ny()
+        del data["charList"][0]["evalYear"]
+        self.assertIsNone(parse.rozeber_charakteristiky(data)["radky"][0]["period"])
+
+    def test_neznamy_typ_se_preskoci(self):
+        data = vzorek_mdq()
+        data["charList"].append(charakteristika("QX", "x,Q", [[1, 2]], referencePeriod="1991 - 2020"))
+        with self.assertLogs(parse.log, level="WARNING") as log:
+            obsah = parse.rozeber_charakteristiky(data)
+        self.assertIn("charakteristika QX: neznámý typ charakteristiky", log.output[0])
+        self.assertEqual(obsah["typy"], ["QM", "QA", "PA"])
+
+    def test_jen_neznamy_typ(self):
+        data = {"objID": "0-203-1-294000", "charList": [charakteristika("QX", "x,Q", [[1, 2]])]}
+        with self.assertLogs(parse.log, level="WARNING"):
+            self.overit_chybu(data, "neobsahuje žádnou známou charakteristiku")
+
+    def test_prazdny_seznam(self):
+        self.overit_chybu({"objID": "0-203-1-294000", "charList": []}, "neobsahuje žádnou známou charakteristiku")
+
+    def test_hodnota_neni_cislo(self):
+        data = vzorek_ny()
+        data["charList"][0]["charData"]["data"]["values"][0][1] = "n/a"
+        with self.assertLogs(parse.log, level="WARNING") as log:
+            obsah = parse.rozeber_charakteristiky(data)
+        self.assertIn("charakteristika QN, řádek č. 1, sloupec Q", log.output[0])
+        self.assertIsNone(obsah["radky"][0]["value"])
+
+    def test_cele_cislo_zapsane_s_teckou(self):
+        data = vzorek_ny()
+        data["charList"][0]["charData"]["data"]["values"][0][0] = 1.0
+        self.assertEqual(parse.rozeber_charakteristiky(data)["radky"][0]["param"], 1)
+
+    def test_chyby_stavby(self):
+        pripady = [
+            (lambda d: d["charList"][0]["charData"]["data"].update(header="M,Q"), "hlavička má být m,Q, je M,Q"),
+            (lambda d: d["charList"][0]["charData"].update(type="Neco"), "charData má neznámý typ Neco"),
+            (lambda d: d["charList"][0]["charData"]["data"]["values"].append([30, 1]),
+             "m = 30 je v souboru dvakrát"),
+            (lambda d: d["charList"][0]["charData"]["data"]["values"][0].__setitem__(0, "30"),
+             "první sloupec má být celé číslo"),
+            (lambda d: d["charList"][0]["charData"]["data"]["values"][0].__setitem__(0, 0),
+             "první sloupec má být celé číslo od 1 do 10000"),
+            (lambda d: d["charList"].append(copy.deepcopy(d["charList"][0])), "charakteristika QM je v souboru dvakrát"),
+            (lambda d: d.update(objID=""), "sloupec objID má být neprázdný text"),
+            (lambda d: d.update(charList={}), "klíč 'charList' má nečekaný typ dict"),
+        ]
+        for zmena, hlaska in pripady:
+            with self.subTest(hlaska=hlaska):
+                data = vzorek_mdq()
+                zmena(data)
+                self.overit_chybu(data, hlaska)
+
+    def test_mesic_mimo_rozsah(self):
+        data = vzorek_monq()
+        data["charList"][0]["charData"]["data"]["values"][0][0] = 13
+        self.overit_chybu(data, "charakteristika QM_AVG, řádek č. 1: první sloupec má být celé číslo od 1 do 12")
+
+
+class TestMernaKrivka(unittest.TestCase):
+
+    def overit_chybu(self, data, cast_hlasky):
+        with self.assertRaises(ChybaFormatu) as zachycena:
+            parse.rozeber_mernou_krivku(data, zdroj="RC.json")
+        self.assertIn(cast_hlasky, str(zachycena.exception))
+
+    def test_krivka(self):
+        obsah = parse.rozeber_mernou_krivku(vzorek_krivka())
+        self.assertEqual({k: v for k, v in obsah.items() if k != "body"}, {
+            "druh": "merna_krivka", "station_id": "0-203-1-294000", "curve_id": "65",
+            "valid_from": "2025-07-28", "valid_to": None})
+        self.assertEqual(len(obsah["body"]), 10)
+        self.assertEqual(obsah["body"][0], {"h": 100, "q": 2.75})
+        self.assertEqual(obsah["body"][-1], {"h": 750, "q": 2550})
+
+    def test_cislo_krivky_jako_cislo_a_konec_platnosti(self):
+        data = vzorek_krivka()
+        data["curveID"] = 66
+        data["dtTo"] = "31.12.2026"
+        obsah = parse.rozeber_mernou_krivku(data)
+        self.assertEqual((obsah["curve_id"], obsah["valid_to"]), ("66", "2026-12-31"))
+
+    def test_vadne_datum_platnosti(self):
+        for hodnota in ("2025-07-28", "31.02.2025", 20250728):
+            with self.subTest(hodnota=hodnota):
+                data = vzorek_krivka()
+                data["dtFrom"] = hodnota
+                with self.assertLogs(parse.log, level="WARNING") as log:
+                    obsah = parse.rozeber_mernou_krivku(data)
+                self.assertIn("není datum ve tvaru DD.MM.RRRR", log.output[0])
+                self.assertIsNone(obsah["valid_from"])
+
+    def test_prazdne_datum_bez_upozorneni(self):
+        data = vzorek_krivka()
+        data["dtTo"] = ""
+        with self.assertNoLogs(parse.log, level="WARNING"):
+            self.assertIsNone(parse.rozeber_mernou_krivku(data)["valid_to"])
+
+    def test_opakovany_vodni_stav(self):
+        data = vzorek_krivka()
+        data["curveData"]["data"]["values"].append([100.0, 2.76])
+        with self.assertLogs(parse.log, level="WARNING") as log:
+            obsah = parse.rozeber_mernou_krivku(data)
+        self.assertIn("opakovaných vodních stavů: 1 (první: 100), platí poslední", log.output[0])
+        self.assertEqual(len(obsah["body"]), 11)
+
+    def test_prutok_neni_cislo(self):
+        data = vzorek_krivka()
+        data["curveData"]["data"]["values"][0][1] = None                   # chybějící průtok bez upozornění
+        data["curveData"]["data"]["values"][1][1] = "x"
+        with self.assertLogs(parse.log, level="WARNING") as log:
+            obsah = parse.rozeber_mernou_krivku(data)
+        self.assertEqual(len(log.output), 1)
+        self.assertIn("bod č. 2, sloupec Q", log.output[0])
+        self.assertEqual([b["q"] for b in obsah["body"][:2]], [None, None])
+
+    def test_chyby_stavby(self):
+        pripady = [
+            (lambda d: d["curveData"]["data"]["values"][3].__setitem__(0, "144"),
+             "bod č. 4: sloupec H má být konečné číslo"),
+            (lambda d: d["curveData"]["data"]["values"][3].__setitem__(0, None), "sloupec H má být konečné číslo"),
+            (lambda d: d["curveData"]["data"].update(values=[]), "měrná křivka nemá žádný bod"),
+            (lambda d: d["curveData"]["data"].update(header="Q,H"), "hlavička má být H,Q, je Q,H"),
+            (lambda d: d["curveData"].update(type="Neco"), "curveData má neznámý typ Neco"),
+            (lambda d: d.pop("curveID"), "chybí klíč 'curveID'"),
+            (lambda d: d.update(curveID=" "), "sloupec curveID má být neprázdný text"),
+            (lambda d: d["curveData"]["data"]["values"][0].append(1), "nesedí na hlavičku"),
+        ]
+        for zmena, hlaska in pripady:
+            with self.subTest(hlaska=hlaska):
+                data = vzorek_krivka()
+                zmena(data)
+                self.overit_chybu(data, hlaska)
+
+    def test_precti_soubor_krivku_neprecte(self):
+        # funkce jen pro data: soubor křivky není soubor dat
+        with self.assertRaises(ChybaFormatu):
+            rozeber(vzorek_krivka())

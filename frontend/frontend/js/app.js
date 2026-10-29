@@ -1,0 +1,318 @@
+// Lepidlo stránky: načte data, propojí mapu, seznam a detail, drží vybranou stanici
+// v adrese (#/stanice/294000?velicina=Q&obdobi=30d), takže jde poslat odkaz a funguje
+// tlačítko Zpět, přepíná světlý a tmavý režim a jednou za pět minut obnoví data.
+
+import { api } from "./api.js";
+import { Detail, OBDOBI, VYCHOZI } from "./detail.js";
+import * as f from "./format.js";
+import { prekresliVse } from "./graf.js";
+import { ikona } from "./ikony.js";
+import { Mapa } from "./mapa.js";
+import { Seznam } from "./seznam.js";
+import { prevezmiNazvy } from "./stavy.js";
+
+const OBNOVA_DAT = 5 * 60e3;                 // ms; nová data přicházejí jednou za hodinu, víc není třeba
+const UZKY = window.matchMedia("(max-width: 839px)");
+
+const prvky = {
+  panel: document.querySelector(".panel"),
+  seznam: document.querySelector("#pohled-seznam"),
+  detail: document.querySelector("#pohled-detail"),
+  hledani: document.querySelector("#hledani"),
+  smazat: document.querySelector("#smazat-hledani"),
+  motiv: document.querySelector("#motiv"),
+  prubeh: document.querySelector(".lista .prubeh"),
+  snackbar: document.querySelector(".snackbar"),
+};
+
+const stav = { info: null, prvky: [], posledniObnova: 0, vybrana: null };
+
+// --- Snackbar ---------------------------------------------------------------------
+
+let casovacZpravy = null;
+function zprava(text) {
+  prvky.snackbar.querySelector("p").textContent = text;
+  prvky.snackbar.classList.add("zobrazeny");
+  clearTimeout(casovacZpravy);
+  casovacZpravy = setTimeout(() => prvky.snackbar.classList.remove("zobrazeny"), 6000);
+}
+prvky.snackbar.querySelector("button").addEventListener("click", () => prvky.snackbar.classList.remove("zobrazeny"));
+
+// --- Světlý a tmavý režim -----------------------------------------------------------
+
+const MOTIVY = [
+  { kod: null, ikona: "automaticky", popis: "Režim podle systému" },
+  { kod: "svetly", ikona: "svetly", popis: "Světlý režim" },
+  { kod: "tmavy", ikona: "tmavy", popis: "Tmavý režim" },
+];
+
+function nactiMotiv() {
+  try { return localStorage.getItem("motiv"); } catch { return null; }   // soukromé okno může úložiště zakázat
+}
+
+function nastavMotiv(kod, ulozit = true) {
+  if (kod) document.documentElement.dataset.motiv = kod;
+  else delete document.documentElement.dataset.motiv;
+  if (ulozit) {
+    try { kod ? localStorage.setItem("motiv", kod) : localStorage.removeItem("motiv"); } catch { /* nevadí */ }
+  }
+  const motiv = MOTIVY.find((m) => m.kod === kod) ?? MOTIVY[0];
+  prvky.motiv.innerHTML = ikona(motiv.ikona, motiv.popis);
+  prvky.motiv.title = `${motiv.popis} (klikni pro změnu)`;
+  prekresliVse();
+  mapa?.prebarvi();
+}
+
+prvky.motiv.addEventListener("click", () => {
+  const index = MOTIVY.findIndex((m) => m.kod === (document.documentElement.dataset.motiv ?? null));
+  nastavMotiv(MOTIVY[(index + 1) % MOTIVY.length].kod);
+});
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  if (!document.documentElement.dataset.motiv) { prekresliVse(); mapa?.prebarvi(); }
+});
+
+// --- Spodní list na telefonu ------------------------------------------------------------
+
+// Tři polohy: nízko (jen hlavička), půlka, vysoko. Tah za úchyt, klik na úchyt přepíná.
+const POLOHY = { nizko: "calc(100% - 128px)", pulka: "52%", vysoko: "0px" };
+let poloha = "pulka";
+
+function nastavPolohu(nova) {
+  poloha = nova;
+  prvky.panel.style.setProperty("--posun-listu", POLOHY[nova]);
+}
+
+(function tahListu() {
+  const uchyt = prvky.panel.querySelector(".panel-uchyt");
+  let start = null;
+  uchyt.addEventListener("pointerdown", (u) => {
+    start = { y: u.clientY, posun: new DOMMatrix(getComputedStyle(prvky.panel).transform).m42, cas: u.timeStamp };
+    uchyt.setPointerCapture(u.pointerId);
+    prvky.panel.classList.add("tahne");
+  });
+  uchyt.addEventListener("pointermove", (u) => {
+    if (!start) return;
+    const posun = Math.max(0, start.posun + u.clientY - start.y);
+    prvky.panel.style.setProperty("--posun-listu", `${posun}px`);
+  });
+  const konec = (u) => {
+    if (!start) return;
+    const dy = u.clientY - start.y;
+    const rychlost = dy / Math.max(1, u.timeStamp - start.cas);
+    prvky.panel.classList.remove("tahne");
+    if (Math.abs(dy) < 6) {                  // klik: další poloha
+      nastavPolohu({ nizko: "pulka", pulka: "vysoko", vysoko: "nizko" }[poloha]);
+    } else {
+      const vyska = prvky.panel.getBoundingClientRect().height;
+      const cil = start.posun + dy + rychlost * 200;                // švihnutí dojede dál
+      const kandidati = { vysoko: 0, pulka: vyska * 0.52, nizko: vyska - 128 };
+      nastavPolohu(Object.entries(kandidati).sort((a, b) => Math.abs(a[1] - cil) - Math.abs(b[1] - cil))[0][0]);
+    }
+    start = null;
+  };
+  uchyt.addEventListener("pointerup", konec);
+  uchyt.addEventListener("pointercancel", konec);
+})();
+
+// Kolik pixelů mapy zakrývá panel (aby stanice po přiblížení nebyla pod ním).
+function odsazeni() {
+  const obdelnik = prvky.panel.getBoundingClientRect();
+  if (UZKY.matches) {
+    const mapaObdelnik = document.querySelector("#mapa").getBoundingClientRect();
+    return { x: 0, y: Math.max(0, mapaObdelnik.bottom - obdelnik.top) };
+  }
+  return { x: obdelnik.right - prvky.panel.parentElement.getBoundingClientRect().left, y: 0 };
+}
+
+// --- Mapa, seznam, detail ------------------------------------------------------------
+
+const mapa = new Mapa(document.querySelector("#mapa"), { priVyberu: (id) => otevriStanici(id), odsazeni });
+mapa.nactiPovodi();
+
+const seznam = new Seznam(prvky.seznam.querySelector(".pohled-obsah"), {
+  priVyberu: (id) => otevriStanici(id),
+  priZmeneFiltru: (viditelne) => mapa.filtruj(viditelne),
+});
+
+const detail = new Detail(prvky.detail.querySelector(".pohled-obsah"), {
+  priZavreni: () => { location.hash = "#/"; },
+  priZmene: (nastaveni) => zapisAdresu(stav.vybrana, nastaveni),
+  priChybe: zprava,
+  priRozsireni: () => {
+    const siroky = prvky.panel.classList.toggle("siroky");
+    return siroky;
+  },
+});
+
+function otevriStanici(id) {
+  const v = stav.prvky.find((p) => p.id === id)?.properties;
+  location.hash = `#/stanice/${v?.dbc ?? id}`;
+}
+
+// --- Adresa ---------------------------------------------------------------------------
+
+function prectiAdresu() {
+  const [cesta, dotaz = ""] = location.hash.replace(/^#/, "").split("?");
+  const casti = cesta.split("/").filter(Boolean);
+  const parametry = new URLSearchParams(dotaz);
+  const nastaveni = {};
+  if (parametry.has("velicina")) nastaveni.velicina = parametry.get("velicina");
+  if (OBDOBI[parametry.get("obdobi")] || parametry.get("obdobi") === "vlastni") nastaveni.obdobi = parametry.get("obdobi");
+  for (const klic of ["od", "do"]) if (/^\d{4}-\d{2}-\d{2}$/.test(parametry.get(klic) ?? "")) nastaveni[klic] = parametry.get(klic);
+  for (const klic of ["predpoved", "limity", "osa", "starsi", "normal"]) {
+    if (parametry.has(klic)) nastaveni[klic] = parametry.get(klic) === "1";
+  }
+  return { stanice: casti[0] === "stanice" ? decodeURIComponent(casti[1] ?? "") : null, nastaveni };
+}
+
+function zapisAdresu(id, nastaveni) {
+  const v = stav.prvky.find((p) => p.id === id)?.properties;
+  const parametry = new URLSearchParams();
+  for (const [klic, hodnota] of Object.entries(nastaveni)) {
+    if (hodnota === VYCHOZI[klic] || hodnota === null || hodnota === undefined) continue;
+    parametry.set(klic, typeof hodnota === "boolean" ? (hodnota ? "1" : "0") : hodnota);
+  }
+  const dotaz = parametry.toString();
+  // replaceState: změna období nemá plnit historii prohlížeče (Zpět má vrátit stanici, ne každý klik)
+  history.replaceState(null, "", `#/stanice/${v?.dbc ?? id}${dotaz ? `?${dotaz}` : ""}`);
+}
+
+async function podleAdresy() {
+  const { stanice: oznaceni, nastaveni } = prectiAdresu();
+  if (!oznaceni) {
+    zobrazSeznam();
+    return;
+  }
+  const prvek = stav.prvky.find((p) => p.id === oznaceni || p.properties.dbc === oznaceni);
+  const id = prvek?.id ?? oznaceni;
+  stav.vybrana = id;
+  prvky.seznam.classList.add("skryte");
+  prvky.detail.classList.remove("skryte");
+  prvky.detail.scrollTop = 0;
+  seznam.vyber(id);
+  mapa.zvyrazni(id);
+  if (UZKY.matches) nastavPolohu("vysoko");
+  else mapa.priblizNa(id);
+  document.title = `${prvek?.properties.nazev ?? oznaceni} – Hydrologická data povodí Odry`;
+  await detail.otevri(id, nastaveni);
+}
+
+function zobrazSeznam() {
+  stav.vybrana = null;
+  detail.zavri();
+  prvky.panel.classList.remove("siroky");
+  prvky.detail.classList.add("skryte");
+  prvky.seznam.classList.remove("skryte");
+  seznam.vyber(null);
+  mapa.zvyrazni(null);
+  if (UZKY.matches && poloha === "vysoko") nastavPolohu("pulka");
+  document.title = "Hydrologická data povodí Odry";
+}
+
+window.addEventListener("hashchange", podleAdresy);
+
+// --- Hledání ---------------------------------------------------------------------------
+
+prvky.hledani.addEventListener("input", () => {
+  seznam.hledej(prvky.hledani.value);
+  prvky.smazat.classList.toggle("skryte", !prvky.hledani.value);
+  if (stav.vybrana) location.hash = "#/";
+  if (UZKY.matches && poloha === "nizko") nastavPolohu("pulka");
+});
+prvky.hledani.addEventListener("keydown", (u) => {
+  if (u.key === "Enter") {
+    const prvni = seznam.viditelne()[0];
+    if (prvni) otevriStanici(prvni.id);
+  } else if (u.key === "Escape") {
+    prvky.hledani.value = "";
+    prvky.hledani.dispatchEvent(new Event("input"));
+  }
+});
+prvky.smazat.addEventListener("click", () => {
+  prvky.hledani.value = "";
+  prvky.hledani.dispatchEvent(new Event("input"));
+  prvky.hledani.focus();
+});
+document.addEventListener("keydown", (u) => {
+  if (u.key === "/" && document.activeElement?.tagName !== "INPUT") {
+    u.preventDefault();
+    prvky.hledani.focus();
+  }
+});
+
+// --- O platformě -------------------------------------------------------------------------
+
+const dialog = document.querySelector("#o-platforme");
+document.querySelector("#otevri-info").addEventListener("click", () => dialog.showModal());
+dialog.querySelector("[data-akce=zavrit]").addEventListener("click", () => dialog.close());
+dialog.addEventListener("click", (u) => { if (u.target === dialog) dialog.close(); });   // klik vedle dialogu
+
+// --- Načtení a obnova dat -------------------------------------------------------------------
+
+async function nactiData() {
+  const [info, stanice] = await Promise.all([api.info(), api.stanice()]);
+  stav.info = info;
+  stav.prvky = stanice.features;
+  stav.posledniObnova = Date.now();
+  prevezmiNazvy(info);
+  seznam.aktualizuj(stanice.features, info);
+  seznam.nastavCerstvost(info);
+  mapa.zobrazStanice(stanice.features);
+}
+
+async function obnovData() {
+  if (document.hidden) return;               // skrytá karta prohlížeče nemusí nic stahovat
+  prvky.prubeh.classList.add("aktivni");
+  try {
+    await nactiData();
+    if (stav.vybrana) {
+      seznam.vyber(stav.vybrana);
+      mapa.zvyrazni(stav.vybrana);
+    }
+    await detail.obnov();
+  } catch {
+    zprava("Data se nepodařilo obnovit. Zkusím to znovu za pět minut.");
+  } finally {
+    prvky.prubeh.classList.remove("aktivni");
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - stav.posledniObnova > OBNOVA_DAT) obnovData();
+});
+
+function chybaPriStartu(chyba) {
+  const obal = document.querySelector(".chyba-cela");
+  const souborem = location.protocol === "file:";
+  obal.innerHTML = `
+    <div class="karta zvyraznena">
+      <div class="karta-hlava">${ikona("chyba")}<h3>Data teď nejde načíst</h3></div>
+      <p>${souborem ? "Stránka je otevřená jako soubor z disku. Spusť API a otevři ji přes něj:"
+                    : f.bezpecne(chyba.message)}</p>
+      <p>Ve složce projektu (s aktivním <code>.venv</code>): <code>python -m backend.api</code>,
+         pak v prohlížeči <code>http://127.0.0.1:8000</code>.</p>
+      <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">Zkusit znovu</button></div>
+    </div>`;
+  obal.classList.remove("skryte");
+  obal.querySelector("button").addEventListener("click", () => { obal.classList.add("skryte"); start(); });
+}
+
+async function start() {
+  prvky.prubeh.classList.add("aktivni");
+  try {
+    await nactiData();
+  } catch (chyba) {
+    chybaPriStartu(chyba);
+    return;
+  } finally {
+    prvky.prubeh.classList.remove("aktivni");
+  }
+  if (!prectiAdresu().stanice) mapa.zobrazVse();
+  await podleAdresy();
+}
+
+nastavMotiv(nactiMotiv(), false);
+nastavPolohu(poloha);
+UZKY.addEventListener("change", () => { mapa.prepocitejVelikost(); nastavPolohu(poloha); });
+start();
+setInterval(obnovData, OBNOVA_DAT);

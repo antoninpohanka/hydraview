@@ -5,7 +5,7 @@ import math                    # math.isfinite pozná nekonečno a NaN
 import re                      # regulární výraz: kontrola tvaru čísla povodí
 import sys                     # argumenty z příkazové řádky (sys.argv)
 from collections import Counter   # počítadlo: kolikrát se která hodnota vyskytla
-from datetime import datetime  # kontrola, že čas je skutečné datum a čas
+from datetime import date, datetime  # kontrola, že čas je skutečné datum a čas
 
 # Logger tohoto modulu. Kam se upozornění vypíšou (terminál, soubor),
 # neurčuje parser, ale ten, kdo ho spouští.
@@ -32,7 +32,23 @@ NAZVY_DRUHU = {
     "katalog": "katalog stanic",
     "metadata_stanic": "metadata stanic",
     "vymezeni": "vymezení povodí",
+    "charakteristiky": "hydrologické charakteristiky",
+    "merna_krivka": "měrná křivka",
 }
+
+# Charakteristiky ze sekce characteristic (schémata *_SCHEMA.json ČHMÚ):
+# typ -> (název prvního sloupce v hlavičce, typy řádků, které z položky vzniknou).
+# Položka QM nese navíc dlouhodobý průměrný průtok Qa a srážku Pa, ty jdou do řádků QA a PA.
+TYPY_CHARAKTERISTIK = {
+    "QM": ("m", ("QM", "QA", "PA")),    # M-denní průtoky, m = počet dní v roce
+    "QM_AVG": ("M", ("QM_AVG",)),       # průměrný denní průtok v měsíci, M = měsíc
+    "QM_MIN": ("M", ("QM_MIN",)),       # nejmenší průměrný denní průtok v měsíci
+    "QM_MAX": ("M", ("QM_MAX",)),       # největší průměrný denní průtok v měsíci
+    "QN": ("n", ("QN",)),               # N-leté průtoky, n = počet let
+}
+
+# Začátek a konec platnosti měrné křivky mají tvar 28.07.2025.
+TVAR_DATA_KRIVKY = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 
 # Číslo povodí II. řádu má tvar číslice, pomlčka, dvě číslice: 2-01.
 # Kontrola zachytí soubor, který otevřel a uložil Excel: z 2-01 udělá
@@ -57,10 +73,20 @@ class ChybaFormatu(ValueError):
 def precti(cesta: str) -> dict:
     if cesta.lower().endswith(".csv"):         # lower(): přípona může být i .CSV
         return {"druh": "vymezeni", "stanice": precti_vymezeni(cesta)}
-    data = nacti_json(cesta)
-    if urci_druh(data, cesta) == "data":
-        return {"druh": "data", "zaznamy": rozeber(data, zdroj=cesta)}
-    return rozeber_metadata(data, zdroj=cesta)
+    return rozeber_obsah(nacti_json(cesta), zdroj=cesta)
+
+
+# Načtený JSON libovolného druhu -> slovník s klíčem "druh". Zvlášť od precti, protože
+# stahování čte dočasný soubor .part, ale v hláškách má být pravé jméno souboru (zdroj).
+def rozeber_obsah(data, zdroj: str = "vstup") -> dict:
+    druh = urci_druh(data, zdroj)
+    if druh == "data":
+        return {"druh": "data", "zaznamy": rozeber(data, zdroj=zdroj)}
+    if druh == "charakteristiky":
+        return rozeber_charakteristiky(data, zdroj=zdroj)
+    if druh == "merna_krivka":
+        return rozeber_mernou_krivku(data, zdroj=zdroj)
+    return rozeber_metadata(data, zdroj=zdroj)
 
 
 def druh_souboru(cesta: str) -> str:
@@ -91,6 +117,11 @@ def urci_druh(data, zdroj: str = "vstup") -> str:
     if not isinstance(data, dict):
         raise ChybaFormatu(f"{zdroj}: soubor má být objekt JSON, je to {type(data).__name__}")
 
+    # Charakteristiky a měrné křivky mají objID jako data, poznají se podle dalšího klíče.
+    if "objID" in data and "charList" in data:
+        return "charakteristiky"
+    if "objID" in data and "curveData" in data:
+        return "merna_krivka"
     if "objList" in data or "objID" in data:
         return "data"
     if "datumVytvoreni" not in data:
@@ -139,6 +170,8 @@ def rozeber_metadata(data, zdroj: str = "vstup") -> dict:
     druh = urci_druh(data, zdroj)
     if druh == "data":
         raise ChybaFormatu(f"{zdroj}: tohle je soubor s daty, ne s metadaty")
+    if druh not in SLOUPCE:
+        raise ChybaFormatu(f"{zdroj}: tohle je soubor druhu {NAZVY_DRUHU[druh]}, ne s metadaty")
     vytvoreno = _zkontroluj_cas(_vezmi(data, "datumVytvoreni", zdroj), f"{zdroj}, datumVytvoreni")
 
     sloupce, radky = _tabulka(_vnitrek_metadat(data, zdroj), zdroj)
@@ -195,6 +228,95 @@ def precti_vymezeni(cesta: str) -> list[dict]:
     if not prirazeni:
         raise ChybaFormatu(f"{cesta}: soubor vymezení neobsahuje žádnou stanici")
     return prirazeni
+
+
+# Soubor CHAR_MDQ_, CHAR_MONQ_ nebo NY_ ze sekce characteristic -> řádky tabulky characteristic.
+# "typy" jsou typy řádků, které soubor v databázi nahradí, i když v něm zrovna některý chybí
+# (třeba PA): zápis tak nenechá v databázi hodnotu ze starší verze souboru.
+def rozeber_charakteristiky(data, zdroj: str = "vstup") -> dict:
+    station_id = _text(_vezmi(data, "objID", zdroj), zdroj, "objID")
+    kde_stanice = f"{zdroj}, stanice {station_id}"
+    radky = []
+    typy = []
+    videne_typy = {}
+    for poradi, polozka in enumerate(_vezmi(data, "charList", kde_stanice, list), start=1):
+        char_type = _vezmi(polozka, "charType", f"{kde_stanice}, charakteristika č. {poradi}", str)
+        kde = f"{kde_stanice}, charakteristika {char_type}"
+        if char_type not in TYPY_CHARAKTERISTIK:
+            # nový typ, který ČHMÚ přidá, nezastaví zápis těch známých
+            log.warning(f"{kde}: neznámý typ charakteristiky, parser ho přeskakuje")
+            continue
+        _hlidej_opakovani(videne_typy, char_type, poradi, kde_stanice, "charakteristika")
+        prvni_sloupec, typy_radku = TYPY_CHARAKTERISTIK[char_type]
+        obdobi = _obdobi(polozka, kde)
+
+        obal = _vezmi(polozka, "charData", kde, dict)
+        if obal.get("type") != "DataCollection":
+            raise ChybaFormatu(f"{kde}: charData má neznámý typ {obal.get('type')}")
+        sloupce, hodnoty = _tabulka(_vezmi(obal, "data", kde, dict), kde)
+        if sloupce != [prvni_sloupec, "Q"]:
+            raise ChybaFormatu(f"{kde}: hlavička má být {prvni_sloupec},Q, je {','.join(sloupce)}")
+
+        videne = {}
+        for cislo, radek in enumerate(hodnoty, start=1):
+            kde_radku = f"{kde}, řádek č. {cislo}"
+            param = _parametr(radek[prvni_sloupec], char_type, kde_radku)
+            _hlidej_opakovani(videne, param, cislo, kde, f"{prvni_sloupec} =")
+            radky.append({"station_id": station_id, "char_type": char_type, "param": param,
+                          "value": _cislo(radek["Q"], kde_radku, "Q"), "period": obdobi})
+        if char_type == "QM":
+            for klic, typ in (("Qa", "QA"), ("Pa", "PA")):      # Qa v m3/s, Pa v mm
+                if klic in polozka:
+                    radky.append({"station_id": station_id, "char_type": typ, "param": 0,
+                                  "value": _cislo(polozka[klic], kde, klic), "period": obdobi})
+        typy.extend(typy_radku)
+
+    # Bez známé charakteristiky by zápis jen smazal, co v databázi je.
+    if not typy:
+        raise ChybaFormatu(f"{kde_stanice}: soubor neobsahuje žádnou známou charakteristiku")
+    return {"druh": "charakteristiky", "station_id": station_id, "typy": typy, "radky": radky}
+
+
+# Soubor RC_ ze sekce characteristic: platná měrná křivka stanice (vodní stav -> průtok).
+def rozeber_mernou_krivku(data, zdroj: str = "vstup") -> dict:
+    station_id = _text(_vezmi(data, "objID", zdroj), zdroj, "objID")
+    kde = f"{zdroj}, stanice {station_id}"
+    cislo_krivky = _vezmi(data, "curveID", kde)
+    if type(cislo_krivky) is int:                  # schéma říká text, číslo by mělo stejný význam
+        cislo_krivky = str(cislo_krivky)
+    cislo_krivky = _text(cislo_krivky, kde, "curveID")
+
+    obal = _vezmi(data, "curveData", kde, dict)
+    if obal.get("type") != "DataCollection":
+        raise ChybaFormatu(f"{kde}: curveData má neznámý typ {obal.get('type')}")
+    sloupce, hodnoty = _tabulka(_vezmi(obal, "data", kde, dict), kde)
+    if sloupce != ["H", "Q"]:
+        raise ChybaFormatu(f"{kde}: hlavička má být H,Q, je {','.join(sloupce)}")
+
+    body = []
+    videne = set()
+    opakovane = []
+    for cislo, radek in enumerate(hodnoty, start=1):
+        kde_bodu = f"{kde}, bod č. {cislo}"
+        h = _povinne_cislo(radek["H"], kde_bodu, "H")          # vodní stav je klíč, bez něj bod nemá smysl
+        if h in videne:
+            opakovane.append(h)
+        videne.add(h)
+        body.append({"h": h, "q": _cislo(radek["Q"], kde_bodu, "Q")})
+    if opakovane:
+        log.warning(f"{kde}: opakovaných vodních stavů: {len(opakovane)} (první: {opakovane[0]:g}), platí poslední")
+    # Prázdná křivka by při zápisu smazala tu dosavadní.
+    if not body:
+        raise ChybaFormatu(f"{kde}: měrná křivka nemá žádný bod")
+
+    return {
+        "druh": "merna_krivka",
+        "station_id": station_id,
+        "curve_id": cislo_krivky,
+        "valid_from": _datum_krivky(data.get("dtFrom"), kde, "dtFrom"),
+        "valid_to": _datum_krivky(data.get("dtTo"), kde, "dtTo"),
+        "body": body,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +495,59 @@ def _priznak(hodnota, kde: str, sloupec: str):
 
 
 # ---------------------------------------------------------------------------
+# Pomocné funkce pro charakteristiky a měrné křivky
+# ---------------------------------------------------------------------------
+
+def _obdobi(polozka: dict, kde: str):
+    # Schéma chce referencePeriod ("1991 - 2020"), soubory N-letých průtoků ale mají evalYear (2014).
+    if "referencePeriod" in polozka:
+        return _volitelny_text(polozka["referencePeriod"], kde, "referencePeriod")
+    rok = polozka.get("evalYear")
+    if rok is None:
+        return None
+    if type(rok) is int:
+        return str(rok)
+    if isinstance(rok, str) and rok.strip():
+        return rok.strip()
+    log.warning(f"{kde}: evalYear {rok!r} není rok, ukládám období jako neuvedené")
+    return None
+
+
+def _parametr(hodnota, char_type: str, kde: str) -> int:
+    # M dní, měsíc nebo N let; je to část klíče, proto přísně. 30.0 z jiného zápisu čísla projde.
+    if isinstance(hodnota, float) and hodnota.is_integer():
+        hodnota = int(hodnota)
+    nejvic = 12 if char_type.startswith("QM_") else 10_000
+    if type(hodnota) is not int or not 1 <= hodnota <= nejvic:
+        raise ChybaFormatu(f"{kde}: první sloupec má být celé číslo od 1 do {nejvic}, je v něm {hodnota!r}")
+    return hodnota
+
+
+def _povinne_cislo(hodnota, kde: str, sloupec: str):
+    # Jako _zkontroluj_hodnotu, jen chybějící nebo vadné číslo je chyba, ne prázdná hodnota.
+    if (hodnota is None or isinstance(hodnota, bool) or not isinstance(hodnota, (int, float))
+            or (isinstance(hodnota, float) and not math.isfinite(hodnota))
+            or (isinstance(hodnota, int) and not -2**63 <= hodnota < 2**63)):
+        raise ChybaFormatu(f"{kde}: sloupec {sloupec} má být konečné číslo, je v něm {hodnota!r}")
+    return hodnota
+
+
+def _datum_krivky(hodnota, kde: str, klic: str):
+    # "28.07.2025" -> "2025-07-28"; platnost je jen údaj navíc, vadné datum soubor neodmítne
+    if hodnota is None or (isinstance(hodnota, str) and not hodnota.strip()):
+        return None
+    shoda = TVAR_DATA_KRIVKY.fullmatch(hodnota.strip()) if isinstance(hodnota, str) else None
+    if shoda:
+        den, mesic, rok = shoda.groups()
+        try:
+            return date(int(rok), int(mesic), int(den)).isoformat()
+        except ValueError:                     # třeba 31.02.2025
+            pass
+    log.warning(f"{kde}: {klic} {hodnota!r} není datum ve tvaru DD.MM.RRRR, ukládám ho jako neuvedené")
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Pomocné funkce pro všechny druhy souborů
 # ---------------------------------------------------------------------------
 
@@ -478,6 +653,15 @@ def popis_metadat(obsah: dict) -> str:
                 f"s předpovědí: {s_predpovedi}")
     if druh == "metadata_stanic":
         return f"metadata stanic z {obsah['vytvoreno']}: stanic: {len(obsah['stanice'])}"
+    if druh == "charakteristiky":
+        pocty = Counter(r["char_type"] for r in obsah["radky"])
+        rozpis = ", ".join(f"{typ}: {n}" for typ, n in sorted(pocty.items()))
+        return f"hydrologické charakteristiky stanice {obsah['station_id']}: {rozpis}"
+    if druh == "merna_krivka":
+        stavy = [b["h"] for b in obsah["body"]]
+        platnost = f", platná od {obsah['valid_from']}" if obsah["valid_from"] else ""
+        return (f"měrná křivka stanice {obsah['station_id']} č. {obsah['curve_id']}{platnost}: "
+                f"bodů: {len(stavy)}, vodní stav od {min(stavy):g} do {max(stavy):g} cm")
     # vymezení: kolik stanic připadá na které povodí, seřazeno podle čísla povodí
     pocty = Counter(p["chp_2"] for p in obsah["stanice"])
     rozpis = ", ".join(f"{chp}: {pocet}" for chp, pocet in sorted(pocty.items()))

@@ -1,0 +1,126 @@
+/* Návrhové tokeny Material 3 Expressive pro platformu.
+ *
+ * Tvary, písmo, pohyb a stíny jsou oficiální tokeny Googlu (vendor/material,
+ * balíček @material/web 2.5.0, licence Apache 2.0). Tady jsou jen věci navíc:
+ *  - barvy rolí vygenerované z naší výchozí barvy knihovnou Material Color Utilities
+ *    0.4.0 (schéma Expressive, specifikace 2025, výchozí barva #0b6bcb),
+ *  - barvy stavů stanic (naše volba, popsaná v navod-frontend.md),
+ *  - písmo Roboto Flex z vlastní složky (stránka nesmí záviset na cizím serveru).
+ *
+ * Tokeny Googlu jsou ve vrstvách (@layer md.sys…), tyhle bez vrstvy, takže mají přednost.
+ * Světlý a tmavý režim řeší light-dark(): první barva pro světlý, druhá pro tmavý.
+ */
+
+@font-face {
+  font-family: "Roboto Flex";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 1000;
+  src: url(../vendor/fonty/roboto-flex-latin-wght-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+                 U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Roboto Flex";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 1000;
+  src: url(../vendor/fonty/roboto-flex-latin-ext-wght-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+                 U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+                 U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Barvy rolí (Material Color Utilities, SchemeExpressive, spec 2025, #0b6bcb) */
+  --md-sys-color-primary: light-dark(#275fa7, #b6d0ff);
+  --md-sys-color-on-primary: light-dark(#f8f8ff, #244676);
+  --md-sys-color-primary-container: light-dark(#9fc2ff, #a3c2fa);
+  --md-sys-color-on-primary-container: light-dark(#003c78, #193d6c);
+  --md-sys-color-secondary: light-dark(#406754, #b4ccbd);
+  --md-sys-color-on-secondary: light-dark(#e6ffef, #2f453a);
+  --md-sys-color-secondary-container: light-dark(#cffbe2, #152a20);
+  --md-sys-color-on-secondary-container: light-dark(#3b624f, #91a99b);
+  --md-sys-color-tertiary: light-dark(#006d44, #dcffe6);
+  --md-sys-color-on-tertiary: light-dark(#e7ffec, #006b42);
+  --md-sys-color-tertiary-container: light-dark(#97fdc2, #97fdc2);
+  --md-sys-color-on-tertiary-container: light-dark(#00623c, #00623c);
+  --md-sys-color-error: light-dark(#ac3434, #ff716c);
+  --md-sys-color-on-error: light-dark(#fff7f6, #490006);
+  --md-sys-color-error-container: light-dark(#f56965, #8a1a1e);
+  --md-sys-color-on-error-container: light-dark(#65000b, #ff9993);
+  --md-sys-color-surface: light-dark(#f9f9ff, #070e1b);
+  --md-sys-color-surface-dim: light-dark(#c8dbff, #070e1b);
+  --md-sys-color-surface-bright: light-dark(#f9f9ff, #1a2c48);
+  --md-sys-color-surface-container-lowest: light-dark(#ffffff, #000000);
+  --md-sys-color-surface-container-low: light-dark(#f0f3ff, #0a1423);
+  --md-sys-color-surface-container: light-dark(#e7eeff, #0e1a2c);
+  --md-sys-color-surface-container-high: light-dark(#dfe8ff, #122035);
+  --md-sys-color-surface-container-highest: light-dark(#d6e3ff, #16263e);
+  --md-sys-color-on-surface: light-dark(#1b3355, #dae6ff);
+  --md-sys-color-on-surface-variant: light-dark(#496085, #9cacca);
+  --md-sys-color-outline: light-dark(#657ba2, #667692);
+  --md-sys-color-outline-variant: light-dark(#9cb3dc, #394863);
+  --md-sys-color-inverse-surface: light-dark(#030e20, #f9f9ff);
+  --md-sys-color-inverse-on-surface: light-dark(#929db4, #4d5565);
+  --md-sys-color-inverse-primary: light-dark(#7eaffd, #406091);
+  --md-sys-color-primary-fixed: #9fc2ff;
+  --md-sys-color-primary-fixed-dim: #87b4ff;
+  --md-sys-color-on-primary-fixed: #002752;
+  --md-sys-color-on-primary-fixed-variant: #004588;
+  --md-sys-color-secondary-fixed: #cffbe2;
+  --md-sys-color-secondary-fixed-dim: #c1ecd4;
+  --md-sys-color-on-secondary-fixed: #294f3e;
+  --md-sys-color-on-secondary-fixed-variant: #466c59;
+  --md-sys-color-tertiary-fixed: #97fdc2;
+  --md-sys-color-tertiary-fixed-dim: #89eeb5;
+  --md-sys-color-on-tertiary-fixed: #004d2f;
+  --md-sys-color-on-tertiary-fixed-variant: #006d44;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+
+  /* Barvy stavů stanic: naše volba (HCT, viz navod-frontend.md). Od chladných k teplým;
+     stupně SPA jako u výstrah žlutá, oranžová, červená, extrémní povodeň fialová.
+     Sucho okrová a normální stav modrá podle tabulky na webu ČHMÚ. */
+  --stav-normalni: light-dark(#4492ca, #6db7f2);
+  --stav-sucho: light-dark(#b27b33, #dc9f54);
+  --stav-spa1: light-dark(#f2c800, #fcd000);
+  --stav-spa2: light-dark(#f68100, #ff9741);
+  --stav-spa3: light-dark(#d73223, #ff614e);
+  --stav-extremni: light-dark(#93269e, #da69e1);
+  --stav-bez-limitu: light-dark(#8f97a0, #99a1ab);
+  --stav-bez-dat: light-dark(#b0b0b0, #6d6d6d);
+  /* text na značce v barvě stavu */
+  --stav-text-tmavy: #241a00;
+  --stav-text-svetly: #ffffff;
+
+  /* Pružné křivky pohybu (Expressive): mírný přejezd přes cíl. Stejnou křivku používají
+     tlačítka Googlu (vendor/material/button.css) při změně tvaru. */
+  --pohyb-pruzina: cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --pohyb-pruzina-mekka: cubic-bezier(0.34, 1.3, 0.64, 1);
+
+  --sirka-panelu: min(560px, 46vw);
+  --vyska-listy: 72px;
+}
+
+/* Ruční volba režimu (tlačítko v liště); bez volby se řídí systémem. */
+:root[data-motiv="svetly"] { color-scheme: light; }
+:root[data-motiv="tmavy"] { color-scheme: dark; }
+
+/* Pomocné třídy písma podle typografické škály M3 */
+.t-display-sm { font: var(--md-sys-typescale-display-sm); letter-spacing: var(--md-sys-typescale-display-sm-tracking); }
+.t-display-md { font: var(--md-sys-typescale-emphasized-display-md); }
+.t-headline-sm { font: var(--md-sys-typescale-headline-sm); }
+.t-headline-md { font: var(--md-sys-typescale-emphasized-headline-md); }
+.t-title-lg { font: var(--md-sys-typescale-title-lg); }
+.t-title-md { font: var(--md-sys-typescale-title-md); letter-spacing: var(--md-sys-typescale-title-md-tracking); }
+.t-title-sm { font: var(--md-sys-typescale-title-sm); letter-spacing: var(--md-sys-typescale-title-sm-tracking); }
+.t-body-lg { font: var(--md-sys-typescale-body-lg); letter-spacing: var(--md-sys-typescale-body-lg-tracking); }
+.t-body-md { font: var(--md-sys-typescale-body-md); letter-spacing: var(--md-sys-typescale-body-md-tracking); }
+.t-body-sm { font: var(--md-sys-typescale-body-sm); letter-spacing: var(--md-sys-typescale-body-sm-tracking); }
+.t-label-lg { font: var(--md-sys-typescale-label-lg); letter-spacing: var(--md-sys-typescale-label-lg-tracking); }
+.t-label-md { font: var(--md-sys-typescale-label-md); letter-spacing: var(--md-sys-typescale-label-md-tracking); }
+.t-label-sm { font: var(--md-sys-typescale-label-sm); letter-spacing: var(--md-sys-typescale-label-sm-tracking); }

@@ -1,0 +1,451 @@
+// Grafy (Chart.js 4): časová řada stanice s předpovědí a limity, měrná křivka, přesnost
+// předpovědí a dlouhodobé charakteristiky. Chart.js je načtený jako globální objekt Chart
+// (vendor/chartjs, <script> v index.html).
+
+import { formatCasu, nastavCasovouOsu } from "./casova-osa.js";
+import * as f from "./format.js";
+
+const Chart = window.Chart;
+nastavCasovouOsu(Chart);
+
+// --- Barvy z CSS --------------------------------------------------------------
+// Canvas nezná var() ani light-dark(); barvu proto spočítá prohlížeč na pomocném prvku.
+
+let sonda = null;
+export function barva(promenna, alfa = 1) {
+  if (!sonda) {
+    sonda = document.createElement("span");
+    sonda.style.display = "none";
+    document.body.append(sonda);
+  }
+  sonda.style.color = `var(${promenna})`;
+  const [r, g, b] = getComputedStyle(sonda).color.match(/[\d.]+/g).map(Number);
+  return alfa === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alfa})`;
+}
+
+function nastavVychozi() {
+  Chart.defaults.font.family = '"Roboto Flex", Roboto, "Noto Sans", system-ui, sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = barva("--md-sys-color-on-surface-variant");
+  Chart.defaults.borderColor = barva("--md-sys-color-outline-variant", 0.45);
+  Chart.defaults.animation = false;          // žádné dojíždění při každé změně: graf nemá „sekat“
+  Chart.defaults.maintainAspectRatio = false;
+  Chart.defaults.plugins.legend.display = false;   // legenda je v HTML, ve stylu stránky
+  const bublina = Chart.defaults.plugins.tooltip;
+  bublina.backgroundColor = barva("--md-sys-color-inverse-surface");
+  bublina.titleColor = barva("--md-sys-color-inverse-on-surface");
+  bublina.bodyColor = barva("--md-sys-color-inverse-on-surface");
+  bublina.cornerRadius = 8;
+  bublina.padding = 10;
+  bublina.boxPadding = 4;
+  bublina.usePointStyle = true;
+  bublina.titleFont = { weight: "600" };
+}
+nastavVychozi();
+
+// Grafy na stránce a funkce, které je postaví znovu po změně světlého a tmavého režimu.
+const aktivni = new Set();
+export function prekresliVse() {
+  nastavVychozi();
+  for (const graf of aktivni) graf.prekresli();
+}
+
+// --- Zásuvné moduly ---------------------------------------------------------------
+
+// Vodorovné čáry limitů (sucho, SPA, Q50) s popiskem u pravého okraje.
+const pluginLimity = {
+  id: "limity",
+  afterDatasetsDraw(chart, _args, volby) {
+    const cary = volby?.cary ?? [];
+    if (!cary.length) return;
+    const { ctx, chartArea: plocha, scales: { y } } = chart;
+    ctx.save();
+    ctx.font = `600 11px ${Chart.defaults.font.family}`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    // nejbližší limit nad horním okrajem: štítek se šipkou, ať je vidět, jak daleko je
+    const nad = cary.filter((c) => y.getPixelForValue(c.hodnota) < plocha.top - 1)
+                    .sort((a, b) => a.hodnota - b.hodnota)[0];
+    if (nad) {                               // vlevo nahoře, aby se nepletl s popisky čar vpravo
+      const text = `↑ ${nad.popis}`;
+      const sirka = ctx.measureText(text).width + 10;
+      ctx.fillStyle = nad.pozadi;
+      ctx.fillRect(plocha.left + 4, plocha.top + 4, sirka, 16);
+      ctx.fillStyle = nad.barvaTextu;
+      ctx.textAlign = "left";
+      ctx.fillText(text, plocha.left + 9, plocha.top + 18);
+      ctx.textAlign = "right";
+    }
+    for (const cara of cary) {
+      const pozice = y.getPixelForValue(cara.hodnota);
+      if (pozice < plocha.top - 1 || pozice > plocha.bottom + 1) continue;     // mimo osu
+      ctx.strokeStyle = cara.barva;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(cara.carkovane ? [6, 4] : []);
+      ctx.beginPath();
+      ctx.moveTo(plocha.left, pozice);
+      ctx.lineTo(plocha.right, pozice);
+      ctx.stroke();
+      const text = cara.popis;
+      const sirka = ctx.measureText(text).width + 8;
+      const pod = pozice - 16 < plocha.top;  // u horního okraje popisek pod čáru, jinak by se ořízl
+      const horni = pod ? pozice + 2 : pozice - 16;
+      ctx.fillStyle = cara.pozadi;
+      ctx.fillRect(plocha.right - sirka - 2, horni, sirka, 15);
+      ctx.fillStyle = cara.barvaTextu;
+      ctx.fillText(text, plocha.right - 6, horni + 14);
+    }
+    ctx.restore();
+  },
+};
+
+// Svislá čára v čase posledního měření: vlevo měření, vpravo předpověď.
+const pluginTed = {
+  id: "ted",
+  afterDatasetsDraw(chart, _args, volby) {
+    if (!volby?.cas) return;
+    const { ctx, chartArea: plocha, scales: { x } } = chart;
+    const pozice = x.getPixelForValue(volby.cas);
+    if (pozice < plocha.left || pozice > plocha.right) return;
+    ctx.save();
+    ctx.strokeStyle = volby.barva;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pozice, plocha.top);
+    ctx.lineTo(pozice, plocha.bottom);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+// --- Časová řada stanice -------------------------------------------------------------
+
+// Jak dlouhou mezeru mezi body graf ještě spojí čarou (u delší je výpadek a čára se přeruší).
+const MEZERA = { puvodni: 25 * 60e3, hodina: 2.5 * 36e5, den: 2.5 * 864e5, mesic: 70 * 864e5 };
+const FORMAT_BUBLINY = { puvodni: "denACas", hodina: "denACas", den: "den", mesic: "mesic" };
+
+const ms = (text) => new Date(text).getTime();
+
+// Pásmo nejmenší až největší hodnoty má smysl jen u průměrů, kde se obě aspoň někde liší
+// (ověřené denní řady ČHMÚ rozpětí nemají).
+export const maRozpeti = (rada) => rada.krok !== "puvodni"
+  && rada.body.some((b) => Number.isFinite(b.min) && Number.isFinite(b.max) && b.min !== b.max);
+
+export class GrafRady {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.data = null;
+    this.chart = null;
+    aktivni.add(this);
+  }
+
+  // data: {rada, predpoved, behy, limity, normal, volby}; viz detail.js
+  zobraz(data) {
+    this.data = data;
+    const konfigurace = this.#konfigurace(data);
+    if (this.chart) {
+      this.chart.data = konfigurace.data;
+      this.chart.options = konfigurace.options;
+      this.chart.update("none");
+    } else {
+      this.chart = new Chart(this.canvas, konfigurace);
+    }
+  }
+
+  prekresli() {
+    if (!this.data) return;
+    this.chart?.destroy();
+    this.chart = null;
+    this.zobraz(this.data);
+  }
+
+  znic() {
+    this.chart?.destroy();
+    this.chart = null;
+    aktivni.delete(this);
+  }
+
+  #konfigurace({ rada, predpoved, behy, limity, normal, volby }) {
+    const velicina = rada.velicina;
+    const jednotka = f.jednotka(rada.jednotka);
+    const agregace = rada.krok !== "puvodni";
+    const datasety = [];
+
+    const mereni = rada.body.map((b) => ({ x: ms(b.cas), y: b.hodnota, overeno: b.overeno, min: b.min, max: b.max }));
+    if (maRozpeti(rada)) {
+      // rozpětí (nejmenší a největší hodnota v období) jako světlé pásmo pod průměrem
+      datasety.push({
+        id: "max", label: "Maximum", data: mereni.map((b) => ({ x: b.x, y: b.max })),
+        borderWidth: 0, pointRadius: 0, fill: "+1", backgroundColor: barva("--md-sys-color-primary", 0.16),
+        spanGaps: MEZERA[rada.krok], order: 5,
+      });
+      datasety.push({
+        id: "min", label: "Minimum", data: mereni.map((b) => ({ x: b.x, y: b.min })),
+        borderWidth: 0, pointRadius: 0, fill: false, spanGaps: MEZERA[rada.krok], order: 5,
+      });
+    }
+    datasety.push({
+      id: "mereni", label: NAZEV_MERENI[velicina] ?? "Měření", data: mereni,
+      borderColor: barva("--md-sys-color-primary"), backgroundColor: barva("--md-sys-color-primary"),
+      borderWidth: 2, pointRadius: mereni.length === 1 ? 3 : 0, pointHoverRadius: 4,
+      spanGaps: MEZERA[rada.krok], order: 1,
+    });
+
+    if (volby.normal && normal?.length && velicina === "Q") {
+      datasety.push(...this.#normal(normal, rada));
+    }
+    if (volby.starsi && behy?.length) {
+      behy.forEach((beh, i) => datasety.push({
+        id: `beh-${i}`, label: `Předpověď z ${f.denACas(beh.pocatek)}`,
+        data: beh.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
+        borderColor: barva("--md-sys-color-tertiary", 0.28), borderWidth: 1.25, pointRadius: 0,
+        pointHoverRadius: 0, spanGaps: MEZERA.hodina, order: 4,
+      }));
+    }
+    if (volby.predpoved && predpoved?.body?.length) {
+      datasety.push({
+        id: "predpoved", label: "Předpověď ČHMÚ", data: predpoved.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
+        borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
+        borderWidth: 2.25, borderDash: [7, 4], pointRadius: 0, pointHoverRadius: 4,
+        spanGaps: MEZERA.hodina, order: 2,
+      });
+    }
+
+    const cary = volby.limity ? caryLimitu(limity, velicina) : [];
+    const yRozsah = {};
+    if (volby.osaSLimity && cary.length) {
+      const hodnoty = cary.map((c) => c.hodnota);
+      yRozsah.suggestedMin = Math.min(...hodnoty);
+      yRozsah.suggestedMax = Math.max(...hodnoty);
+    }
+
+    const posledni = mereni.length ? mereni[mereni.length - 1].x : null;
+    return {
+      type: "line",
+      data: { datasets: datasety },
+      plugins: [pluginLimity, pluginTed],
+      options: {
+        parsing: false,
+        normalized: true,
+        interaction: { mode: "nearest", axis: "x", intersect: false },
+        scales: {
+          x: {
+            type: "time",
+            min: volby.od ?? undefined,
+            max: volby.do ?? undefined,
+            ticks: { major: { enabled: true }, maxRotation: 0, autoSkipPadding: 16,
+                     font: (kontext) => (kontext.tick?.major ? { weight: "600" } : {}) },
+            grid: { color: barva("--md-sys-color-outline-variant", 0.35) },
+          },
+          y: {
+            ...yRozsah,
+            ...(velicina === "Q" ? { min: 0 } : {}),          // průtok záporný být nemůže
+            grace: "5%",
+            title: { display: true, text: jednotka },
+            ticks: { callback: (hodnota) => f.cislo(hodnota, velicina) },
+            grid: { color: barva("--md-sys-color-outline-variant", 0.35) },
+          },
+        },
+        plugins: {
+          limity: { cary },
+          ted: { cas: volby.predpoved && predpoved?.body?.length ? posledni : null,
+                 barva: barva("--md-sys-color-on-surface-variant", 0.6) },
+          tooltip: {
+            filter: (polozka) => V_BUBLINE.has(polozka.dataset.id),
+            callbacks: {
+              title: (polozky) => polozky.length ? formatCasu(polozky[0].parsed.x,
+                polozky[0].dataset.id === "mereni" ? FORMAT_BUBLINY[rada.krok] : "denACas") : "",
+              label: (polozka) => popisBubliny(polozka, velicina, jednotka, agregace),
+            },
+          },
+        },
+      },
+    };
+  }
+
+  // Dlouhodobý průměrný průtok v měsíci (charakteristiky ČHMÚ za jejich referenční období)
+  // jako schody přes zobrazené období. Rozpětí nejmenší až největší denní průtok se nekreslí:
+  // je tak široké (Bohumín v červenci až 1 830 m³/s), že by z grafu udělalo pás, ve kterém je
+  // skoro všechno.
+  #normal(mesicni, rada) {
+    if (!rada.body.length) return [];
+    const zacatek = new Date(ms(rada.body[0].cas));
+    const konec = new Date(ms(rada.body[rada.body.length - 1].cas));
+    const prumery = Object.fromEntries(mesicni.map((m) => [m.mesic, m.prumer]));
+    const body = [];
+    const d = new Date(zacatek.getFullYear(), zacatek.getMonth(), 1);
+    while (d <= konec) {
+      const hodnota = prumery[d.getMonth() + 1] ?? null;
+      const dalsi = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+      body.push({ x: Math.max(d.getTime(), zacatek.getTime()), y: hodnota },
+                { x: Math.min(dalsi.getTime() - 1, konec.getTime()), y: hodnota });
+      d.setMonth(d.getMonth() + 1);
+    }
+    return [{ id: "normal-prumer", label: "Dlouhodobý průměr měsíce", data: body, borderWidth: 1.75,
+              borderColor: barva("--md-sys-color-secondary"), borderDash: [3, 3], fill: false, pointRadius: 0,
+              pointHoverRadius: 0, spanGaps: true, order: 6 }];
+  }
+}
+
+const NAZEV_MERENI = { H: "Vodní stav", Q: "Průtok", T: "Teplota vody" };
+const V_BUBLINE = new Set(["mereni", "predpoved", "normal-prumer"]);   // pásma a starší běhy by bublinu zahltily
+
+function popisBubliny(polozka, velicina, jednotka, agregace) {
+  const bod = polozka.raw;
+  const hodnota = `${f.cislo(bod.y, velicina)} ${jednotka}`;
+  if (polozka.dataset.id === "mereni") {
+    const zdroj = bod.overeno ? "ověřená data" : "provozní data";
+    if (agregace && bod.min !== null && bod.max !== null && bod.min !== bod.max) {
+      return [`Průměr: ${hodnota} (${zdroj})`, `Rozpětí: ${f.cislo(bod.min, velicina)} až ${f.cislo(bod.max, velicina)} ${jednotka}`];
+    }
+    return `${polozka.dataset.label}: ${hodnota} (${zdroj})`;
+  }
+  return `${polozka.dataset.label}: ${hodnota}`;
+}
+
+// Čáry limitů pro graf: SPA podle veličiny, sucho a úroveň Q50 (ta není 4. stupeň).
+export function caryLimitu(limity, velicina) {
+  if (!limity || !["H", "Q"].includes(velicina)) return [];
+  const pozadi = barva("--md-sys-color-surface-container", 0.85);
+  const cary = [];
+  const pridej = (hodnota, popis, promenna, carkovane = false, textPromenna = promenna) => {
+    if (hodnota === null || hodnota === undefined) return;
+    cary.push({ hodnota, popis: `${popis} ${f.cislo(hodnota, velicina)}`, barva: barva(promenna),
+                barvaTextu: barva(textPromenna), pozadi, carkovane });
+  };
+  pridej(limity.sucho, "sucho", "--stav-sucho", true);
+  pridej(limity.spa1, "1. SPA", "--stav-spa1", false, "--md-sys-color-on-surface");
+  pridej(limity.spa2, "2. SPA", "--stav-spa2", false, "--md-sys-color-on-surface");
+  pridej(limity.spa3, "3. SPA", "--stav-spa3");
+  pridej(limity.q50, "Q50", "--stav-extremni", true);
+  return cary;
+}
+
+// --- Menší grafy ---------------------------------------------------------------------
+
+class JednoduchyGraf {
+  constructor(canvas, sestav) {
+    this.canvas = canvas;
+    this.sestav = sestav;                    // funkce, která vrátí konfiguraci Chart.js
+    this.chart = new Chart(canvas, sestav());
+    aktivni.add(this);
+  }
+
+  prekresli() {
+    this.chart.destroy();
+    this.chart = new Chart(this.canvas, this.sestav());
+  }
+
+  znic() {
+    this.chart.destroy();
+    aktivni.delete(this);
+  }
+}
+
+// Měrná křivka: průtok (vodorovně) podle vodního stavu (svisle), jak se kreslí v hydrologii.
+export function grafKrivky(canvas, krivka, aktualni, limityH) {
+  return new JednoduchyGraf(canvas, () => {
+    const body = krivka.body.filter((b) => b.q !== null).map((b) => ({ x: b.q, y: b.h }));
+    const datasety = [{
+      id: "krivka", label: `Křivka č. ${krivka.cislo}`, data: body, borderColor: barva("--md-sys-color-primary"),
+      borderWidth: 2, pointRadius: 0, pointHoverRadius: 3,
+    }];
+    if (aktualni?.H !== null && aktualni?.H !== undefined && aktualni?.Q !== null && aktualni?.Q !== undefined) {
+      datasety.push({
+        id: "ted", label: "Teď", data: [{ x: aktualni.Q, y: aktualni.H }], pointRadius: 6, pointHoverRadius: 7,
+        backgroundColor: barva("--md-sys-color-tertiary"), borderColor: barva("--md-sys-color-surface"), borderWidth: 2,
+        showLine: false,
+      });
+    }
+    return {
+      type: "line",
+      data: { datasets: datasety },
+      plugins: [pluginLimity],
+      options: {
+        parsing: false,
+        interaction: { mode: "nearest", intersect: false },
+        scales: {
+          x: { type: "linear", title: { display: true, text: f.jednotka(krivka.jednotka_q) },
+               ticks: { callback: (h) => f.cislo(h, "Q") } },
+          y: { type: "linear", title: { display: true, text: f.jednotka(krivka.jednotka_h) } },
+        },
+        plugins: {
+          limity: { cary: caryLimitu(limityH, "H") },
+          tooltip: { callbacks: {
+            title: () => "",
+            label: (p) => `${p.dataset.label}: ${f.cislo(p.raw.y, "H")} ${f.jednotka(krivka.jednotka_h)} → `
+                          + `${f.cislo(p.raw.x, "Q")} ${f.jednotka(krivka.jednotka_q)}`,
+          } },
+        },
+      },
+    };
+  });
+}
+
+// Přesnost předpovědí: průměrná absolutní chyba podle předstihu, ČHMÚ proti setrvalému stavu.
+export function grafPresnosti(canvas, presnost) {
+  return new JednoduchyGraf(canvas, () => {
+    const jednotka = f.jednotka(presnost.jednotka);
+    const body = presnost.predstih;
+    return {
+      type: "line",
+      data: { datasets: [
+        { id: "chmu", label: "Předpověď ČHMÚ", data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
+          borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
+          borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 },
+        { id: "setrvalost", label: "„Zůstane, jak je“", data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
+          borderColor: barva("--md-sys-color-outline"), backgroundColor: barva("--md-sys-color-outline"),
+          borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4 },
+      ] },
+      options: {
+        parsing: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { type: "linear", title: { display: true, text: "hodin dopředu" }, ticks: { stepSize: 12 } },
+          y: { beginAtZero: true, title: { display: true, text: `průměrná odchylka [${jednotka}]` },
+               ticks: { callback: (h) => f.cislo(h, presnost.velicina) } },
+        },
+        plugins: {
+          tooltip: { callbacks: {
+            title: (p) => `${p[0].parsed.x} h dopředu (${body[p[0].dataIndex]?.dvojic ?? 0} porovnání)`,
+            label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, presnost.velicina)} ${jednotka}`,
+          } },
+        },
+      },
+    };
+  });
+}
+
+// Dlouhodobé měsíční průtoky: průměr jako sloupce, nejmenší denní průtok jako vodorovná
+// značka, největší jen v bublině (sloupec do 1 830 m³/s by ostatní zmáčkl k nule).
+export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
+  return new JednoduchyGraf(canvas, () => {
+    const nazvy = mesicni.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
+    const zvyrazneni = mesicni.map((m) => (m.mesic === zvyraznenyMesic ? barva("--md-sys-color-primary")
+                                                                        : barva("--md-sys-color-primary", 0.45)));
+    return {
+      type: "bar",
+      data: {
+        labels: nazvy,
+        datasets: [
+          { label: "Průměrný denní průtok", data: mesicni.map((m) => m.prumer), backgroundColor: zvyrazneni,
+            borderRadius: 6, order: 2 },
+          { type: "line", label: "Nejmenší denní průtok", data: mesicni.map((m) => m.min), showLine: false,
+            pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"), order: 1 },
+        ],
+      },
+      options: {
+        scales: {
+          // na úzkém displeji raději menší písmo než šikmé popisky
+          x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
+          y: { beginAtZero: true, title: { display: true, text: "m³/s" }, ticks: { callback: (h) => f.cislo(h, "Q") } },
+        },
+        plugins: { tooltip: { callbacks: {
+          label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, "Q")} m³/s`,
+          afterBody: (p) => `Největší denní průtok: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
+        } } },
+      },
+    };
+  });
+}

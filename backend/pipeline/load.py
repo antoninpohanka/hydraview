@@ -12,7 +12,7 @@ PRIPONA_PREDPOVEDI = "_F"   # kódy H_F a Q_F jsou modelové předpovědi (čís
 PRIPONY = (".json", ".csv")  # soubory, které program hledá ve složkách
 
 # V jakém pořadí se druhy souborů zapisují. Co je v seznamu dřív, jde dřív.
-PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "data")
+PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data")
 
 # Příkazy SQL. Obecně:
 #   - :station_id, :tscon_id … jsou místa, kam databáze dosadí hodnoty
@@ -81,6 +81,20 @@ ON CONFLICT (station_id, tscon_id, origin_ts, ts)
 DO UPDATE SET value = excluded.value
 """
 
+# Charakteristiky a křivka se zapisují po smazání těch starých (zapis_charakteristik,
+# zapis_merne_krivky), konflikt s existujícím řádkem tedy nastat nemůže. U křivky jen
+# opakovaný vodní stav v jednom souboru: platí poslední (parser na něj upozorní).
+SQL_CHARAKTERISTIKA = """
+INSERT INTO characteristic (station_id, char_type, param, value, period)
+VALUES (:station_id, :char_type, :param, :value, :period)
+"""
+
+SQL_BOD_KRIVKY = """
+INSERT INTO rating_curve (station_id, h, q, curve_id, valid_from, valid_to)
+VALUES (:station_id, :h, :q, :curve_id, :valid_from, :valid_to)
+ON CONFLICT (station_id, h) DO UPDATE SET q = excluded.q
+"""
+
 
 class NesouladSDatabazi(Exception):
     """
@@ -112,6 +126,14 @@ def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
         pocty = zapis_vymezeni(spojeni, obsah["stanice"])
         rozpis = ", ".join(f"{chp}: {n}" for chp, n in sorted(pocty.items()))   # {"2-01": 12, …} -> "2-01: 12, …"
         return f"vymezení povodí: stanic: {sum(pocty.values())} ({rozpis})"
+    if druh == "charakteristiky":
+        zapsano = zapis_charakteristik(spojeni, obsah)
+        return f"hydrologické charakteristiky stanice {obsah['station_id']}: zapsáno hodnot: {zapsano}"
+    if druh == "merna_krivka":
+        zapsano, predchozi = zapis_merne_krivky(spojeni, obsah)
+        zmena = f" (nahradila křivku č. {predchozi})" if predchozi not in (None, obsah["curve_id"]) else ""
+        return (f"měrná křivka stanice {obsah['station_id']} č. {obsah['curve_id']}: "
+                f"zapsáno bodů: {zapsano}{zmena}")
     mereni, predpovedi = zapis_zaznamy(spojeni, obsah["zaznamy"])
     return f"zapsáno měření: {mereni}, hodnot předpovědi: {predpovedi}"
 
@@ -151,6 +173,34 @@ def zapis_vymezeni(spojeni: sqlite3.Connection, prirazeni: list[dict]) -> dict:
         spojeni.execute("UPDATE station SET chp_2 = NULL")    # staré vymezení pryč
         spojeni.executemany(SQL_POVODI, prirazeni)
     return dict(Counter(p["chp_2"] for p in prirazeni))       # Counter spočítá stanice v každém povodí
+
+
+# Soubor charakteristik nahradí u stanice všechny typy, za které odpovídá (obsah["typy"]).
+def zapis_charakteristik(spojeni: sqlite3.Connection, obsah: dict) -> int:
+    _zkontroluj_stanici(spojeni, obsah["station_id"])
+    with spojeni:
+        spojeni.executemany("DELETE FROM characteristic WHERE station_id = ? AND char_type = ?",
+                            [(obsah["station_id"], typ) for typ in obsah["typy"]])
+        spojeni.executemany(SQL_CHARAKTERISTIKA, obsah["radky"])
+    return len(obsah["radky"])
+
+
+# Platná křivka nahradí tu dosavadní celou. Vrátí (počet bodů, číslo dosavadní křivky nebo None).
+def zapis_merne_krivky(spojeni: sqlite3.Connection, obsah: dict) -> tuple[int, str | None]:
+    _zkontroluj_stanici(spojeni, obsah["station_id"])
+    predchozi = spojeni.execute("SELECT curve_id FROM rating_curve WHERE station_id = ? LIMIT 1",
+                                (obsah["station_id"],)).fetchone()
+    spolecne = {k: obsah[k] for k in ("station_id", "curve_id", "valid_from", "valid_to")}
+    with spojeni:
+        spojeni.execute("DELETE FROM rating_curve WHERE station_id = ?", (obsah["station_id"],))
+        spojeni.executemany(SQL_BOD_KRIVKY, [dict(spolecne, **bod) for bod in obsah["body"]])
+    return len(obsah["body"]), predchozi[0] if predchozi else None
+
+
+def _zkontroluj_stanici(spojeni: sqlite3.Connection, station_id: str) -> None:
+    if spojeni.execute("SELECT 1 FROM station WHERE station_id = ?", (station_id,)).fetchone() is None:
+        raise NesouladSDatabazi(f"soubor se nezapsal: stanice {station_id} není v tabulce stanic "
+                                "(není v žádném načteném denním katalogu stanic meta1)")
 
 
 def zapis_zaznamy(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> tuple[int, int]:

@@ -1,0 +1,126 @@
+// Testy funkcí frontendu, které nepotřebují server: časová osa grafu, zápis čísel a časů,
+// dny překročení průtoku. Spuštění: v prohlížeči stránka /testy.html (při běžícím API).
+// Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném se přeskočí.
+
+import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
+import { dnyPrekroceni } from "./detail.js";
+import * as f from "./format.js";
+
+const vysledky = [];
+function test(nazev, telo) {
+  try {
+    telo();
+    vysledky.push({ nazev, ok: true });
+  } catch (chyba) {
+    vysledky.push({ nazev, ok: false, zprava: chyba.message });
+  }
+}
+function rovno(skutecne, ocekavane, popis = "") {
+  const a = JSON.stringify(skutecne), b = JSON.stringify(ocekavane);
+  if (a !== b) throw new Error(`${popis} čekal jsem ${b}, je ${a}`);
+}
+
+const praha = Intl.DateTimeFormat().resolvedOptions().timeZone === "Europe/Prague";
+const cas = (text) => new Date(text).getTime();
+
+// --- časová osa ---------------------------------------------------------------
+
+test("hodina je vždy 60 minut, i přes změnu času", () => {
+  rovno(osa.pridej(cas("2026-10-25T00:30:00Z"), 1, "hour"), cas("2026-10-25T01:30:00Z"));
+});
+
+test("přičtení dne a měsíce v místním čase", () => {
+  if (!praha) return;
+  // 24. 10. 12:00 SELČ + 1 den = 25. 10. 12:00 SEČ: v UTC je to 25 hodin
+  rovno(osa.pridej(cas("2026-10-24T10:00:00Z"), 1, "day"), cas("2026-10-25T11:00:00Z"));
+  rovno(osa.pridej(cas("2026-01-15T11:00:00Z"), 1, "month"), cas("2026-02-15T11:00:00Z"));
+});
+
+test("začátek dne, týdne (pondělí) a měsíce", () => {
+  if (!praha) return;
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "day"), cas("2026-10-27T23:00:00Z"));
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "week"), cas("2026-10-25T23:00:00Z"));      // pondělí 26. 10.
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "month"), cas("2026-09-30T22:00:00Z"));     // 1. 10. SELČ
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "year"), cas("2025-12-31T23:00:00Z"));
+});
+
+test("rozdíl počítá jen celé jednotky", () => {
+  rovno(osa.rozdil(cas("2026-10-18T12:00:00Z"), cas("2026-10-18T09:30:00Z"), "hour"), 2);
+  if (!praha) return;
+  rovno(osa.rozdil(cas("2026-10-26T11:00:00Z"), cas("2026-10-24T10:00:00Z"), "day"), 2);  // přes změnu času
+  rovno(osa.rozdil(cas("2026-10-26T09:00:00Z"), cas("2026-10-24T10:00:00Z"), "day"), 1);
+  rovno(osa.rozdil(cas("2026-03-14T12:00:00Z"), cas("2026-01-20T12:00:00Z"), "month"), 1);
+  rovno(osa.rozdil(cas("2026-01-20T12:00:00Z"), cas("2026-03-14T12:00:00Z"), "month"), -1);
+  rovno(osa.rozdil(cas("2027-02-01T00:00:00Z"), cas("2025-03-01T00:00:00Z"), "year"), 1);
+});
+
+test("popisky osy česky", () => {
+  if (!praha) return;
+  rovno(formatCasu(cas("2026-10-18T12:00:00Z"), "hour"), "14:00");
+  rovno(formatCasu(cas("2026-10-18T12:00:00Z"), "day"), "18. 10.");
+});
+
+// --- zápis čísel a časů ------------------------------------------------------------
+
+test("čísla podle veličiny", () => {
+  rovno(f.cislo(170, "H"), "170");
+  rovno(f.cislo(145.25, "H"), "145,3");
+  rovno(f.cislo(1520, "Q"), "1\u00a0520");                 // mezera mezi tisíci je nezlomitelná
+  rovno(f.cislo(9.0412, "Q"), "9,04");
+  rovno(f.cislo(0.02346, "Q"), "0,0235");
+  rovno(f.cislo(12.5, "T"), "12,5");
+  rovno(f.cislo(null, "H"), "–");
+});
+
+test("znaménko změny", () => {
+  rovno(f.znamenko(20, "H"), "+20");
+  rovno(f.znamenko(-2.5, "H"), "−2,5");
+  rovno(f.znamenko(0, "H"), "±0");
+});
+
+test("časy pro API bez milisekund", () => {
+  rovno(f.proApi(new Date("2026-10-18T12:00:00.123Z")), "2026-10-18T12:00:00Z");
+});
+
+test("datum bez času se nečte jako půlnoc UTC", () => {
+  rovno(f.datum("2025-07-28"), "28. 7. 2025");
+});
+
+test("čeština: tvar podle počtu", () => {
+  rovno(f.pocetSlovem(1, "stanice", "stanice", "stanic"), "1 stanice");
+  rovno(f.pocetSlovem(5, "stanice", "stanice", "stanic"), "5 stanic");
+  rovno(f.pocetSlovem(83, "bod", "body", "bodů"), "83 bodů");
+});
+
+test("text z dat nemůže vložit značky HTML", () => {
+  rovno(f.bezpecne('<img src=x onerror="a">'), "&lt;img src=x onerror=&quot;a&quot;&gt;");
+});
+
+test("jednotky", () => {
+  rovno(f.jednotka("m3/s"), "m³/s");
+  rovno(f.jednotka("cm"), "cm");
+});
+
+// --- dny překročení (M-denní průtoky Bohumína) ------------------------------------------
+
+const BOHUMIN = [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [180, 26.8], [210, 23.1],
+                 [240, 19.6], [270, 16.8], [300, 14.2], [330, 11.3], [355, 8.36], [364, 6.55]]
+  .map(([m, q]) => ({ m, q }));
+
+test("dny překročení mezi M-denními průtoky", () => {
+  rovno(dnyPrekroceni(26.8, BOHUMIN), "asi 180 dní v roce");
+  rovno(dnyPrekroceni(9.0, BOHUMIN), "asi 350 dní v roce");      // 330 + (11,3 − 9) / (11,3 − 8,36) × 25
+  rovno(dnyPrekroceni(100, BOHUMIN), "méně než 30 dní v roce");
+  rovno(dnyPrekroceni(5, BOHUMIN), "více než 364 dní v roce");
+  rovno(dnyPrekroceni(5, []), null);
+});
+
+// --- výsledek ---------------------------------------------------------------------------
+
+const chyby = vysledky.filter((v) => !v.ok);
+window.vysledekTestu = { testu: vysledky.length, chyb: chyby.length, chyby };
+document.querySelector("#vysledek").innerHTML = `
+  <h1>${chyby.length ? `Neprošlo: ${chyby.length} z ${vysledky.length}` : `Vše v pořádku: ${vysledky.length} testů`}</h1>
+  ${praha ? "" : "<p>Prohlížeč není v pásmu Europe/Prague, časové testy se přeskočily.</p>"}
+  <ul>${vysledky.map((v) => `<li class="${v.ok ? "ok" : "chyba"}">${v.ok ? "✓" : "✗"} ${f.bezpecne(v.nazev)}
+    ${v.ok ? "" : `<br><small>${f.bezpecne(v.zprava)}</small>`}</li>`).join("")}</ul>`;

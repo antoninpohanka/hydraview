@@ -2,8 +2,9 @@
 .venv/
 
 # --- Stažená a vygenerovaná data ---
-data/
-data/hydro.sqlite
+data/*
+!data/rozvodnice.geojson
+!data/stanice_povodi_odry.csv
 data-zkouska/
 
 # --- Python ---

@@ -3,7 +3,8 @@
 #
 # Spuštění (ze složky projektu):
 #   python -m backend.pipeline.run                 běžné kolo
-#   python -m backend.pipeline.run --historie      navíc sekce historical
+#   python -m backend.pipeline.run --historie      navíc sekce historical (denní a měsíční)
+#   python -m backend.pipeline.run --historie --hodinova   i hodinová ověřená data (velká)
 #   python -m backend.pipeline.run --od 2026-01-01 projít recent od zadaného dne
 #   python -m backend.pipeline.run --zkouska       zkušební kolo do složky data-zkouska
 # Plánovač úloh ve Windows ho spouští přes stahovani.pyw.
@@ -12,7 +13,8 @@
 #
 # Kolo: 1. metadata (katalog a číselník, jen když má být venku nový; s --historie i historická),
 # 2. seznam stanic z databáze (83 z vymezení), 3. now každé stanice, 4. recent (viz krok_recent),
-# 5. historical (jen s --historie).
+# 5. charakteristiky a měrné křivky (jednou denně, viz stahni_charakteristiky),
+# 6. historical (jen s --historie).
 #
 # Každý stažený soubor se hned zapíše do databáze a pod svým jménem se na disk uloží, až když
 # zápis projde (fetch.stahni). Co je na disku, je tedy i v databázi; co se nepovedlo, na disku
@@ -28,6 +30,8 @@
 #   raw/now/predpovedi/<počátek>_<objID>.json              now s každým během předpovědi
 #   raw/recent/RRRR-MM/RRRRMMDD_<objID>.json
 #   raw/historical/<sada>/H_<objID>_<KÓD>_<RRRR>.json
+#   raw/characteristic/hydrological_characteristic/CHAR_MDQ_<objID>.json, CHAR_MONQ_…, NY_…
+#   raw/characteristic/discharge_rating_curve/RC_<objID>.json
 #   hydro.sqlite                                           databáze
 #   stav-stahovani.txt                                     stav recent (JSON; .txt, aby ho load.py nebral jako data)
 #   logs/stahovani-RRRR-MM.log                             log, jeden soubor na měsíc
@@ -54,10 +58,17 @@ SLOZKA_ZKOUSKY = "data-zkouska"
 VYMEZENI = "stanice_povodi_odry.csv"   # výsledek vymez_povodi.py, leží ve složce dat
 
 # Sady ze sekce historical pro --historie. Na statistiku v semestrálce stačí denní a měsíční.
-# Další (stačí dopsat): "hourly" (HH, QH, velké), "monthly_max" (QK), "natural" (QNEX, QNEY),
+# Hodinová (HH, QH) jen s --hodinova: soubor stanice za celý rok má kolem 0,5 MB a 17 500 hodnot.
+# Další (stačí dopsat): "monthly_max" (QK), "natural" (QNEX, QNEY),
 # "flowmeter" (QC), "measured_water_level", "measured_temperature" (HC, TO),
 # "morning_water_level", "morning_temperature" (HR, TR)
 HISTORICKE_SADY = ("daily", "monthly")
+HODINOVA_SADA = "hourly"
+
+# Složky sekce characteristic: dlouhodobé charakteristiky (M-denní, měsíční a N-leté průtoky)
+# a měrné křivky. Charakteristiky se mění zřídka (28. 10. 2026 nesly na serveru datum
+# 13. 5. 2026), soubory křivek ČHMÚ vytváří každou noc znovu.
+SADY_CHARAKTERISTIK = ("hydrological_characteristic", "discharge_rating_curve")
 
 ZKUSEBNI_STANICE = ("0-203-1-294000",)   # Bohumín: stav, průtok i předpověď
 PREKRYV_RECENT = 2                # o kolik dní zpátky se recent prochází znovu (soubory se zpožděním)
@@ -89,7 +100,7 @@ class KoloUzBezi(KoloNemuzeZacit):
 
 # Jedno kolo do složky koren, vrátí návratový kód. ted (UTC) si nastavují testy.
 def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None = None,
-         zkouska: bool = False, ted: datetime | None = None) -> int:
+         zkouska: bool = False, ted: datetime | None = None, hodinova: bool = False) -> int:
     ted = ted or datetime.now(timezone.utc)
     s = slozky(koren)
     zacatek = time.monotonic()
@@ -103,7 +114,7 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
             try:
                 prubeh = Prubeh(spojeni, s)
                 pred = db.pocty(spojeni)
-                _kolo(prubeh, historie, recent_od, zkouska, ted)
+                _kolo(prubeh, historie, recent_od, zkouska, ted, hodinova)
                 po = db.pocty(spojeni)
                 _uloz_do_hlavniho_souboru(spojeni)
             except sqlite3.Error as chyba:
@@ -126,12 +137,13 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
     return 1 if prubeh.chyb else 0
 
 
-def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: datetime) -> None:
+def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: datetime,
+          hodinova: bool = False) -> None:
     s = prubeh.s
     log.info("kolo stahování: složka %s%s", s["koren"], ", ZKUŠEBNÍ PROVOZ" if zkouska else "")
     stav = None if zkouska else _nacti_stav(s)       # poškozený soubor stavu: kolo radši nezačne
     try:
-        stahni_metadata(prubeh, ted)
+        novy_katalog = stahni_metadata(prubeh, ted)
         if historie or zkouska:
             stahni_historicka_metadata(prubeh)
 
@@ -141,8 +153,14 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
         stahni_now(prubeh)
         krok_recent(prubeh, ted, recent_od, zkouska, stav)
 
+        # Jednou denně spolu s novým katalogem stanic (ten vychází ve 23:01 UTC). Poprvé hned
+        # a znovu v každém kole, dokud je složka některé sady prázdná (výpis se nepovedl).
+        if historie or zkouska or novy_katalog or _chybi_charakteristiky(s):
+            stahni_charakteristiky(prubeh)
+
         if historie or zkouska:
-            for sada in HISTORICKE_SADY:
+            sady = HISTORICKE_SADY + ((HODINOVA_SADA,) if hodinova and not zkouska else ())
+            for sada in sady:
                 stahni_historical(prubeh, sada, jen_posledni_rok=zkouska)
     except KoloPreruseno as chyba:
         prubeh.chyb += 1
@@ -155,7 +173,7 @@ def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
     if os.path.exists(s["databaze"]):
         return
     # i metadata: číselník na disku se znovu nestáhne, v nové databázi by chyběl
-    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"]):
+    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"], s["charakteristiky"]):
         for _, _, jmena in os.walk(slozka):
             if any(jmeno.endswith(".json") for jmeno in jmena):
                 if zkouska:      # load.py zapisuje do ostré databáze, zkušební složku je lepší smazat
@@ -179,20 +197,21 @@ def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
 
 
 # Nejnovější číselník (meta2) a katalog (meta1) ze sekce recent. Výpis složky (stovky souborů)
-# se stahuje, jen když na disku chybí snímek, který už má být venku.
-def stahni_metadata(prubeh, ted: datetime) -> None:
+# se stahuje, jen když na disku chybí snímek, který už má být venku. True = přišel nový katalog.
+def stahni_metadata(prubeh, ted: datetime) -> bool:
     s = prubeh.s
     ocekavany = _ocekavany_snimek(ted)
     mistni = _mistni_snimky(s["metadata"])
     if all(mistni.get(druh, "") >= ocekavany for druh in ("meta1", "meta2")):
         log.debug("metadata: nejnovější katalog i číselník už na disku jsou")
-        return
+        return False
     try:
         polozky = prubeh.vypis(fetch.adresa("recent", "metadata", ""))
     except fetch.ChybaStahovani as chyba:
         prubeh.chyba(f"metadata: {chyba}")
-        return
+        return False
     nejnovejsi = fetch.nejnovejsi_metadata(polozky)
+    novy_katalog = False
     for druh in ("meta2", "meta1"):                  # číselník před katalogem
         jmeno = nejnovejsi.get(druh)
         if jmeno is None:
@@ -204,6 +223,9 @@ def stahni_metadata(prubeh, ted: datetime) -> None:
         stav = prubeh.stahni(fetch.adresa("recent", "metadata", jmeno), cil)
         if stav not in (CHYBA, VADNY):                 # chyba už je v logu
             log.info("metadata: %s %s%s", jmeno, stav, f" ({prubeh.posledni_hlaseni})" if prubeh.posledni_hlaseni else "")
+        if druh == "meta1" and stav in (fetch.NOVY, fetch.ZMENENY):
+            novy_katalog = True
+    return novy_katalog
 
 
 # Historický číselník (meta2) a metadata stanic (meta1), když chybí nebo se změnily.
@@ -486,6 +508,41 @@ def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None
     log.info("historical %s: souborů našich stanic na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
 
 
+# Charakteristiky a měrné křivky našich stanic ze sekce characteristic, stejně jako historical:
+# podle výpisu složky jen chybějící a změněné. Křivky mají ve výpisu každý den nový čas, stáhnou
+# se tedy znovu, ale do databáze se zapíše jen ta, jejíž obsah se změnil (fetch.BEZE_ZMENY).
+def stahni_charakteristiky(prubeh) -> None:
+    s = prubeh.s
+    for sada in SADY_CHARAKTERISTIK:
+        try:
+            polozky = prubeh.vypis(fetch.adresa("characteristic", "data", sada, ""))
+        except fetch.ChybaStahovani as chyba:
+            prubeh.chyba(f"charakteristiky {sada}: {chyba}")
+            continue
+        soubory = fetch.soubory_charakteristik(polozky, set(prubeh.stanice))
+        pocty = Counter()
+        for jmeno, objid, cas in soubory:
+            prubeh.now_kdyz_je_cas()
+            cil = os.path.join(s["charakteristiky"], sada, jmeno)
+            if _je_aktualni(cil, cas):
+                pocty[UZ_STAZENO] += 1
+            else:
+                stav = prubeh.stahni(fetch.adresa("characteristic", "data", sada, jmeno), cil, cas_na_serveru=cas)
+                pocty[stav] += 1
+                if stav == fetch.ZMENENY:              # třeba nová měrná křivka
+                    log.info("charakteristiky: %s", prubeh.posledni_hlaseni)
+        log.info("charakteristiky %s: souborů našich stanic na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
+
+
+# Prázdná složka některé sady: první kolo, nebo se výpis složky minule nepovedl.
+def _chybi_charakteristiky(s: dict) -> bool:
+    for sada in SADY_CHARAKTERISTIK:
+        slozka = os.path.join(s["charakteristiky"], sada)
+        if not os.path.isdir(slozka) or not any(jmeno.endswith(".json") for jmeno in os.listdir(slozka)):
+            return True
+    return False
+
+
 # Společné věci kola: spojení, složky, stanice a počítání chyb. Nepovedený soubor je:
 #  - CHYBA: nepřišel ani po několika pokusech (spojení, server), nebo nejde zapisovat do
 #    databáze či na disk. Týká se nejspíš všech souborů, proto po NEPOVEDLO_ZA_SEBOU
@@ -584,10 +641,7 @@ class Prubeh:
 
 # Jako parse.precti, jen hlášky parseru uvádějí pravé jméno souboru, ne dočasné .part.
 def precti_stazene(docasny: str, cil: str) -> dict:
-    data = parse.nacti_json(docasny)
-    if parse.urci_druh(data, cil) == "data":
-        return {"druh": "data", "zaznamy": parse.rozeber(data, zdroj=cil)}
-    return parse.rozeber_metadata(data, zdroj=cil)
+    return parse.rozeber_obsah(parse.nacti_json(docasny), zdroj=cil)
 
 
 # Soubor s předpovědí zkopíruje do složky předpovědí pod jménem podle počátku běhu
@@ -615,6 +669,7 @@ def slozky(koren: str) -> dict:
         "predpovedi": os.path.join(koren, "raw", "now", "predpovedi"),
         "recent": os.path.join(koren, "raw", "recent"),
         "historical": os.path.join(koren, "raw", "historical"),
+        "charakteristiky": os.path.join(koren, "raw", "characteristic"),
         "databaze": os.path.join(koren, "hydro.sqlite"),
         "stav": os.path.join(koren, "stav-stahovani.txt"),
         "zamek": os.path.join(koren, "stahovani.lock"),
@@ -785,10 +840,17 @@ def main(argumenty: list[str]) -> int:
                         help="zkušební provoz: jen Bohumín, poslední dva dny, složka data-zkouska")
     parser.add_argument("--historie", action="store_true",
                         help="stáhnout i sekci historical (poprvé to trvá dlouho)")
+    parser.add_argument("--hodinova", action="store_true",
+                        help="se --historie i hodinová ověřená data (velká: kolem 0,5 MB na stanici a rok)")
     parser.add_argument("--od", metavar="RRRR-MM-DD",
                         help="projít sekci recent od tohoto dne (jinak od posledního kola)")
     parser.add_argument("--podrobne", action="store_true", help="vypisovat i každý zapsaný soubor")
     volby = parser.parse_args(argumenty)
+
+    if volby.hodinova and not volby.historie:
+        parser.error("--hodinova jde jen spolu se --historie")
+    if volby.hodinova and volby.zkouska:
+        parser.error("--hodinova nejde použít se --zkouska")
 
     ted = datetime.now(timezone.utc)
     recent_od = None
@@ -810,7 +872,8 @@ def main(argumenty: list[str]) -> int:
     koren = SLOZKA_ZKOUSKY if volby.zkouska else SLOZKA_DAT
     vystupy = nastav_log(slozky(koren)["logy"], volby.podrobne)
     try:
-        kod = kolo(koren, historie=volby.historie, recent_od=recent_od, zkouska=volby.zkouska, ted=ted)
+        kod = kolo(koren, historie=volby.historie, recent_od=recent_od, zkouska=volby.zkouska, ted=ted,
+                   hodinova=volby.hodinova)
         if volby.zkouska and kod != 2 and sys.stdout is not None:
             print()
             db.main(slozky(koren)["databaze"])          # přehled zkušební databáze
