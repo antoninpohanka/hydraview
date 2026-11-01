@@ -1,4 +1,10 @@
-geopandas        # vymez_povodi.py: průnik stanic s rozvodnicemi
+# Knihovny, které program potřebuje. Instalace ve složce projektu se zapnutým .venv:
+#   pip install -r requirements.txt
+#
+# Vyzkoušeno 18. 10. 2026 na Pythonu 3.10 až 3.14 s verzemi: fastapi 0.146.0,
+# uvicorn 0.54.0, httpx2 2.13.1, openpyxl 3.1.5, tzdata 2026.5.
+
+geopandas        # průnik stanic s rozvodnicemi: vymez_povodi.py a kontrola nových stanic při stahování
 pyogrio          # čtení mapových vrstev pro geopandas
 openpyxl         # soubory Excelu: vymez_povodi.py a export z API
 fastapi          # webové API (backend/api.py)

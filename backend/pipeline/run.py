@@ -12,9 +12,10 @@
 # (už běží jiné, stará nebo smazaná databáze, žádné stanice).
 #
 # Kolo: 1. metadata (katalog a číselník, jen když má být venku nový; s --historie i historická),
-# 2. seznam stanic z databáze (83 z vymezení), 3. now každé stanice, 4. recent (viz krok_recent),
-# 5. charakteristiky a měrné křivky (jednou denně, viz stahni_charakteristiky),
-# 6. historical (jen s --historie).
+# 2. seznam stanic z databáze (stanice z vymezení); s novým katalogem se do vymezení samy přidají
+# stanice, které leží v povodí Odry (viz pridej_nove_stanice), 3. now každé stanice,
+# 4. recent (viz krok_recent), 5. charakteristiky a měrné křivky (jednou denně, viz
+# stahni_charakteristiky), 6. historical (jen s --historie).
 #
 # Každý stažený soubor se hned zapíše do databáze a pod svým jménem se na disk uloží, až když
 # zápis projde (fetch.stahni). Co je na disku, je tedy i v databázi; co se nepovedlo, na disku
@@ -33,11 +34,15 @@
 #   raw/characteristic/hydrological_characteristic/CHAR_MDQ_<objID>.json, CHAR_MONQ_…, NY_…
 #   raw/characteristic/discharge_rating_curve/RC_<objID>.json
 #   hydro.sqlite                                           databáze
+#   stanice_povodi_odry.csv                                vymezení (vymez_povodi.py), nové stanice připisuje kolo
+#   rozvodnice.geojson                                     vrstva rozvodnic pro kontrolu nových stanic
 #   stav-stahovani.txt                                     stav recent (JSON; .txt, aby ho load.py nebral jako data)
 #   logs/stahovani-RRRR-MM.log                             log, jeden soubor na měsíc
 #   stahovani.lock                                         zámek proti dvěma kolům najednou
 
 import argparse
+import csv
+import io
 import json
 import logging
 import os
@@ -49,13 +54,16 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from backend import db
-from backend.pipeline import fetch, load, parse
+from backend.pipeline import fetch, load, parse, povodi
 
 log = logging.getLogger(__name__)
 
 SLOZKA_DAT = "data"
 SLOZKA_ZKOUSKY = "data-zkouska"
 VYMEZENI = "stanice_povodi_odry.csv"   # výsledek vymez_povodi.py, leží ve složce dat
+ROZVODNICE = "rozvodnice.geojson"      # vrstva rozvodnic (stejná jako pro vymez_povodi.py), ve složce dat
+PRIDAVAT_NOVE_STANICE = True           # False = nové stanice v povodí jen hlásit v logu, nepřidávat
+NEJVIC_NOVYCH_STANIC = 5               # víc stanic najednou kolo samo nepřidá (změněná vrstva, chyba v katalogu)
 
 # Sady ze sekce historical pro --historie. Na statistiku v semestrálce stačí denní a měsíční.
 # Hodinová (HH, QH) jen s --hodinova: soubor stanice za celý rok má kolem 0,5 MB a 17 500 hodnot.
@@ -148,10 +156,20 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
             stahni_historicka_metadata(prubeh)
 
         prubeh.stanice = list(ZKUSEBNI_STANICE) if zkouska else stanice_z_databaze(prubeh)
+        pridane = []
+        if novy_katalog and not zkouska:
+            try:
+                pridane = pridej_nove_stanice(prubeh)
+            except Exception:
+                # chyba v programu nesmí zastavit stahování ostatních stanic; s výpisem, kde nastala
+                prubeh.chyb += 1
+                log.exception("kontrola nových stanic: neočekávaná chyba, stahují se stanice jako dosud")
+        if pridane:
+            prubeh.stanice = stanice_z_databaze(prubeh)
         log.info("stanic ke stažení: %d", len(prubeh.stanice))
 
         stahni_now(prubeh)
-        krok_recent(prubeh, ted, recent_od, zkouska, stav)
+        krok_recent(prubeh, ted, recent_od, zkouska, stav, nove_stanice=pridane)
 
         # Jednou denně spolu s novým katalogem stanic (ten vychází ve 23:01 UTC). Poprvé hned
         # a znovu v každém kole, dokud je složka některé sady prázdná (výpis se nepovedl).
@@ -198,6 +216,7 @@ def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
 
 # Nejnovější číselník (meta2) a katalog (meta1) ze sekce recent. Výpis složky (stovky souborů)
 # se stahuje, jen když na disku chybí snímek, který už má být venku. True = přišel nový katalog.
+# Stanice, které v databázi s novým katalogem přibyly, si poznamená do prubeh.nove_v_katalogu.
 def stahni_metadata(prubeh, ted: datetime) -> bool:
     s = prubeh.s
     ocekavany = _ocekavany_snimek(ted)
@@ -220,12 +239,19 @@ def stahni_metadata(prubeh, ted: datetime) -> bool:
         cil = os.path.join(s["metadata"], jmeno)
         if os.path.exists(cil):
             continue
+        zname = _vsechny_stanice(prubeh.spojeni) if druh == "meta1" else set()
         stav = prubeh.stahni(fetch.adresa("recent", "metadata", jmeno), cil)
         if stav not in (CHYBA, VADNY):                 # chyba už je v logu
             log.info("metadata: %s %s%s", jmeno, stav, f" ({prubeh.posledni_hlaseni})" if prubeh.posledni_hlaseni else "")
         if druh == "meta1" and stav in (fetch.NOVY, fetch.ZMENENY):
             novy_katalog = True
+            if zname:                                  # do prázdné databáze jsou nové všechny, to se nehlásí
+                prubeh.nove_v_katalogu = _vsechny_stanice(prubeh.spojeni) - zname
     return novy_katalog
+
+
+def _vsechny_stanice(spojeni: sqlite3.Connection) -> set:
+    return {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}
 
 
 # Historický číselník (meta2) a metadata stanic (meta1), když chybí nebo se změnily.
@@ -278,6 +304,104 @@ def stanice_z_databaze(prubeh) -> list[str]:
     return [radek[0] for radek in prubeh.spojeni.execute(dotaz)]
 
 
+# S novým katalogem (jednou denně): stanice katalogu, které leží v povodí Odry a nejsou ve vymezení,
+# se připíšou do souboru vymezení a zapíšou do databáze, takže se stahují už od tohoto kola. Stejná
+# metoda jako vymez_povodi.py (povodi.v_povodi). Jen přidává, nic neubírá. Prochází všechny stanice
+# mimo vymezení, ne jen dnešní nové: co se dnes nepovede, zkusí příští katalog znovu. Vrátí přidané.
+def pridej_nove_stanice(prubeh) -> list[str]:
+    kandidati = povodi.stanice_mimo_vymezeni(prubeh.spojeni)
+    nove = [k for k in kandidati if k["station_id"] in prubeh.nove_v_katalogu]
+    uvnitr = _v_povodi(prubeh, kandidati, nove)
+    if uvnitr is None:                                   # kontrola nešla udělat, důvod je v logu
+        return []
+    for k in nove:
+        if k["lat"] is None or k["lon"] is None:
+            log.warning("katalog: nová stanice %s nemá souřadnice, nejde určit, jestli leží v povodí Odry",
+                        povodi.popis(k))
+        elif k["station_id"] not in uvnitr:
+            log.info("katalog: nová stanice %s leží mimo povodí Odry, nestahuje se", povodi.popis(k))
+
+    pridat = [k for k in kandidati if k["station_id"] in uvnitr]
+    if not pridat:
+        log.info("kontrola nových stanic: ze stanic katalogu mimo vymezení (%d) neleží v povodí Odry žádná",
+                 len(kandidati))
+        return []
+    if not PRIDAVAT_NOVE_STANICE:
+        for k in pridat:
+            log.warning("stanice %s leží v povodí Odry (%s) a není ve vymezení; samo přidávání je vypnuté "
+                        "(PRIDAVAT_NOVE_STANICE v run.py)", povodi.popis(k), uvnitr[k["station_id"]].get("chp_2"))
+        return []
+    if len(pridat) > NEJVIC_NOVYCH_STANIC:
+        prubeh.chyba(f"kontrola nových stanic: v povodí Odry by přibylo stanic: {len(pridat)} (první: "
+                     f"{pridat[0]['station_id']}). Tolik najednou je podezřelé (jiná vrstva rozvodnic?), nic se "
+                     "nepřidalo. Když jsou opravdu nové, vymez povodí znovu (vymez_povodi.py s novým katalogem), "
+                     "nebo zvyš NEJVIC_NOVYCH_STANIC v run.py.")
+        return []
+    soubor = os.path.join(prubeh.s["koren"], VYMEZENI)
+    try:
+        _pripis_do_vymezeni(soubor, pridat, uvnitr)
+        hlaseni = load.zapis(prubeh.spojeni, parse.precti(soubor))
+    except (OSError, parse.ChybaFormatu, load.NesouladSDatabazi, sqlite3.Error) as chyba:
+        prubeh.chyba(f"kontrola nových stanic: do vymezení {soubor} se nepodařilo přidat stanice v povodí Odry "
+                     f"({', '.join(k['station_id'] for k in pridat)}): {chyba}. Zkusí se znovu s příštím katalogem.")
+        return []
+    for k in pridat:
+        polygon = uvnitr[k["station_id"]]
+        nova = "nová stanice" if k["station_id"] in prubeh.nove_v_katalogu else "stanice"
+        log.warning("%s %s leží v povodí Odry (%s %s) a ve vymezení nebyla: přidána do %s, stahuje se od tohoto kola",
+                    nova, povodi.popis(k), polygon.get("chp_2"), polygon.get("naz_pov") or "", soubor)
+    log.info("  %s", hlaseni)
+    return [k["station_id"] for k in pridat]
+
+
+# povodi.v_povodi, nebo None, když kontrola nejde udělat: bez vrstvy nebo knihovny geopandas jen
+# upozornění (na tomhle počítači se kontrola nedělá), jiná chyba se počítá mezi chyby kola.
+def _v_povodi(prubeh, kandidati: list[dict], nove: list[dict]) -> dict | None:
+    vrstva = os.path.join(prubeh.s["koren"], ROZVODNICE)
+    try:
+        if not os.path.exists(vrstva):
+            raise FileNotFoundError(f"vrstva rozvodnic {vrstva} chybí")
+        return povodi.v_povodi(kandidati, vrstva)
+    except FileNotFoundError as chyba:
+        log.warning("kontrola nových stanic se vynechala: %s", chyba)
+    except ImportError as chyba:
+        log.warning("kontrola nových stanic se vynechala: chybí knihovna geopandas (%s); nainstaluj ji: "
+                    "python -m pip install -r requirements.txt", chyba)
+    except Exception:
+        # chyba ve vrstvě nebo v programu; s výpisem, kde nastala
+        prubeh.chyb += 1
+        log.exception("kontrola nových stanic se nepovedla (vrstva %s), zkusí se s příštím katalogem", vrstva)
+    for k in nove:
+        log.warning("katalog: nová stanice %s; jestli leží v povodí Odry, teď nejde ověřit", povodi.popis(k))
+    return None
+
+
+# Připíše na konec souboru vymezení stanice, které v něm ještě nejsou (minule třeba prošel zápis
+# souboru, ale ne databáze). Sloupce podle hlavičky souboru, jako ve výstupu vymez_povodi.py:
+# údaje stanice z katalogu a polygonu z vrstvy; limity zůstanou prázdné, program je bere z katalogu.
+# Začátek souboru (i značka BOM) zůstane, jak byl, nové řádky mají stejné konce řádků.
+def _pripis_do_vymezeni(soubor: str, pridat: list[dict], uvnitr: dict) -> None:
+    ve_vymezeni = {p["station_id"] for p in parse.precti_vymezeni(soubor)}    # zkontroluje i stavbu souboru
+    chybi = [k for k in pridat if k["station_id"] not in ve_vymezeni]
+    if not chybi:
+        return
+    with open(soubor, "rb") as zdroj:
+        puvodni = zdroj.read()
+    text = puvodni.decode("utf-8-sig")
+    hlavicka = next(csv.reader(io.StringIO(text)))
+    konec = "\r\n" if "\r\n" in text else "\n"
+    radky = io.StringIO()
+    zapisovac = csv.writer(radky, lineterminator=konec)
+    for k in chybi:
+        hodnoty = dict(uvnitr[k["station_id"]], objID=k["station_id"], DBC=k["dbc"], STATION_NAME=k["name"],
+                       STREAM_NAME=k["stream"], GEOGR1=k["lat"], GEOGR2=k["lon"], SPA_TYP=k["spa_typ"],
+                       ISFORECAST=k["has_forecast"])
+        zapisovac.writerow(["" if hodnoty.get(sloupec) is None else hodnoty[sloupec] for sloupec in hlavicka])
+    if not puvodni.endswith(b"\n"):
+        puvodni += konec.encode("ascii")
+    _zapis_naraz(soubor, puvodni + radky.getvalue().encode("utf-8"))
+
+
 def stahni_now(prubeh) -> None:
     s = prubeh.s
     pocty = Counter()
@@ -301,8 +425,10 @@ def stahni_now(prubeh) -> None:
 #  3. dny okna, kromě souborů k doplnění; co se nepovede, přibude k doplnění
 #  4. nakonec soubory k doplnění, aby nové dny nečekaly na staré chyby; po CEKAT_NA_OPRAVU
 #     různých dnech se soubor vzdá a v logu je příkaz, jak ho dostahovat
+#  5. stanice, které právě přibyly do vymezení (nove_stanice): letošní dny před oknem, jednou
 # Zkouška prochází jen dva poslední dny a stav neukládá.
-def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, stav: dict | None) -> None:
+def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, stav: dict | None,
+                nove_stanice: list[str] = ()) -> None:
     s = prubeh.s
     vcera = ted.date() - timedelta(days=1)
     if zkouska:
@@ -317,9 +443,15 @@ def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, st
             od = min(od, recent_od)                          # --od smí jen přidat starší dny
     if od > vcera:                                           # třeba první kolo 1. ledna
         return
+    zacato = False                                           # dostahování nových stanic (krok 5) začalo
     try:
-        _projdi_recent(prubeh, od, vcera, stav, ted.date())
+        if _projdi_recent(prubeh, od, vcera, stav, ted.date()) and nove_stanice:
+            zacato = True
+            _dostahuj_nove(prubeh, nove_stanice, date(ted.year, 1, 1), od - timedelta(days=1), stav, ted.date())
     finally:
+        if nove_stanice and not zacato:                      # výpadek nebo přerušení v krocích 2 až 4
+            log.warning("recent: letošní data nových stanic (%s) se nedostahovala; dostahuj je: "
+                        "python -m backend.pipeline.run --od %s", ", ".join(nove_stanice), date(ted.year, 1, 1))
         # i po přerušení (pojistka, Ctrl+C): nepovedené soubory už jsou k doplnění,
         # další kolo je zkusí až na konci
         if not zkouska:
@@ -329,7 +461,8 @@ def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, st
                 prubeh.chyba(f"{s['stav']}: stav nejde uložit ({chyba}); příští kolo projde recent jako tohle")
 
 
-def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
+# False = krok se vynechal (výpadek serveru)
+def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> bool:
     k_doplneni = stav["k_doplneni"]
     zkuseno = {}                                        # (den, stanice) -> výsledek, na co se kolo už ptalo
 
@@ -344,7 +477,7 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
             prubeh.chyba(f"recent: za {kontrolni[0]} až {do} nejde získat ani jeden použitelný soubor "
                          f"({_rozpis(Counter(zkuseno.values()))}). Buď server soubory nevydává, nebo nejdou "
                          "zpracovat (chyby výš); krok recent se v tomhle kole vynechá")
-            return
+            return False
 
     # 3. dny okna
     dny = {}                                            # den -> Counter výsledků jeho souborů
@@ -401,6 +534,28 @@ def _projdi_recent(prubeh, od: date, do: date, stav: dict, dnes: date) -> None:
                  "nezveřejnilo, nebo se nepovedly)", stav["recent_do"].isoformat())
     if k_doplneni:
         log.info("recent: k doplnění zůstává souborů: %d", len(k_doplneni))
+    return True
+
+
+# 5. stanice, které právě přibyly do vymezení: letošní dny od..do (před oknem kroku 3), jen jejich
+# soubory. Jednou, v kole, kdy přibyly; nepovedené soubory jdou k doplnění jako v kroku 3. Když se
+# to přeruší (pojistka, Ctrl+C), zbytek už se sám nestáhne, proto je v logu příkaz.
+def _dostahuj_nove(prubeh, stanice: list[str], od: date, do: date, stav: dict, dnes: date) -> None:
+    if od > do:
+        return
+    for objid in stanice:
+        pocty = Counter()
+        den = od
+        try:
+            while den <= do:
+                prubeh.now_kdyz_je_cas()
+                pocty[_zkus_recent(prubeh, den, objid, stav["k_doplneni"], dnes)] += 1
+                den += timedelta(days=1)
+        except (KoloPreruseno, KeyboardInterrupt):
+            log.warning("recent: dostahování nové stanice %s se přerušilo u dne %s; zbytek dostahuj: "
+                        "python -m backend.pipeline.run --od %s", objid, den.isoformat(), den.isoformat())
+            raise
+        log.info("recent, nová stanice %s, %s až %s: %s", objid, od.isoformat(), do.isoformat(), _rozpis(pocty))
 
 
 # recent_do jen dopředu, na poslední den okna, ze kterého je na disku aspoň jeden soubor.
@@ -560,6 +715,7 @@ class Prubeh:
         self.za_sebou = 0             # CHYBA za sebou, bez odpovědi serveru mezi nimi
         self.vypis_chyby_programu = True   # traceback jen u první neočekávané chyby
         self.novych_behu = 0          # nové běhy předpovědi ze souborů now
+        self.nove_v_katalogu = set()  # stanice, které do databáze přibyly s dnešním katalogem
         self.posledni_hlaseni = ""    # co hlásil zápis posledního souboru
         self.posledni_now = None      # time.monotonic() posledního kroku now
 

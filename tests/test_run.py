@@ -12,6 +12,7 @@ stane při poruchách. Čas kola („teď“) si nastavují samy, aby výsledek
 nezávisel na tom, kdy se testy pouštějí.
 """
 
+import csv
 import io
 import json
 import logging
@@ -30,7 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 from backend import db
-from backend.pipeline import fetch, load, run
+from backend.pipeline import fetch, load, parse, run
 from tests.server_chmu import ServerCHMU
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
                               vzorek_ciselnik_historical, vzorek_denni, vzorek_katalog, vzorek_krivka,
@@ -38,6 +39,8 @@ from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, 
 
 BOHUMIN = "0-203-1-294000"
 BUDISOV = "0-203-1-247100"
+SANCE = "0-203-1-277000"           # Šance pod nádrží: v katalogu vzorku je, ve vymezení testů ne
+NOVA = "0-203-1-299000"            # umělá stanice, která přibude v katalogu z 10. 10.
 TED = datetime(2026, 10, 10, 12, 0, tzinfo=timezone.utc)   # „teď“ většiny testů: sobota 10. 10. 2026 v poledne UTC
 UTC = timezone.utc
 CHARAKTERISTIKY = "characteristic/data/hydrological_characteristic/"
@@ -1081,6 +1084,244 @@ class TestCharakteristiky(TestKola):
                            cas=datetime(2026, 5, 21, 11, 30, 4, tzinfo=UTC))
         self.assertEqual(self.kolo(zkouska=True, hodinova=True, recent_od=None), 0)
         self.assertFalse(self.existuje("raw", "historical", "hourly"))
+
+
+# ---------------------------------------------------------------------------
+# 3b. Nové stanice v katalogu
+# ---------------------------------------------------------------------------
+
+# Polygon povodí 2-03 z vrstvy rozvodnic, jak ho vrací povodi.v_povodi (údaje jako u Bohumína ve VYMEZENI_CSV).
+OSTRAVICE = {"index_right": 2, "globalid": "b407fb25-6183-4035-b274-7e1b89d86244", "OBJECTID": 18, "chp_2": "2-03",
+             "a_km2": 2087.2011718800004, "aa_km2": 485.8039856,
+             "naz_pov": "Ostravice a Odra od Ostravice po Olši a Olše", "sub_basin": "horni-odra"}
+
+
+class TestNoveStanice(TestKola):
+    """
+    Kontrola nových stanic po novém katalogu (run.pridej_nove_stanice). Skutečnou vrstvu
+    rozvodnic a geopandas tu nahrazuje napodobená funkce povodi.v_povodi: stanice ze slovníku
+    self.v_povodi „leží v povodí“, ostatní ne. Samotnou geometrii zkouší test_povodi.py.
+    """
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.koren, run.ROZVODNICE), "w", encoding="utf-8") as soubor:
+            soubor.write('{"type": "FeatureCollection", "features": []}')
+        self.v_povodi = {}
+        zaplata = mock.patch.object(run.povodi, "v_povodi", side_effect=self.napodobene_v_povodi)
+        self.kontrola = zaplata.start()
+        self.addCleanup(zaplata.stop)
+        self.vymezeni = os.path.join(self.koren, run.VYMEZENI)
+
+    def napodobene_v_povodi(self, stanice, vrstva):
+        return {s["station_id"]: dict(self.v_povodi[s["station_id"]]) for s in stanice
+                if s["station_id"] in self.v_povodi and s["lat"] is not None}
+
+    def novy_katalog(self, *radky, den=date(2026, 10, 10)):
+        """Na server přidá katalog a číselník ze dne den se stanicemi navíc. Vrátí čas kola, které je stáhne."""
+        katalog = katalog_se_stanicemi(f"{den}T23:00:04Z")
+        katalog["data"]["data"]["values"].extend(radky)
+        cas = datetime(den.year, den.month, den.day, 23, 1, 9, tzinfo=UTC)
+        self.server.pridej(f"recent/metadata/meta1-{den:%Y%m%d}.json", katalog, cas=cas)
+        self.server.pridej(f"recent/metadata/meta2-{den:%Y%m%d}.json", ciselnik_recent(f"{den}T23:00:06Z"), cas=cas)
+        self.server.dotazy.clear()
+        self.vymaz_zpravy()
+        return datetime(den.year, den.month, den.day, 23, 10, tzinfo=UTC)
+
+    def obsah_vymezeni(self):
+        with open(self.vymezeni, "rb") as soubor:
+            return soubor.read()
+
+    def chp_2(self, objid):
+        return self.dotaz("SELECT chp_2 FROM station WHERE station_id = ?", objid)[0][0]
+
+    def test_nova_stanice_v_povodi_se_prida_a_stahuje(self):
+        self.assertEqual(self.kolo(), 0)                           # databáze s katalogem z 9. 10.
+        self.server.pridej(f"now/data/{NOVA}.json", soubor_now(NOVA))
+        self.server.pridej(f"recent/data/20261009_{NOVA}.json", soubor_recent(NOVA, "2026-10-09"))
+        self.server.pridej(f"recent/data/20260105_{NOVA}.json", soubor_recent(NOVA, "2026-01-05"))
+        self.v_povodi[NOVA] = OSTRAVICE
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA, "Nová stanice"))
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+
+        # vymezení: původní obsah beze změny (i BOM a konce řádků \r\n), nová stanice na konci
+        obsah = self.obsah_vymezeni()
+        self.assertTrue(obsah.startswith(VYMEZENI_CSV.encode("utf-8")))
+        self.assertTrue(obsah.endswith(b"\r\n"))
+        self.assertEqual(parse.precti_vymezeni(self.vymezeni)[-1], {"station_id": NOVA, "chp_2": "2-03"})
+        with open(self.vymezeni, encoding="utf-8-sig", newline="") as soubor:
+            radek = list(csv.DictReader(soubor))[-1]
+        self.assertEqual([radek[s] for s in ("objID", "STATION_NAME", "GEOGR1", "GEOGR2", "ISFORECAST", "index_right",
+                                             "naz_pov", "DRYH")],
+                         [NOVA, "Nová stanice", "50.0", "15.0", "0", "2", OSTRAVICE["naz_pov"], ""])
+        # databáze a stahování: now, okno recent i letošek před ním
+        self.assertEqual(self.chp_2(NOVA), "2-03")
+        self.assertTrue(self.existuje("raw", "now", f"{NOVA}.json"))
+        self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{NOVA}.json"))
+        self.assertTrue(self.existuje("raw", "recent", "2026-01", f"20260105_{NOVA}.json"))
+        self.assertIn(f"UPOZORNĚNÍ: nová stanice {NOVA} Nová stanice (Umělý tok) leží v povodí Odry (2-03 "
+                      f"{OSTRAVICE['naz_pov']}) a ve vymezení nebyla: přidána do {self.vymezeni}", self.zpravy())
+        self.assertIn("vymezení povodí: stanic: 3 (2-01: 1, 2-03: 2)", self.zpravy())
+        self.assertIn("stanic ke stažení: 3", self.zpravy())
+        # 1. 1. až 6. 10. (okno je 7.–9. 10.): 279 dní, na serveru je jen 5. 1.
+        self.assertIn(f"recent, nová stanice {NOVA}, 2026-01-01 až 2026-10-06: na serveru není: 278, nový: 1",
+                      self.zpravy())
+        # Další kolo: stanice se stahuje dál, kontrola ani dostahování se neopakují.
+        self.server.dotazy.clear()
+        self.vymaz_zpravy()
+        self.assertEqual(self.kolo(ted=ted + timedelta(hours=1), recent_od=None), 0)
+        self.assertEqual(self.kontrola.call_count, 2)
+        self.assertEqual(self.server.pocet_dotazu(f"now/data/{NOVA}.json"), 1)
+        self.assertNotIn(f"recent/data/20260106_{NOVA}.json", self.dotazy_recent())
+
+    def test_nova_stanice_mimo_povodi_jen_v_logu(self):
+        self.kolo()
+        pred = self.obsah_vymezeni()
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA, "Staré Město pod Landštejnem"))
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertIn(f"katalog: nová stanice {NOVA} Staré Město pod Landštejnem (Umělý tok) leží mimo povodí Odry, "
+                      "nestahuje se", self.zpravy())
+        self.assertIn("kontrola nových stanic: ze stanic katalogu mimo vymezení (5) neleží v povodí Odry žádná",
+                      self.zpravy())
+        self.assertEqual(self.obsah_vymezeni(), pred)
+        self.assertIsNone(self.chp_2(NOVA))
+        self.assertEqual(self.server.pocet_dotazu(f"now/data/{NOVA}.json"), 0)
+
+    def test_prvni_katalog_nehlasi_vsechny_stanice_jako_nove(self):
+        self.assertEqual(self.kolo(), 0)                           # do prázdné databáze
+        self.assertNotIn("nová stanice", self.zpravy())
+        self.assertIn("ze stanic katalogu mimo vymezení (4) neleží v povodí Odry žádná", self.zpravy())
+
+    def test_stanice_ktera_ve_vymezeni_chybela_se_prida(self):
+        # Šance je v katalogu od začátku (třeba jí ČHMÚ opravilo souřadnice): přidá se, jen ne jako „nová“.
+        self.v_povodi[SANCE] = OSTRAVICE
+        self.assertEqual(self.kolo(), 0)
+        self.assertEqual(self.chp_2(SANCE), "2-03")
+        self.assertIn(f"UPOZORNĚNÍ: stanice {SANCE} Šance pod nádrží (Ostravice) leží v povodí Odry", self.zpravy())
+        self.assertIn(f"now/data/{SANCE}.json", [c for c, _ in self.server.dotazy])
+
+    def test_radek_ktery_uz_ve_vymezeni_je_se_nezdvoji(self):
+        # Minule se soubor zapsal, ale databáze ne: tentokrát se jen zapíše databáze.
+        self.kolo()
+        radek = VYMEZENI_CSV.splitlines()[2].replace(BOHUMIN, SANCE)
+        with open(self.vymezeni, "a", encoding="utf-8", newline="") as soubor:
+            soubor.write(radek + "\r\n")
+        pred = self.obsah_vymezeni()
+        self.v_povodi[SANCE] = OSTRAVICE
+        self.assertEqual(self.kolo(ted=self.novy_katalog(), recent_od=None), 0)
+        self.assertEqual(self.obsah_vymezeni(), pred)
+        self.assertEqual(self.chp_2(SANCE), "2-03")
+
+    def test_vymezeni_nejde_zapsat(self):
+        # Soubor vymezení drží jiný program (třeba Excel): nic se nepřidá, další katalog to zkusí znovu.
+        self.kolo()
+        self.v_povodi[NOVA] = OSTRAVICE
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA))
+        puvodni = run._zapis_naraz
+
+        def zapis(cesta, data):
+            if cesta.endswith(run.VYMEZENI):
+                raise PermissionError("soubor drží jiný program")
+            return puvodni(cesta, data)
+
+        pred = self.obsah_vymezeni()
+        with mock.patch.object(run, "_zapis_naraz", side_effect=zapis):
+            self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
+        self.assertIn(f"se nepodařilo přidat stanice v povodí Odry ({NOVA}): soubor drží jiný program", self.zpravy())
+        self.assertEqual(self.obsah_vymezeni(), pred)
+        self.assertIsNone(self.chp_2(NOVA))
+        self.assertIn("now: beze změny: 2", self.zpravy())           # data se stahovala dál
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 11))
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertEqual(self.chp_2(NOVA), "2-03")
+        self.assertIn(f"UPOZORNĚNÍ: stanice {NOVA} Umělá stanice (Umělý tok) leží v povodí Odry", self.zpravy())
+
+    def test_vypnute_pridavani_jen_hlasi(self):
+        self.v_povodi[SANCE] = OSTRAVICE
+        pred = self.obsah_vymezeni()
+        with mock.patch.object(run, "PRIDAVAT_NOVE_STANICE", False):
+            self.assertEqual(self.kolo(), 0)
+        self.assertIn(f"UPOZORNĚNÍ: stanice {SANCE} Šance pod nádrží (Ostravice) leží v povodí Odry (2-03) a není "
+                      "ve vymezení; samo přidávání je vypnuté", self.zpravy())
+        self.assertEqual(self.obsah_vymezeni(), pred)
+        self.assertIsNone(self.chp_2(SANCE))
+
+    def test_podezrele_mnoho_novych_stanic(self):
+        self.kolo()
+        nove = [f"0-203-1-29900{i}" for i in range(run.NEJVIC_NOVYCH_STANIC + 1)]
+        self.v_povodi.update({objid: OSTRAVICE for objid in nove})
+        pred = self.obsah_vymezeni()
+        ted = self.novy_katalog(*[umely_radek_katalogu(objid) for objid in nove])
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
+        self.assertIn(f"CHYBA: kontrola nových stanic: v povodí Odry by přibylo stanic: {len(nove)}", self.zpravy())
+        self.assertEqual(self.obsah_vymezeni(), pred)
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM station WHERE chp_2 IS NOT NULL"), [(2,)])
+
+    def test_bez_vrstvy_jen_upozorneni(self):
+        self.kolo()
+        os.remove(os.path.join(self.koren, run.ROZVODNICE))
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA))
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertIn("UPOZORNĚNÍ: kontrola nových stanic se vynechala: vrstva rozvodnic", self.zpravy())
+        self.assertIn(f"UPOZORNĚNÍ: katalog: nová stanice {NOVA} Umělá stanice (Umělý tok); jestli leží v povodí "
+                      "Odry, teď nejde ověřit", self.zpravy())
+        self.assertEqual(self.kontrola.call_count, 1)              # jen v prvním kole
+
+    def test_bez_geopandas_jen_upozorneni(self):
+        self.kontrola.side_effect = ModuleNotFoundError("No module named 'geopandas'")
+        self.assertEqual(self.kolo(), 0)
+        self.assertIn("UPOZORNĚNÍ: kontrola nových stanic se vynechala: chybí knihovna geopandas", self.zpravy())
+        self.assertIn("python -m pip install -r requirements.txt", self.zpravy())
+
+    def test_chyba_kontroly_kolo_nezastavi(self):
+        self.kontrola.side_effect = ValueError("vrstva nemá sloupec chp_2")
+        self.assertEqual(self.kolo(), 1)
+        self.assertIn("CHYBA: kontrola nových stanic se nepovedla", self.zpravy())
+        self.assertIn("ValueError: vrstva nemá sloupec chp_2", self.zpravy())      # i s výpisem, kde nastala
+        self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))
+
+    def test_chyba_v_programu_pri_pridavani_kolo_nezastavi(self):
+        self.v_povodi[SANCE] = OSTRAVICE
+        with mock.patch.object(run, "_pripis_do_vymezeni", side_effect=TypeError("chyba v programu")):
+            self.assertEqual(self.kolo(), 1)
+        self.assertIn("CHYBA: kontrola nových stanic: neočekávaná chyba", self.zpravy())
+        self.assertIn("TypeError: chyba v programu", self.zpravy())
+        self.assertIn("now: nový: 2", self.zpravy())
+        self.assertIsNone(self.chp_2(SANCE))
+
+    def test_bez_noveho_katalogu_ani_ve_zkousce_se_nekontroluje(self):
+        self.kolo()
+        self.kolo(ted=TED + timedelta(hours=1), recent_od=None)
+        self.assertEqual(self.kontrola.call_count, 1)
+        self.kolo(zkouska=True, recent_od=None, ted=TED + timedelta(days=1))
+        self.assertEqual(self.kontrola.call_count, 1)
+
+    def test_pri_vypadku_recent_se_nedostahuje(self):
+        self.kolo()
+        self.v_povodi[NOVA] = OSTRAVICE
+        for cesta in [c for c in self.server.soubory if c.startswith("recent/data/")]:
+            self.server.odeber(cesta)                              # recent nevydává nic
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 13))   # dny 10.–12. 10. nejsou
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
+        self.assertIn("krok recent se v tomhle kole vynechá", self.zpravy())
+        self.assertIn(f"recent: letošní data nových stanic ({NOVA}) se nedostahovala; dostahuj je: "
+                      "python -m backend.pipeline.run --od 2026-01-01", self.zpravy())
+        self.assertNotIn(f"recent/data/20260101_{NOVA}.json", self.dotazy_recent())
+
+    def test_prerusene_dostahovani(self):
+        # Pojistka ukončí kolo při dostahování letoška: v logu je, odkud pokračovat.
+        self.kolo()
+        self.v_povodi[NOVA] = OSTRAVICE
+        for den in ("20260101", "20260102"):
+            self.server.pridej(f"recent/data/{den}_{NOVA}.json", soubor_recent(NOVA, f"{den[:4]}-{den[4:6]}-{den[6:]}"))
+            self.server.porucha(f"recent/data/{den}_{NOVA}.json", "500", "500", "500")
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA))
+        with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 2):
+            self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
+        self.assertIn(f"dostahování nové stanice {NOVA} se přerušilo u dne 2026-01-02; zbytek dostahuj: "
+                      "python -m backend.pipeline.run --od 2026-01-02", self.zpravy())
+        self.assertEqual(sorted(self.k_doplneni()), [f"20260101_{NOVA}.json", f"20260102_{NOVA}.json"])
+        self.assertEqual(self.chp_2(NOVA), "2-03")                 # stanice ve vymezení zůstala
 
 
 # ---------------------------------------------------------------------------

@@ -3,10 +3,11 @@
 Webová platforma pro zpracování a vizualizaci hydrologických dat české části povodí řeky Odry.
 Semestrální práce, VUT FEKT, 2026 (Antonín Pohanka; vedoucí Ing. Matěj Ištvánek, Ph.D.).
 
-Program stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro 83 stanic
-povodí, ukládá je do databáze SQLite a ukazuje je na webové stránce: mapa stanic obarvená
-podle stavu, grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé
-charakteristiky, měrné křivky a export do CSV a Excelu.
+Program stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro stanice povodí
+(83 podle vymezení ze 17. 9. 2026; stanici, která v povodí přibude, přidá sám), ukládá je do
+databáze SQLite a ukazuje je na webové stránce: mapa stanic obarvená podle stavu, grafy vodního
+stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé charakteristiky, měrné křivky a export
+do CSV a Excelu.
 
 ```
 opendata.chmi.cz ──▶ stahování (backend/pipeline) ──▶ data/hydro.sqlite ──▶ API (backend/api.py) ──▶ stránka (frontend)
@@ -71,6 +72,7 @@ python -m unittest
 ```
 
 Na konci má být `OK` (počet testů je ve výpisu nad tím). Testy nepotřebují internet ani data.
+Testy určení povodí potřebují knihovnu geopandas; bez ní se přeskočí (`OK (skipped=…)`).
 
 ### 4. Data
 
@@ -132,20 +134,21 @@ backend/
     parse.py          soubory ČHMÚ -> záznamy
     load.py           zápis do databáze
     run.py            jedno kolo stahování (python -m backend.pipeline.run)
+    povodi.py         které stanice leží v povodí; kontrola nových stanic (python -m backend.pipeline.povodi)
 frontend/             stránka: HTML, CSS, JavaScript bez sestavování, knihovny ve vendor/
 tests/                testy (python -m unittest); frontend/testy.html testy stránky v prohlížeči
 data-input/meta1.json katalog stanic ze 17. 9. 2026, ze kterého vzniklo vymezení
-vymez_povodi.py       vymezení povodí (spouští se ručně, jednou)
+vymez_povodi.py       vymezení povodí (spouští se ručně, jednou; nové stanice pak přidává kolo stahování)
 obrys_povodi.py       zjednodušený obrys povodí pro mapu (frontend/data/povodi.geojson)
 stahovani.pyw         spouštěč stahování pro Plánovač úloh
 ```
 
 ## Knihovny a podklady
 
-Python: FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (jen vymezení a obrys povodí),
-httpx2 (jen testy). Stránka: Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), součástky a tokeny
-Material 3 z @material/web 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo
-Roboto Flex (SIL OFL 1.1); licence jsou u souborů ve `frontend/vendor`. Podklad mapy © OpenStreetMap
-contributors (ODbL).
+Python: FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (vymezení a obrys povodí, kontrola
+nových stanic), httpx2 (jen testy). Stránka: Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), součástky
+a tokeny Material 3 z @material/web 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo
+Roboto Flex (SIL OFL 1.1); licence jsou u souborů ve `frontend/vendor`. Podklad mapy
+© OpenStreetMap contributors (ODbL).
 
 Část kódu vznikla s pomocí generativní AI (Claude, Anthropic); podrobnosti uvádí text práce.
