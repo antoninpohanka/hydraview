@@ -21,6 +21,7 @@ const prvky = {
   hledani: document.querySelector("#hledani"),
   smazat: document.querySelector("#smazat-hledani"),
   motiv: document.querySelector("#motiv"),
+  prepinac: document.querySelector("#prepni-panel"),
   prubeh: document.querySelector(".lista .prubeh"),
   snackbar: document.querySelector(".snackbar"),
 };
@@ -114,14 +115,46 @@ function nastavPolohu(nova) {
   uchyt.addEventListener("pointercancel", konec);
 })();
 
+// --- Panel do boku (široký displej) -----------------------------------------------------
+
+// Schovaný panel odjede doleva a zůstane z něj jen úchyt u okraje, mapa je vidět celá.
+// Prohlížeč si volbu pamatuje jako režim. Na telefonu je panel spodní list, tam to neplatí.
+let panelOtevreny = true;
+
+function nactiPanel() {
+  try { return localStorage.getItem("panel") !== "schovany"; } catch { return true; }
+}
+
+function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
+  panelOtevreny = otevreny;
+  const plocha = prvky.panel.parentElement;
+  plocha.classList.toggle("bez-animace", !animovat);
+  plocha.classList.toggle("panel-schovany", !otevreny);
+  prvky.panel.inert = !otevreny && !UZKY.matches;      // schovaný panel nejde ovládat ani klávesnicí
+  const popis = otevreny ? "Schovat panel se stanicemi" : "Zobrazit panel se stanicemi";
+  prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", popis);
+  prvky.prepinac.title = popis;
+  prvky.prepinac.setAttribute("aria-expanded", String(otevreny));
+  if (!animovat) {
+    void plocha.offsetWidth;                // prohlížeč stav použije hned, bez přejezdu
+    requestAnimationFrame(() => plocha.classList.remove("bez-animace"));
+  }
+  if (ulozit) {
+    try { otevreny ? localStorage.removeItem("panel") : localStorage.setItem("panel", "schovany"); } catch { /* nevadí */ }
+  }
+}
+
+prvky.prepinac.addEventListener("click", () => nastavPanel(!panelOtevreny));
+
 // Kolik pixelů mapy zakrývá panel (aby stanice po přiblížení nebyla pod ním).
 function odsazeni() {
-  const obdelnik = prvky.panel.getBoundingClientRect();
   if (UZKY.matches) {
+    const obdelnik = prvky.panel.getBoundingClientRect();
     const mapaObdelnik = document.querySelector("#mapa").getBoundingClientRect();
     return { x: 0, y: Math.max(0, mapaObdelnik.bottom - obdelnik.top) };
   }
-  return { x: obdelnik.right - prvky.panel.parentElement.getBoundingClientRect().left, y: 0 };
+  // offsetLeft a offsetWidth posun (transform) nezapočítají: dají místo panelu, i když zrovna vyjíždí
+  return { x: panelOtevreny ? prvky.panel.offsetLeft + prvky.panel.offsetWidth : 0, y: 0 };
 }
 
 // --- Mapa, seznam, detail ------------------------------------------------------------
@@ -191,8 +224,12 @@ async function podleAdresy() {
   prvky.detail.scrollTop = 0;
   seznam.vyber(id);
   mapa.zvyrazni(id);
-  if (UZKY.matches) nastavPolohu("vysoko");
-  else mapa.priblizNa(id);
+  if (UZKY.matches) {
+    nastavPolohu("vysoko");
+  } else {
+    if (!panelOtevreny) nastavPanel(true);  // detail je v panelu (stanice vybraná na mapě)
+    mapa.priblizNa(id);
+  }
   document.title = `${prvek?.properties.nazev ?? oznaceni} – Hydrologická data povodí Odry`;
   await detail.otevri(id, nastaveni);
 }
@@ -218,6 +255,7 @@ prvky.hledani.addEventListener("input", () => {
   prvky.smazat.classList.toggle("skryte", !prvky.hledani.value);
   if (stav.vybrana) location.hash = "#/";
   if (UZKY.matches && poloha === "nizko") nastavPolohu("pulka");
+  if (!panelOtevreny) nastavPanel(true);    // výsledky hledání jsou v panelu
 });
 prvky.hledani.addEventListener("keydown", (u) => {
   if (u.key === "Enter") {
@@ -311,8 +349,15 @@ async function start() {
   await podleAdresy();
 }
 
+document.querySelector(".znak").addEventListener("click", () => { if (!panelOtevreny) nastavPanel(true); });
+
 nastavMotiv(nactiMotiv(), false);
 nastavPolohu(poloha);
-UZKY.addEventListener("change", () => { mapa.prepocitejVelikost(); nastavPolohu(poloha); });
+nastavPanel(nactiPanel(), { ulozit: false, animovat: false });
+UZKY.addEventListener("change", () => {
+  mapa.prepocitejVelikost();
+  nastavPolohu(poloha);
+  prvky.panel.inert = !panelOtevreny && !UZKY.matches;
+});
 start();
 setInterval(obnovData, OBNOVA_DAT);

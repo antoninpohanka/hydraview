@@ -127,10 +127,15 @@ const FORMAT_BUBLINY = { puvodni: "denACas", hodina: "denACas", den: "den", mesi
 
 const ms = (text) => new Date(text).getTime();
 
-// Pásmo nejmenší až největší hodnoty má smysl jen u průměrů, kde se obě aspoň někde liší
-// (ověřené denní řady ČHMÚ rozpětí nemají).
-export const maRozpeti = (rada) => rada.krok !== "puvodni"
-  && rada.body.some((b) => Number.isFinite(b.min) && Number.isFinite(b.max) && b.min !== b.max);
+// Osa y podle toho, co graf opravdu kreslí: Chart.js do rozsahu počítá jen body uvnitř
+// zobrazeného období, tady se přidá malý okraj nahoře i dole. Průtok záporný být nemůže,
+// takže když by okraj sáhl pod nulu, osa začne nulou (vodní stav záporný být může).
+export function okrajOsy(osa, velicina) {
+  if (!Number.isFinite(osa.min) || !Number.isFinite(osa.max)) return;          // prázdný graf
+  const okraj = (osa.max - osa.min) * 0.03;
+  osa.min = velicina === "Q" ? Math.max(0, osa.min - okraj) : osa.min - okraj;
+  osa.max += okraj;
+}
 
 export class GrafRady {
   constructor(canvas) {
@@ -169,22 +174,10 @@ export class GrafRady {
   #konfigurace({ rada, predpoved, behy, limity, normal, volby }) {
     const velicina = rada.velicina;
     const jednotka = f.jednotka(rada.jednotka);
-    const agregace = rada.krok !== "puvodni";
     const datasety = [];
 
+    // nejmenší a největší hodnota období (u průměrů z jemnějších dat) jen v bublině, ne v grafu
     const mereni = rada.body.map((b) => ({ x: ms(b.cas), y: b.hodnota, overeno: b.overeno, min: b.min, max: b.max }));
-    if (maRozpeti(rada)) {
-      // rozpětí (nejmenší a největší hodnota v období) jako světlé pásmo pod průměrem
-      datasety.push({
-        id: "max", label: "Maximum", data: mereni.map((b) => ({ x: b.x, y: b.max })),
-        borderWidth: 0, pointRadius: 0, fill: "+1", backgroundColor: barva("--md-sys-color-primary", 0.16),
-        spanGaps: MEZERA[rada.krok], order: 5,
-      });
-      datasety.push({
-        id: "min", label: "Minimum", data: mereni.map((b) => ({ x: b.x, y: b.min })),
-        borderWidth: 0, pointRadius: 0, fill: false, spanGaps: MEZERA[rada.krok], order: 5,
-      });
-    }
     datasety.push({
       id: "mereni", label: NAZEV_MERENI[velicina] ?? "Měření", data: mereni,
       borderColor: barva("--md-sys-color-primary"), backgroundColor: barva("--md-sys-color-primary"),
@@ -240,8 +233,7 @@ export class GrafRady {
           },
           y: {
             ...yRozsah,
-            ...(velicina === "Q" ? { min: 0 } : {}),          // průtok záporný být nemůže
-            grace: "5%",
+            afterDataLimits: (osa) => okrajOsy(osa, velicina),
             title: { display: true, text: jednotka },
             ticks: { callback: (hodnota) => f.cislo(hodnota, velicina) },
             grid: { color: barva("--md-sys-color-outline-variant", 0.35) },
@@ -256,7 +248,7 @@ export class GrafRady {
             callbacks: {
               title: (polozky) => polozky.length ? formatCasu(polozky[0].parsed.x,
                 polozky[0].dataset.id === "mereni" ? FORMAT_BUBLINY[rada.krok] : "denACas") : "",
-              label: (polozka) => popisBubliny(polozka, velicina, jednotka, agregace),
+              label: (polozka) => popisBubliny(polozka, velicina, jednotka, rada.krok),
             },
           },
         },
@@ -289,19 +281,23 @@ export class GrafRady {
 }
 
 const NAZEV_MERENI = { H: "Vodní stav", Q: "Průtok", T: "Teplota vody" };
-const V_BUBLINE = new Set(["mereni", "predpoved", "normal-prumer"]);   // pásma a starší běhy by bublinu zahltily
+const V_BUBLINE = new Set(["mereni", "predpoved", "normal-prumer"]);   // starší běhy by bublinu zahltily
+const PRUMER = { hodina: ["Hodinový průměr", "Během hodiny"], den: ["Denní průměr", "Během dne"],
+                 mesic: ["Měsíční průměr", "Během měsíce"] };
 
-function popisBubliny(polozka, velicina, jednotka, agregace) {
+function popisBubliny(polozka, velicina, jednotka, krok) {
   const bod = polozka.raw;
   const hodnota = `${f.cislo(bod.y, velicina)} ${jednotka}`;
-  if (polozka.dataset.id === "mereni") {
-    const zdroj = bod.overeno ? "ověřená data" : "provozní data";
-    if (agregace && bod.min !== null && bod.max !== null && bod.min !== bod.max) {
-      return [`Průměr: ${hodnota} (${zdroj})`, `Rozpětí: ${f.cislo(bod.min, velicina)} až ${f.cislo(bod.max, velicina)} ${jednotka}`];
-    }
-    return `${polozka.dataset.label}: ${hodnota} (${zdroj})`;
+  if (polozka.dataset.id !== "mereni") return `${polozka.dataset.label}: ${hodnota}`;
+  const zdroj = bod.overeno ? "ověřená data" : "provozní data";
+  if (!PRUMER[krok]) return `${polozka.dataset.label}: ${hodnota} (${zdroj})`;
+  const [nazev, behem] = PRUMER[krok];
+  const radky = [`${nazev}: ${hodnota} (${zdroj})`];
+  // jen u průměrů z jemnějších dat; ověřené průměry ČHMÚ nejmenší a největší hodnotu nemají
+  if (bod.min !== null && bod.max !== null && bod.min !== bod.max) {
+    radky.push(`${behem} od ${f.cislo(bod.min, velicina)} do ${f.cislo(bod.max, velicina)} ${jednotka}`);
   }
-  return `${polozka.dataset.label}: ${hodnota}`;
+  return radky;
 }
 
 // Čáry limitů pro graf: SPA podle veličiny, sucho a úroveň Q50 (ta není 4. stupeň).
@@ -383,7 +379,8 @@ export function grafKrivky(canvas, krivka, aktualni, limityH) {
   });
 }
 
-// Přesnost předpovědí: průměrná absolutní chyba podle předstihu, ČHMÚ proti setrvalému stavu.
+// Přesnost předpovědí: o kolik se předpověď ČHMÚ v průměru liší od skutečnosti podle toho, na
+// kolik hodin dopředu předpovídá. Pro srovnání odhad bez předpovědi: že platí poslední měření.
 export function grafPresnosti(canvas, presnost) {
   return new JednoduchyGraf(canvas, () => {
     const jednotka = f.jednotka(presnost.jednotka);
@@ -394,7 +391,7 @@ export function grafPresnosti(canvas, presnost) {
         { id: "chmu", label: "Předpověď ČHMÚ", data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
           borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
           borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 },
-        { id: "setrvalost", label: "„Zůstane, jak je“", data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
+        { id: "setrvalost", label: "Bez předpovědi", data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
           borderColor: barva("--md-sys-color-outline"), backgroundColor: barva("--md-sys-color-outline"),
           borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4 },
       ] },
@@ -402,13 +399,14 @@ export function grafPresnosti(canvas, presnost) {
         parsing: false,
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { type: "linear", title: { display: true, text: "hodin dopředu" }, ticks: { stepSize: 12 } },
+          x: { type: "linear", title: { display: true, text: "na kolik hodin dopředu" }, ticks: { stepSize: 12 } },
           y: { beginAtZero: true, title: { display: true, text: `průměrná odchylka [${jednotka}]` },
                ticks: { callback: (h) => f.cislo(h, presnost.velicina) } },
         },
         plugins: {
           tooltip: { callbacks: {
-            title: (p) => `${p[0].parsed.x} h dopředu (${body[p[0].dataIndex]?.dvojic ?? 0} porovnání)`,
+            title: (p) => `${nazevPredstihu(p[0].parsed.x)} (${f.pocetSlovem(body[p[0].dataIndex]?.dvojic ?? 0,
+                                                                                "porovnání", "porovnání", "porovnání")})`,
             label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, presnost.velicina)} ${jednotka}`,
           } },
         },
@@ -417,8 +415,18 @@ export function grafPresnosti(canvas, presnost) {
   });
 }
 
+export function nazevPredstihu(hodin) {
+  if (hodin === 0) return "Začátek předpovědi";            // první hodnota běhu, čas vydání
+  return `Na ${f.pocetSlovem(hodin, "hodinu", "hodiny", "hodin")} dopředu`;
+}
+
+// Celé názvy měsíců v 1. pádě do bubliny (zkratky na ose dává Intl prohlížeče).
+export const MESICE = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září",
+                       "říjen", "listopad", "prosinec"];
+
 // Dlouhodobé měsíční průtoky: průměr jako sloupce, nejmenší denní průtok jako vodorovná
 // značka, největší jen v bublině (sloupec do 1 830 m³/s by ostatní zmáčkl k nule).
+// Na ose zkratky měsíců, v bublině celé názvy.
 export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
   return new JednoduchyGraf(canvas, () => {
     const nazvy = mesicni.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
@@ -442,6 +450,7 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
           y: { beginAtZero: true, title: { display: true, text: "m³/s" }, ticks: { callback: (h) => f.cislo(h, "Q") } },
         },
         plugins: { tooltip: { callbacks: {
+          title: (p) => (p.length ? MESICE[mesicni[p[0].dataIndex].mesic - 1] : ""),
           label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, "Q")} m³/s`,
           afterBody: (p) => `Největší denní průtok: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
         } } },

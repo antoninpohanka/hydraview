@@ -1,10 +1,11 @@
-// Testy funkcí frontendu, které nepotřebují server: časová osa grafu, zápis čísel a časů,
-// dny překročení průtoku. Spuštění: v prohlížeči stránka /testy.html (při běžícím API).
+// Testy funkcí frontendu, které nepotřebují server: časová osa a osa y grafu, zápis čísel
+// a časů, dny překročení průtoku. Spuštění: v prohlížeči stránka /testy.html (při běžícím API).
 // Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném se přeskočí.
 
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
-import { dnyPrekroceni } from "./detail.js";
+import { dnyPrekroceni, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
+import { MESICE, nazevPredstihu, okrajOsy } from "./graf.js";
 
 const vysledky = [];
 function test(nazev, telo) {
@@ -113,6 +114,34 @@ test("dny překročení mezi M-denními průtoky", () => {
   rovno(dnyPrekroceni(100, BOHUMIN), "méně než 30 dní v roce");
   rovno(dnyPrekroceni(5, BOHUMIN), "více než 364 dní v roce");
   rovno(dnyPrekroceni(5, []), null);
+});
+
+// --- grafy -----------------------------------------------------------------------------
+
+test("osa y: okraj nahoře i dole, průtok ne pod nulu", () => {
+  const prutok = { min: 0.5, max: 50.5 };
+  okrajOsy(prutok, "Q");                                      // okraj 3 % z 50 = 1,5
+  rovno([prutok.min, prutok.max], [0, 52]);
+  const stav = { min: -4, max: 46 };
+  okrajOsy(stav, "H");                                        // vodní stav pod nulou být může
+  rovno([stav.min, stav.max], [-5.5, 47.5]);
+  const prazdna = { min: null, max: null };
+  okrajOsy(prazdna, "Q");
+  rovno([prazdna.min, prazdna.max], [null, null]);
+});
+
+test("celé názvy měsíců a předstih předpovědi slovy", () => {
+  rovno(MESICE.length, 12);
+  rovno([MESICE[0], MESICE[6], MESICE[11]], ["leden", "červenec", "prosinec"]);
+  rovno(nazevPredstihu(0), "Začátek předpovědi");
+  rovno(nazevPredstihu(1), "Na 1 hodinu dopředu");
+  rovno(nazevPredstihu(3), "Na 3 hodiny dopředu");
+  rovno(nazevPredstihu(24), "Na 24 hodin dopředu");
+});
+
+test("název stavu uprostřed věty: zkratka SPA zůstane velkými", () => {
+  rovno(prvniMalym("2. SPA – pohotovost"), "2. SPA – pohotovost");
+  rovno(prvniMalym("Normální stav"), "normální stav");
 });
 
 // --- výsledek ---------------------------------------------------------------------------

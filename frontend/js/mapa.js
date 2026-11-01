@@ -22,10 +22,9 @@ export class Mapa {
     this.viditelne = null;                   // null = všechny, jinak Set id
 
     this.mapa = L.map(prvek, { zoomControl: false, minZoom: 6, maxZoom: 17 });
-    L.control.zoom({ position: "topright", zoomInTitle: "Přiblížit", zoomOutTitle: "Oddálit" }).addTo(this.mapa);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">přispěvatelé OpenStreetMap</a>',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.mapa);
     this.mapa.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     this.mapa.attributionControl.addAttribution(
@@ -35,6 +34,7 @@ export class Mapa {
     this.mapa.on("zoomend", podleZoomu);
     this.mapa.fitBounds(UZEMI);
     podleZoomu();
+    this.#priblizeni();
     this.#legenda();
   }
 
@@ -152,6 +152,45 @@ export class Mapa {
     this.mapa.invalidateSize({ pan: false });
   }
 
+  // Přiblížení a oddálení stejnými tlačítky jako legenda. Vestavěná tlačítka Leafletu mají
+  // vlastní rozměry (v dnešních prohlížečích 30 px) a vlastní vzhled neaktivního tlačítka.
+  #priblizeni() {
+    const Priblizeni = L.Control.extend({
+      options: { position: "topright" },
+      onAdd: (mapa) => {
+        const obal = L.DomUtil.create("div", "leaflet-control mapa-priblizeni");
+        obal.setAttribute("role", "group");
+        obal.setAttribute("aria-label", "Přiblížení mapy");
+        obal.innerHTML = [[1, "pridat", "Přiblížit"], [-1, "odebrat", "Oddálit"]].map(([smer, jmeno, popis]) => `
+          <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko" type="button"
+                  data-smer="${smer}" title="${popis}">${ikona(jmeno, popis)}</button>`).join("");
+        L.DomEvent.disableClickPropagation(obal);
+        L.DomEvent.disableScrollPropagation(obal);
+        const tlacitka = [...obal.querySelectorAll("button")];
+        obal.addEventListener("click", (u) => {
+          const tlacitko = u.target.closest("button");
+          if (!tlacitko || tlacitko.getAttribute("aria-disabled") === "true") return;
+          const krok = mapa.options.zoomDelta * (u.shiftKey ? 3 : 1);     // se Shiftem o tři stupně, jako v Leafletu
+          if (tlacitko.dataset.smer === "1") mapa.zoomIn(krok); else mapa.zoomOut(krok);
+        });
+        // na nejbližším a nejvzdálenějším stupni tlačítko zešedne; aria-disabled místo disabled,
+        // aby z něj nespadlo zaměření klávesnice
+        const podleZoomu = () => {
+          for (const tlacitko of tlacitka) {
+            const naKraji = tlacitko.dataset.smer === "1" ? mapa.getZoom() >= mapa.getMaxZoom()
+                                                          : mapa.getZoom() <= mapa.getMinZoom();
+            tlacitko.classList.toggle("disabled", naKraji);
+            tlacitko.setAttribute("aria-disabled", String(naKraji));
+          }
+        };
+        mapa.on("zoomend zoomlevelschange", podleZoomu);
+        podleZoomu();
+        return obal;
+      },
+    });
+    new Priblizeni().addTo(this.mapa);
+  }
+
   #legenda() {
     const Legenda = L.Control.extend({
       // vpravo nahoře pod tlačítky přiblížení: povodí se táhne od severozápadu k jihovýchodu,
@@ -161,7 +200,7 @@ export class Mapa {
         const obal = L.DomUtil.create("div", "leaflet-control legenda-obal");
         obal.innerHTML = `
           <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko legenda-tlacitko"
-                  type="button" title="Legenda">${ikona("vrstvy", "Zobrazit legendu")}</button>
+                  type="button" title="Legenda">${ikona("napoveda", "Zobrazit legendu")}</button>
           <div class="legenda" role="region" aria-label="Legenda stavů">
             <div class="legenda-hlava"><strong>Stav stanic</strong>
               <button class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer" type="button"

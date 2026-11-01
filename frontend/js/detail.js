@@ -4,7 +4,7 @@
 
 import { api, ChybaApi } from "./api.js";
 import * as f from "./format.js";
-import { GrafRady, grafKrivky, grafMesicnich, grafPresnosti, maRozpeti } from "./graf.js";
+import { GrafRady, grafKrivky, grafMesicnich, grafPresnosti } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { TENDENCE, stav, stylBarvy } from "./stavy.js";
 
@@ -223,7 +223,7 @@ export class Detail {
         ${ikona(vazne ? "varovani" : "predpoved")}
         <p>Předpověď ČHMÚ od ${f.denACas(p.pocatek)}: nejvýš
           <strong class="cisla">${f.cislo(n.hodnota, velicina)} ${f.jednotka(p.jednotka)}</strong>
-          ${f.denACas(n.cas)}${n.stav_nazev ? ` – ${f.bezpecne(n.stav_nazev.toLowerCase())}` : ""}.</p>
+          ${f.denACas(n.cas)}${n.stav_nazev ? ` – ${f.bezpecne(prvniMalym(n.stav_nazev))}` : ""}.</p>
       </div>`;
   }
 
@@ -409,6 +409,10 @@ export class Detail {
     const zacatekPredpovedi = predpoved?.pocatek ? new Date(predpoved.pocatek).getTime() : null;
     const platna = n.predpoved && konecPredpovedi && (!posledniMereni ||
       (konecPredpovedi > posledniMereni && zacatekPredpovedi - posledniMereni < 2 * 864e5));
+    // „už skončila“ jen když opravdu skončila před posledním měřením; u dlouhého období (měsíční
+    // průměry) se platná předpověď jen nekreslí, 66 hodin by v něm stejně nebylo vidět
+    const posledniHodnota = d.veliciny.find((v) => v.velicina === n.velicina)?.do;
+    const skoncila = konecPredpovedi && posledniHodnota && konecPredpovedi < new Date(posledniHodnota).getTime();
     const od = rada.od ? new Date(rada.od).getTime() : undefined;
     let doCas = rada.do ? new Date(rada.do).getTime() : undefined;
     if (platna && doCas) doCas = Math.max(doCas, konecPredpovedi);
@@ -433,13 +437,11 @@ export class Detail {
       : "V tomto období nejsou žádná data.";
 
     const polozky = [`<span><b style="color:var(--md-sys-color-primary)">━</b> ${f.bezpecne(rada.nazev)} [${jednotka}]</span>`];
-    if (maRozpeti(rada)) polozky.push('<span><b style="color:hsl(from var(--md-sys-color-primary) h s l / 40%)">▬</b> rozpětí v období</span>');
     if (platna) polozky.push(`<span><b style="color:var(--md-sys-color-tertiary)">╍</b> předpověď ČHMÚ od ${f.denACas(predpoved.pocatek)}</span>`);
-    else if (n.predpoved && predpoved?.pocatek) polozky.push(`<span>poslední předpověď ČHMÚ (od ${f.denACas(predpoved.pocatek)}) už skončila</span>`);
-    if (n.starsi && behy?.length) polozky.push(`<span><b style="color:hsl(from var(--md-sys-color-tertiary) h s l / 45%)">━</b> ${f.pocetSlovem(behy.length, "starší běh", "starší běhy", "starších běhů")}</span>`);
+    else if (n.predpoved && predpoved?.pocatek && skoncila) polozky.push(`<span>poslední předpověď ČHMÚ (od ${f.denACas(predpoved.pocatek)}) už skončila</span>`);
+    if (n.starsi && behy?.length) polozky.push(`<span><b style="color:hsl(from var(--md-sys-color-tertiary) h s l / 45%)">━</b> ${f.pocetSlovem(behy.length, "starší předpověď", "starší předpovědi", "starších předpovědí")}</span>`);
     if (n.normal && n.velicina === "Q" && d.charakteristiky?.mesicni?.length) polozky.push(`<span><b style="color:var(--md-sys-color-secondary)">┄</b> dlouhodobý průměrný průtok v měsíci (${f.bezpecne(d.charakteristiky.mesicni_obdobi ?? "")})</span>`);
-    karta.querySelector(".graf-legenda").innerHTML = polozky.join(" &nbsp; ");
-    karta.querySelector(".graf-legenda").style.cssText = "display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--md-sys-color-on-surface-variant)";
+    karta.querySelector(".graf-legenda").innerHTML = polozky.join("");
   }
 
   // --- Charakteristiky --------------------------------------------------------------
@@ -546,21 +548,36 @@ export class Detail {
     try {
       const p = await api.presnost(this.id, velicina, this.prerusit?.signal);
       if (!p.predstih.length) {
-        obsah.innerHTML = `<p class="popis">Zatím není s čím porovnávat: k běhům předpovědi v databázi chybí naměřené hodnoty.</p>`;
+        obsah.innerHTML = `<p class="popis">Zatím není s čím porovnávat: k předpovědím v databázi chybí naměřené hodnoty.</p>`;
         return;
       }
       const jednotka = f.jednotka(p.jednotka);
       const podle = Object.fromEntries(p.predstih.map((r) => [r.hodin, r]));
-      const veta = [24, 48].filter((h) => podle[h]).map((h) => `na ${h} h dopředu se předpověď v průměru liší
-        o <strong class="cisla">${f.cislo(podle[h].abs_chyba, velicina)} ${jednotka}</strong>, odhad „zůstane, jak je“
-        o <strong class="cisla">${f.cislo(podle[h].setrvalost, velicina)} ${jednotka}</strong>`).join("; ");
+      const hodiny = [24, 48].filter((h) => podle[h]?.abs_chyba !== null && podle[h]?.abs_chyba !== undefined);
+      const o = (hodnota) => `o <strong class="cisla">${f.cislo(hodnota, velicina)} ${jednotka}</strong>`;
+      const co = velicina === "H" ? { kdo: "vodní stav", koho: "vodního stavu" } : { kdo: "průtok", koho: "průtoku" };
+      let vysledek = "";
+      if (hodiny.length) {
+        vysledek = ` Předpověď ${co.koho} se od skutečnosti liší v průměru
+          ${hodiny.map((h) => `${o(podle[h].abs_chyba)} na ${h} hodin dopředu`).join(" a ")}.`;
+        if (hodiny.every((h) => podle[h].setrvalost !== null)) {
+          vysledek += ` Bez předpovědi, kdyby se jen počítalo s tím, že ${co.kdo} zůstane stejný jako při posledním
+            měření, by to bylo ${hodiny.map((h) => o(podle[h].setrvalost)).join(" a ")}.`;
+        }
+      }
       obsah.innerHTML = `
-        <p class="popis">Porovnání ${f.pocetSlovem(p.behu, "běhu", "běhů", "běhů")} předpovědi ČHMÚ
-          (${f.denACas(p.od)} až ${f.denACas(p.do)}) s tím, co se pak opravdu naměřilo${veta ? `: ${veta}` : ""}.</p>
-        <div class="maly-graf" style="height:240px"><canvas role="img" aria-label="Přesnost předpovědí podle předstihu"></canvas></div>
-        <p class="popis t-body-sm">Odchylka je průměrná absolutní chyba. „Zůstane, jak je“ je předpověď, že platí
-          poslední měření před vydáním předpovědi; dobrá předpověď musí být lepší než ona. Výsledek je jen
-          za období, které je v databázi, a závisí na tom, jak se v něm vodní stav měnil.</p>`;
+        <p class="popis">Porovnání ${f.pocetSlovem(p.behu, "předpovědi", "předpovědí", "předpovědí")} ČHMÚ
+          z databáze (${f.datum(p.od)} až ${f.datum(p.do)}) s tím, co se pak opravdu naměřilo.${vysledek}</p>
+        <div class="maly-graf" style="height:240px"><canvas role="img"
+          aria-label="Průměrná odchylka předpovědí podle toho, na kolik hodin dopředu předpovídají"></canvas></div>
+        <div class="graf-legenda t-body-sm">
+          <span><b style="color:var(--md-sys-color-tertiary)">━</b> předpověď ČHMÚ</span>
+          <span><b style="color:var(--md-sys-color-outline)">╍</b> bez předpovědi: platí poslední měření</span>
+        </div>
+        <p class="popis t-body-sm">Čím níž čára, tím přesnější odhad: předpověď pomáhá tam, kde je plná čára pod
+          čárkovanou. Výsledek platí jen pro období v databázi; když se ${co.kdo} dlouho skoro nemění, vychází dobře
+          i odhad bez předpovědi. Odchylka je průměrný rozdíl mezi odhadem a skutečností, ať byl odhad vyšší, nebo
+          nižší (průměrná absolutní chyba).</p>`;
       this.grafy.push(grafPresnosti(obsah.querySelector("canvas"), p));
     } catch (chyba) {
       if (chyba.name !== "AbortError") obsah.innerHTML = `<p class="popis">Přesnost se nepodařilo spočítat (${f.bezpecne(chyba.message)}).</p>`;
@@ -632,6 +649,11 @@ function chybaHtml(chyba) {
     <div class="detail-hlava"><button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer" type="button"
       data-akce="zpet">${ikona("zpet", "Zpět na seznam")}</button><div class="nazev"><h2>Stanici nejde zobrazit</h2></div></div>
     <div class="upozorneni">${ikona("chyba")}<p>${text}</p></div>`;
+}
+
+// Název stavu doprostřed věty: malé jen první písmeno („normální stav“), zkratka SPA zůstane.
+export function prvniMalym(text) {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 function htmlNaPrvek(html) {

@@ -145,7 +145,7 @@ stahovani.pyw         spouštěč stahování pro Plánovač úloh
 Python: FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (jen vymezení a obrys povodí),
 httpx2 (jen testy). Stránka: Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), součástky a tokeny
 Material 3 z @material/web 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo
-Roboto Flex (SIL OFL 1.1); licence jsou u souborů ve `frontend/vendor`. Podklad mapy © přispěvatelé
-OpenStreetMap (ODbL).
+Roboto Flex (SIL OFL 1.1); licence jsou u souborů ve `frontend/vendor`. Podklad mapy © OpenStreetMap
+contributors (ODbL).
 
 Část kódu vznikla s pomocí generativní AI (Claude, Anthropic); podrobnosti uvádí text práce.
