@@ -748,6 +748,33 @@ class TestExportu(SPokusnouDatabazi):
     def test_chybny_format(self):
         self.get("/api/stanice/294000/export?format=pdf", kod=422)
 
+    def test_csv_anglicky(self):
+        # stránka v angličtině posílá jazyk=en: jiné jsou jen názvy sloupců
+        odpoved = self.get("/api/stanice/294000/export?od=2025-12-31&do=2026-01-01&krok=den&jazyk=en")
+        radky = list(csv.reader(io.StringIO(odpoved.content.decode("utf-8"))))
+        self.assertEqual(radky[0], ["time_utc", "time_local", "mean", "min", "max", "verified"])
+        self.assertEqual(radky[1], ["2025-12-31T00:00:00Z", "2025-12-31T01:00:00+01:00", "140.0", "", "", "1"])
+        self.assertEqual(odpoved.headers["content-disposition"],
+                         'attachment; filename="294000_H_den_20251231-20260101.csv"')
+
+    def test_xlsx_anglicky(self):
+        from openpyxl import load_workbook
+        odpoved = self.get("/api/stanice/294000/export?od=2026-10-18T11:00Z&do=2026-10-18T12:00Z"
+                           "&krok=puvodni&format=xlsx&jazyk=en")
+        kniha = load_workbook(io.BytesIO(odpoved.content))
+        self.assertEqual(kniha.sheetnames, ["Data", "Information"])
+        radky = list(kniha["Data"].iter_rows(values_only=True))
+        self.assertEqual(radky[0], ("Time (UTC)", "Time (local)", "Value [cm]", "Verified"))
+        self.assertEqual(radky[1][3], "no")
+        self.assertEqual(kniha["Data"]["A2"].number_format, "yyyy-mm-dd hh:mm")
+        informace = dict(kniha["Information"].iter_rows(values_only=True))
+        self.assertEqual(informace["Quantity"], "Water level [cm]")
+        self.assertEqual(informace["CHMI series"], "H = Water level (operational, not verified, 7 points)")
+        self.assertIn("Czech Hydrometeorological Institute", informace["Data source"])
+
+    def test_chybny_jazyk(self):
+        self.get("/api/stanice/294000/export?jazyk=de", kod=422)
+
     def test_chybny_parametr_z_procesu_exportu(self):
         self.assertIn("není datum", self.json("/api/stanice/294000/export?od=zitra", kod=422)["detail"])
 

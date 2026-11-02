@@ -3,6 +3,7 @@
 
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
+import { t } from "./jazyk.js";
 import { PORADI, stav, znacka } from "./stavy.js";
 import { barva } from "./graf.js";
 
@@ -27,8 +28,9 @@ export class Mapa {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.mapa);
     this.mapa.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    this.mapa.attributionControl.addAttribution(
-      'Data a rozvodnice: <a href="https://opendata.chmi.cz/">ČHMÚ</a>, CC BY 4.0');
+    // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se náš text
+    // přidává znovu na konec, takže pořadí zůstane stejné jako po načtení
+    this.mapa.whenReady(() => this.#atribuce());
     // při malém přiblížení (celé povodí na telefonu) menší značky, viz aplikace.css
     const podleZoomu = () => prvek.classList.toggle("mapa-oddalena", this.mapa.getZoom() <= 7);
     this.mapa.on("zoomend", podleZoomu);
@@ -51,8 +53,7 @@ export class Mapa {
       style: () => this.#stylPovodi(false),
       interactive: true,
       onEachFeature: (prvek, vrstva) => {
-        vrstva.bindTooltip(`<strong>${f.bezpecne(prvek.properties.chp_2)}</strong> ${f.bezpecne(prvek.properties.nazev)}`,
-                           { sticky: true, direction: "top", offset: [0, -8] });
+        vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
         vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
         vrstva.on("mouseout", () => vrstva.setStyle(this.#stylPovodi(false)));
       },
@@ -72,6 +73,24 @@ export class Mapa {
   // Barvy obrysu po přepnutí světlého a tmavého režimu (značky si poradí samy přes CSS).
   prebarvi() {
     this.povodi?.setStyle(() => this.#stylPovodi(false));
+  }
+
+  // Po změně jazyka. Popisky stanic a povodí jsou funkce, při dalším najetí myší se
+  // napíšou v novém jazyce samy.
+  preloz() {
+    this.#atribuce();
+    this.#popisyPriblizeni();
+    this.#popisyLegendy();
+    this.#aktualizujLegendu();
+    for (const id of this.znacky.keys()) this.#tridy(id);
+  }
+
+  #atribuce() {
+    const atribuce = this.mapa.attributionControl;
+    if (this.textAtribuce) atribuce.removeAttribution(this.textAtribuce);
+    this.textAtribuce = t("Data a rozvodnice", "Data and basin boundaries") +
+      ': <a href="https://opendata.chmi.cz/">' + t("ČHMÚ", "CHMI") + "</a>, CC BY 4.0";
+    atribuce.addAttribution(this.textAtribuce);
   }
 
   // prvky: features z /api/stanice
@@ -160,10 +179,13 @@ export class Mapa {
       onAdd: (mapa) => {
         const obal = L.DomUtil.create("div", "leaflet-control mapa-priblizeni");
         obal.setAttribute("role", "group");
-        obal.setAttribute("aria-label", "Přiblížení mapy");
-        obal.innerHTML = [[1, "pridat", "Přiblížit"], [-1, "odebrat", "Oddálit"]].map(([smer, jmeno, popis]) => `
+        obal.innerHTML = `
           <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko" type="button"
-                  data-smer="${smer}" title="${popis}">${ikona(jmeno, popis)}</button>`).join("");
+                  data-smer="1"></button>
+          <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko" type="button"
+                  data-smer="-1"></button>`;
+        this.obalPriblizeni = obal;
+        this.#popisyPriblizeni();
         L.DomEvent.disableClickPropagation(obal);
         L.DomEvent.disableScrollPropagation(obal);
         const tlacitka = [...obal.querySelectorAll("button")];
@@ -191,6 +213,17 @@ export class Mapa {
     new Priblizeni().addTo(this.mapa);
   }
 
+  #popisyPriblizeni() {
+    const obal = this.obalPriblizeni;
+    obal.setAttribute("aria-label", t("Přiblížení mapy", "Map zoom"));
+    for (const tlacitko of obal.querySelectorAll("button")) {
+      const [jmeno, popis] = tlacitko.dataset.smer === "1" ? ["pridat", t("Přiblížit", "Zoom in")]
+                                                            : ["odebrat", t("Oddálit", "Zoom out")];
+      tlacitko.title = popis;
+      tlacitko.innerHTML = ikona(jmeno, popis);
+    }
+  }
+
   #legenda() {
     const Legenda = L.Control.extend({
       // vpravo nahoře pod tlačítky přiblížení: povodí se táhne od severozápadu k jihovýchodu,
@@ -200,16 +233,17 @@ export class Mapa {
         const obal = L.DomUtil.create("div", "leaflet-control legenda-obal");
         obal.innerHTML = `
           <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko legenda-tlacitko"
-                  type="button" title="Legenda">${ikona("napoveda", "Zobrazit legendu")}</button>
-          <div class="legenda" role="region" aria-label="Legenda stavů">
-            <div class="legenda-hlava"><strong>Stav stanic</strong>
-              <button class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer" type="button"
-                      title="Schovat legendu">${ikona("zavrit", "Schovat legendu")}</button></div>
+                  type="button"></button>
+          <div class="legenda" role="region">
+            <div class="legenda-hlava"><strong></strong>
+              <button class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer" type="button"></button></div>
             <div class="legenda-radky"></div>
           </div>`;
         L.DomEvent.disableClickPropagation(obal);
         L.DomEvent.disableScrollPropagation(obal);
+        this.obalLegendy = obal;
         this.legendaObsah = obal.querySelector(".legenda-radky");
+        this.#popisyLegendy();
         const prepni = (otevrit) => obal.classList.toggle("otevrena", otevrit);
         obal.querySelector(".legenda-tlacitko").addEventListener("click", () => prepni(true));
         obal.querySelector(".legenda-hlava button").addEventListener("click", () => prepni(false));
@@ -219,6 +253,18 @@ export class Mapa {
       },
     });
     new Legenda().addTo(this.mapa);
+  }
+
+  #popisyLegendy() {
+    const obal = this.obalLegendy;
+    const otevrit = obal.querySelector(".legenda-tlacitko");
+    otevrit.title = t("Legenda", "Legend");
+    otevrit.innerHTML = ikona("napoveda", t("Zobrazit legendu", "Show the legend"));
+    obal.querySelector(".legenda").setAttribute("aria-label", t("Legenda stavů", "Status legend"));
+    obal.querySelector(".legenda-hlava strong").textContent = t("Stav stanic", "Station status");
+    const zavrit = obal.querySelector(".legenda-hlava button");
+    zavrit.title = t("Schovat legendu", "Hide the legend");
+    zavrit.innerHTML = ikona("zavrit", t("Schovat legendu", "Hide the legend"));
   }
 
   #aktualizujLegendu() {
@@ -239,6 +285,10 @@ function ikonaZnacky(kodStavu) {
 // Vážnější stav kreslit navrch: když se značky překrývají, vidět má být ta s povodní.
 function vyska(kodStavu) {
   return (PORADI.length - PORADI.indexOf(kodStavu)) * 100;
+}
+
+function popisPovodi(vlastnosti) {
+  return `<strong>${f.bezpecne(vlastnosti.chp_2)}</strong> ${f.bezpecne(f.nazevPovodi(vlastnosti.chp_2, vlastnosti.nazev))}`;
 }
 
 function popisZnacky(v) {

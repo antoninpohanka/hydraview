@@ -1,32 +1,37 @@
-// Časová osa grafů po česku. Chart.js sám data neumí, potřebuje „adaptér“, který čas
+// Časová osa grafů v jazyce stránky. Chart.js sám data neumí, potřebuje „adaptér“, který čas
 // zapíše, posune a zaokrouhlí na hodiny, dny nebo měsíce. Hotové adaptéry táhnou celou
 // knihovnu pro data (date-fns) a češtinu by bylo třeba doplnit zvlášť; tenhle používá
 // Intl.DateTimeFormat prohlížeče a místní čas (Date), takže přechod na letní čas řeší
 // prohlížeč. Rozhraní adaptéru: chart.js, src/core/core.adapters.ts.
 
-const JAZYK = "cs-CZ";
+import { locale, t } from "./jazyk.js";
 
-const FORMATY = {
-  datetime: { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" },
-  millisecond: { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 },
-  second: { hour: "2-digit", minute: "2-digit", second: "2-digit" },
-  minute: { hour: "2-digit", minute: "2-digit" },
-  hour: { hour: "2-digit", minute: "2-digit" },
-  day: { day: "numeric", month: "numeric" },
-  week: { day: "numeric", month: "numeric" },
-  month: { month: "short", year: "numeric" },
-  quarter: { month: "short", year: "numeric" },
-  year: { year: "numeric" },
-  // pro popisky v bublině grafu
-  denACas: { weekday: "short", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" },
-  den: { weekday: "short", day: "numeric", month: "numeric", year: "numeric" },
-  mesic: { month: "long", year: "numeric" },
-};
+// Česky měsíc číslem („18. 10.“), anglicky zkratkou („18 Oct“). Graf si formáty převezme při
+// založení, po změně jazyka se proto grafy zakládají znovu (graf.js, prekresliVse).
+function formaty() {
+  const mesic = t("numeric", "short");
+  return {
+    datetime: { day: "numeric", month: mesic, year: "numeric", hour: "2-digit", minute: "2-digit" },
+    millisecond: { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3 },
+    second: { hour: "2-digit", minute: "2-digit", second: "2-digit" },
+    minute: { hour: "2-digit", minute: "2-digit" },
+    hour: { hour: "2-digit", minute: "2-digit" },
+    day: { day: "numeric", month: mesic },
+    week: { day: "numeric", month: mesic },
+    month: { month: "short", year: "numeric" },
+    quarter: { month: "short", year: "numeric" },
+    year: { year: "numeric" },
+    // pro popisky v bublině grafu
+    denACas: { weekday: "short", day: "numeric", month: mesic, year: "numeric", hour: "2-digit", minute: "2-digit" },
+    den: { weekday: "short", day: "numeric", month: mesic, year: "numeric" },
+    mesic: { month: "long", year: "numeric" },
+  };
+}
 
 const zapisovace = {};
 function zapisovac(format) {
-  const klic = typeof format === "string" ? format : JSON.stringify(format);
-  zapisovace[klic] ??= new Intl.DateTimeFormat(JAZYK, typeof format === "string" ? FORMATY[format] : format);
+  const klic = `${locale()}|${typeof format === "string" ? format : JSON.stringify(format)}`;
+  zapisovace[klic] ??= new Intl.DateTimeFormat(locale(), typeof format === "string" ? formaty()[format] : format);
   return zapisovace[klic];
 }
 
@@ -89,8 +94,8 @@ function zacatek(cas, jednotka, denTydne) {
 
 export function nastavCasovouOsu(Chart) {
   Chart._adapters._date.override({
-    _id: "intl-cs",
-    formats: () => FORMATY,
+    _id: "intl",
+    formats: formaty,
     parse(hodnota) {
       if (hodnota === null || hodnota === undefined) return null;
       const cas = typeof hodnota === "number" ? hodnota : new Date(hodnota).getTime();

@@ -3,9 +3,11 @@
 
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
+import { t } from "./jazyk.js";
 import { PORADI, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 
-const KRATKE_NAZVY_POVODI = { "2-01": "Odra", "2-02": "Opava", "2-03": "Ostravice a Olše", "2-04": "Lužická Nisa" };
+const kratkyNazevPovodi = (kod) => ({ "2-01": "Odra", "2-02": "Opava", "2-03": t("Ostravice a Olše", "Ostravice and Olše"),
+                                     "2-04": "Lužická Nisa" })[kod] ?? kod;
 
 // bez diakritiky a velkých písmen: „cerna“ najde Černou Nisu
 const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -22,41 +24,62 @@ export class Seznam {
     this.povodi = new Set();
     this.stavy = new Set();
     this.razeni = "stav";
-    this.prvek.innerHTML = `
-      <div class="seznam-hlava"><h2>Stanice</h2><span class="pocet t-body-md"></span></div>
-      <div class="cerstvost" aria-live="polite"></div>
-      <div class="filtry">
-        <span class="popisek">Povodí</span>
-        <div class="radek-cipu" data-filtr="povodi"></div>
-        <span class="popisek">Stav</span>
-        <div class="radek-cipu" data-filtr="stav"></div>
-      </div>
-      <div class="skupina mala" role="group" aria-label="Řazení">
-        <button type="button" data-razeni="stav" aria-pressed="true">Podle stavu</button>
-        <button type="button" data-razeni="nazev" aria-pressed="false">Podle názvu</button>
-        <button type="button" data-razeni="tok" aria-pressed="false">Podle toku</button>
-      </div>
-      <ul class="seznam" aria-label="Stanice"></ul>`;
-    this.seznamPrvek = prvek.querySelector(".seznam");
+    this.#kostra();
     this.seznamPrvek.innerHTML = '<li><div class="kostra" style="height:64px"></div></li>'.repeat(6);   // než přijdou data
 
-    prvek.querySelector('[data-filtr="povodi"]').addEventListener("click", (u) => this.#prepni(u, this.povodi));
-    prvek.querySelector('[data-filtr="stav"]').addEventListener("click", (u) => this.#prepni(u, this.stavy));
-    prvek.querySelector(".skupina").addEventListener("click", (udalost) => {
-      const tlacitko = udalost.target.closest("button[data-razeni]");
-      if (!tlacitko) return;
-      this.razeni = tlacitko.dataset.razeni;
-      for (const b of tlacitko.parentElement.children) b.setAttribute("aria-pressed", String(b === tlacitko));
-      this.#vykresliSeznam();
-    });
-    this.seznamPrvek.addEventListener("click", (udalost) => {
-      const polozka = udalost.target.closest("[data-id]");
+    // Jeden posluchač na celý panel: kostra se po změně jazyka vypíše znovu a posluchače
+    // na jejích prvcích by zmizely s nimi.
+    prvek.addEventListener("click", (udalost) => {
+      const cil = udalost.target;
+      const filtr = cil.closest("[data-filtr]")?.dataset.filtr;
+      if (filtr) { this.#prepni(cil, filtr === "povodi" ? this.povodi : this.stavy); return; }
+      const razeni = cil.closest("button[data-razeni]");
+      if (razeni) {
+        this.razeni = razeni.dataset.razeni;
+        for (const b of razeni.parentElement.children) b.setAttribute("aria-pressed", String(b === razeni));
+        this.#vykresliSeznam();
+        return;
+      }
+      const polozka = cil.closest(".seznam [data-id]");
       if (polozka) this.priVyberu(polozka.dataset.id);
     });
   }
 
-  #prepni(udalost, mnozina) {
-    const cip = udalost.target.closest("button[data-hodnota]");
+  // Hlavička, filtry a řazení; seznam stanic se do ní vypíše zvlášť
+  #kostra() {
+    const razeni = [["stav", t("Podle stavu", "By status")], ["nazev", t("Podle názvu", "By name")],
+                    ["tok", t("Podle toku", "By river")]];
+    this.prvek.innerHTML = `
+      <div class="seznam-hlava"><h2>${t("Stanice", "Stations")}</h2><span class="pocet t-body-md"></span></div>
+      <div class="cerstvost" aria-live="polite"></div>
+      <div class="filtry">
+        <span class="popisek">${t("Povodí", "Basin")}</span>
+        <div class="radek-cipu" data-filtr="povodi"></div>
+        <span class="popisek">${t("Stav", "Status")}</span>
+        <div class="radek-cipu" data-filtr="stav"></div>
+      </div>
+      <div class="skupina mala" role="group" aria-label="${t("Řazení", "Sort")}">
+        ${razeni.map(([kod, popis]) => `<button type="button" data-razeni="${kod}"
+          aria-pressed="${kod === this.razeni}">${popis}</button>`).join("")}
+      </div>
+      <ul class="seznam" aria-label="${t("Stanice", "Stations")}"></ul>`;
+    this.seznamPrvek = this.prvek.querySelector(".seznam");
+  }
+
+  // Po změně jazyka: vše znovu, filtry, řazení a hledání zůstanou
+  preloz() {
+    const posun = this.prvek.closest(".pohled")?.scrollTop;
+    this.#kostra();
+    if (this.info) {
+      this.#vykresliFiltry();
+      this.#vykresliSeznam();
+      this.nastavCerstvost(this.info);
+    }
+    if (posun !== undefined) this.prvek.closest(".pohled").scrollTop = posun;
+  }
+
+  #prepni(cil, mnozina) {
+    const cip = cil.closest("button[data-hodnota]");
     if (!cip) return;
     const hodnota = cip.dataset.hodnota;
     if (mnozina.has(hodnota)) mnozina.delete(hodnota); else mnozina.add(hodnota);
@@ -97,13 +120,15 @@ export class Seznam {
   nastavCerstvost(info) {
     const cerstvost = this.prvek.querySelector(".cerstvost");
     if (!info?.posledni_mereni) {
-      cerstvost.innerHTML = `${ikona("varovani")}<span>V databázi zatím nejsou žádná měření.</span>`;
+      cerstvost.innerHTML = `${ikona("varovani")}<span>${t("V databázi zatím nejsou žádná měření.",
+                                                          "There are no measurements in the database yet.")}</span>`;
       return;
     }
     const stari = Date.now() - new Date(info.posledni_mereni).getTime();
     cerstvost.classList.toggle("stare", stari > 3 * 3600e3);
-    cerstvost.innerHTML = `${ikona("cas")}<span>Poslední měření ${f.denACas(info.posledni_mereni)}
-      (${f.predChvili(info.posledni_mereni)})${stari > 3 * 3600e3 ? " – stahování asi neběží" : ""}</span>`;
+    cerstvost.innerHTML = `${ikona("cas")}<span>${t("Poslední měření", "Last measurement")} ${f.denACas(info.posledni_mereni)}
+      (${f.predChvili(info.posledni_mereni)})${stari > 3 * 3600e3
+        ? t(" – stahování asi neběží", " – downloading is probably not running") : ""}</span>`;
   }
 
   #vykresliFiltry() {
@@ -112,9 +137,9 @@ export class Seznam {
     for (const s of this.stanice) pocetPovodi[s.povodi] = (pocetPovodi[s.povodi] ?? 0) + 1;
     povodiPrvek.innerHTML = (this.info?.povodi ?? []).map((p) => `
       <button type="button" class="cip" data-hodnota="${f.bezpecne(p.kod)}" aria-pressed="${this.povodi.has(p.kod)}"
-              title="${f.bezpecne(p.kod)} ${f.bezpecne(p.nazev)}">
+              title="${f.bezpecne(p.kod)} ${f.bezpecne(f.nazevPovodi(p.kod, p.nazev))}">
         <span class="zatrzeni${this.povodi.has(p.kod) ? "" : " skryte"}">${ikona("hotovo")}</span>
-        ${f.bezpecne(KRATKE_NAZVY_POVODI[p.kod] ?? p.kod)} <span class="cisla">${pocetPovodi[p.kod] ?? 0}</span>
+        ${f.bezpecne(kratkyNazevPovodi(p.kod))} <span class="cisla">${pocetPovodi[p.kod] ?? 0}</span>
       </button>`).join("");
 
     const stavPrvek = this.prvek.querySelector('[data-filtr="stav"]');
@@ -125,7 +150,8 @@ export class Seznam {
         <span class="tecka stav-tecka ${kod}" style="${stylBarvy(kod)}"></span>
         ${f.bezpecne(stav(kod).nazev)} <span class="cisla">${pocetStavu[kod] ?? 0}</span>
       </button>`).join("");
-    this.prvek.querySelector(".pocet").textContent = f.pocetSlovem(this.stanice.length, "stanice", "stanice", "stanic");
+    this.prvek.querySelector(".pocet").textContent = f.pocet(this.stanice.length, ["stanice", "stanice", "stanic"],
+                                                             ["station", "stations"]);
   }
 
   #vykresliSeznam() {
@@ -140,7 +166,8 @@ export class Seznam {
 
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.seznamPrvek.innerHTML = viditelne.length ? viditelne.map((s) => this.#polozka(s)).join("")
-      : `<li class="prazdny-seznam">Žádná stanice neodpovídá hledání nebo filtrům.</li>`;
+      : `<li class="prazdny-seznam">${t("Žádná stanice neodpovídá hledání nebo filtrům.",
+                                        "No station matches the search or filters.")}</li>`;
     if (posun !== undefined) this.prvek.closest(".pohled").scrollTop = posun;
     this.priZmeneFiltru(viditelne.length === this.stanice.length ? null : new Set(viditelne.map((s) => s.id)));
   }
@@ -151,16 +178,16 @@ export class Seznam {
     const text = (v) => `${f.cislo(s[v], v)} ${v === "Q" ? "m³/s" : "cm"}`;
     const hlavni = s[prvni] !== null ? text(prvni) : s[druha] !== null ? text(druha) : "–";
     const vedlejsi = s[prvni] !== null && s[druha] !== null ? text(druha)
-                     : s.cas ? f.hodinyAMinuty(s.cas) : "bez dat";
-    const t = TENDENCE[s.tendence];                     // neznámý kód ze serveru se prostě nezobrazí
-    const tendence = t ? ikona(t.ikona, t.nazev) : "";
+                     : s.cas ? f.hodinyAMinuty(s.cas) : t("bez dat", "no data");
+    const tend = TENDENCE[s.tendence];                  // neznámý kód ze serveru se prostě nezobrazí
+    const tendence = tend ? ikona(tend.ikona, tend.nazev) : "";
     const vybrana = s.id === this.vybrana;
     return `<li><button type="button" class="polozka${vybrana ? " vybrana" : ""}" data-id="${f.bezpecne(s.id)}"
                 aria-current="${vybrana}" style="${stylBarvy(s.stav)}">
         ${znacka(s.stav)}
         <span class="polozka-text">
           <strong>${f.bezpecne(s.nazev)}</strong>
-          <span>${f.bezpecne(s.tok ?? "tok neuveden")} · ${f.bezpecne(stav(s.stav).nazev)}</span>
+          <span>${f.bezpecne(s.tok ?? t("tok neuveden", "river not given"))} · ${f.bezpecne(stav(s.stav).nazev)}</span>
         </span>
         <span class="polozka-hodnota"><strong>${hlavni}${tendence}</strong><span>${vedlejsi}</span></span>
       </button></li>`;

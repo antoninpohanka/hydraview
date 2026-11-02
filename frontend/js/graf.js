@@ -4,6 +4,7 @@
 
 import { formatCasu, nastavCasovouOsu } from "./casova-osa.js";
 import * as f from "./format.js";
+import { t } from "./jazyk.js";
 
 const Chart = window.Chart;
 nastavCasovouOsu(Chart);
@@ -43,7 +44,8 @@ function nastavVychozi() {
 }
 nastavVychozi();
 
-// Grafy na stránce a funkce, které je postaví znovu po změně světlého a tmavého režimu.
+// Grafy na stránce a funkce, které je postaví znovu po změně světlého a tmavého režimu
+// (a jazyka: popisky i formáty časové osy si graf bere při založení).
 const aktivni = new Set();
 export function prekresliVse() {
   nastavVychozi();
@@ -179,7 +181,7 @@ export class GrafRady {
     // nejmenší a největší hodnota období (u průměrů z jemnějších dat) jen v bublině, ne v grafu
     const mereni = rada.body.map((b) => ({ x: ms(b.cas), y: b.hodnota, overeno: b.overeno, min: b.min, max: b.max }));
     datasety.push({
-      id: "mereni", label: NAZEV_MERENI[velicina] ?? "Měření", data: mereni,
+      id: "mereni", label: velicina ? f.nazevVeliciny(velicina) : t("Měření", "Measurement"), data: mereni,
       borderColor: barva("--md-sys-color-primary"), backgroundColor: barva("--md-sys-color-primary"),
       borderWidth: 2, pointRadius: mereni.length === 1 ? 3 : 0, pointHoverRadius: 4,
       spanGaps: MEZERA[rada.krok], order: 1,
@@ -190,7 +192,7 @@ export class GrafRady {
     }
     if (volby.starsi && behy?.length) {
       behy.forEach((beh, i) => datasety.push({
-        id: `beh-${i}`, label: `Předpověď z ${f.denACas(beh.pocatek)}`,
+        id: `beh-${i}`, label: t(`Předpověď z ${f.denACas(beh.pocatek)}`, `Forecast from ${f.denACas(beh.pocatek)}`),
         data: beh.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
         borderColor: barva("--md-sys-color-tertiary", 0.28), borderWidth: 1.25, pointRadius: 0,
         pointHoverRadius: 0, spanGaps: MEZERA.hodina, order: 4,
@@ -198,7 +200,7 @@ export class GrafRady {
     }
     if (volby.predpoved && predpoved?.body?.length) {
       datasety.push({
-        id: "predpoved", label: "Předpověď ČHMÚ", data: predpoved.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
+        id: "predpoved", label: t("Předpověď ČHMÚ", "CHMI forecast"), data: predpoved.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
         borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
         borderWidth: 2.25, borderDash: [7, 4], pointRadius: 0, pointHoverRadius: 4,
         spanGaps: MEZERA.hodina, order: 2,
@@ -274,28 +276,31 @@ export class GrafRady {
                 { x: Math.min(dalsi.getTime() - 1, konec.getTime()), y: hodnota });
       d.setMonth(d.getMonth() + 1);
     }
-    return [{ id: "normal-prumer", label: "Dlouhodobý průměr měsíce", data: body, borderWidth: 1.75,
+    return [{ id: "normal-prumer", label: t("Dlouhodobý průměr měsíce", "Long-term monthly mean"), data: body, borderWidth: 1.75,
               borderColor: barva("--md-sys-color-secondary"), borderDash: [3, 3], fill: false, pointRadius: 0,
               pointHoverRadius: 0, spanGaps: true, order: 6 }];
   }
 }
 
-const NAZEV_MERENI = { H: "Vodní stav", Q: "Průtok", T: "Teplota vody" };
 const V_BUBLINE = new Set(["mereni", "predpoved", "normal-prumer"]);   // starší běhy by bublinu zahltily
-const PRUMER = { hodina: ["Hodinový průměr", "Během hodiny"], den: ["Denní průměr", "Během dne"],
-                 mesic: ["Měsíční průměr", "Během měsíce"] };
+const prumer = (krok) => ({
+  hodina: [t("Hodinový průměr", "Hourly mean"), t("Během hodiny", "Within the hour")],
+  den: [t("Denní průměr", "Daily mean"), t("Během dne", "Within the day")],
+  mesic: [t("Měsíční průměr", "Monthly mean"), t("Během měsíce", "Within the month")],
+})[krok];
 
 function popisBubliny(polozka, velicina, jednotka, krok) {
   const bod = polozka.raw;
   const hodnota = `${f.cislo(bod.y, velicina)} ${jednotka}`;
   if (polozka.dataset.id !== "mereni") return `${polozka.dataset.label}: ${hodnota}`;
-  const zdroj = bod.overeno ? "ověřená data" : "provozní data";
-  if (!PRUMER[krok]) return `${polozka.dataset.label}: ${hodnota} (${zdroj})`;
-  const [nazev, behem] = PRUMER[krok];
+  const zdroj = bod.overeno ? t("ověřená data", "verified data") : t("provozní data", "operational data");
+  if (!prumer(krok)) return `${polozka.dataset.label}: ${hodnota} (${zdroj})`;
+  const [nazev, behem] = prumer(krok);
   const radky = [`${nazev}: ${hodnota} (${zdroj})`];
   // jen u průměrů z jemnějších dat; ověřené průměry ČHMÚ nejmenší a největší hodnotu nemají
   if (bod.min !== null && bod.max !== null && bod.min !== bod.max) {
-    radky.push(`${behem} od ${f.cislo(bod.min, velicina)} do ${f.cislo(bod.max, velicina)} ${jednotka}`);
+    const od = f.cislo(bod.min, velicina), doHodnota = f.cislo(bod.max, velicina);
+    radky.push(t(`${behem} od ${od} do ${doHodnota} ${jednotka}`, `${behem} from ${od} to ${doHodnota} ${jednotka}`));
   }
   return radky;
 }
@@ -310,10 +315,10 @@ export function caryLimitu(limity, velicina) {
     cary.push({ hodnota, popis: `${popis} ${f.cislo(hodnota, velicina)}`, barva: barva(promenna),
                 barvaTextu: barva(textPromenna), pozadi, carkovane });
   };
-  pridej(limity.sucho, "sucho", "--stav-sucho", true);
-  pridej(limity.spa1, "1. SPA", "--stav-spa1", false, "--md-sys-color-on-surface");
-  pridej(limity.spa2, "2. SPA", "--stav-spa2", false, "--md-sys-color-on-surface");
-  pridej(limity.spa3, "3. SPA", "--stav-spa3");
+  pridej(limity.sucho, t("sucho", "drought"), "--stav-sucho", true);
+  pridej(limity.spa1, t("1. SPA", "Level 1"), "--stav-spa1", false, "--md-sys-color-on-surface");
+  pridej(limity.spa2, t("2. SPA", "Level 2"), "--stav-spa2", false, "--md-sys-color-on-surface");
+  pridej(limity.spa3, t("3. SPA", "Level 3"), "--stav-spa3");
   pridej(limity.q50, "Q50", "--stav-extremni", true);
   return cary;
 }
@@ -344,12 +349,13 @@ export function grafKrivky(canvas, krivka, aktualni, limityH) {
   return new JednoduchyGraf(canvas, () => {
     const body = krivka.body.filter((b) => b.q !== null).map((b) => ({ x: b.q, y: b.h }));
     const datasety = [{
-      id: "krivka", label: `Křivka č. ${krivka.cislo}`, data: body, borderColor: barva("--md-sys-color-primary"),
+      id: "krivka", label: t(`Křivka č. ${krivka.cislo}`, `Curve No. ${krivka.cislo}`), data: body,
+      borderColor: barva("--md-sys-color-primary"),
       borderWidth: 2, pointRadius: 0, pointHoverRadius: 3,
     }];
     if (aktualni?.H !== null && aktualni?.H !== undefined && aktualni?.Q !== null && aktualni?.Q !== undefined) {
       datasety.push({
-        id: "ted", label: "Teď", data: [{ x: aktualni.Q, y: aktualni.H }], pointRadius: 6, pointHoverRadius: 7,
+        id: "ted", label: t("Teď", "Now"), data: [{ x: aktualni.Q, y: aktualni.H }], pointRadius: 6, pointHoverRadius: 7,
         backgroundColor: barva("--md-sys-color-tertiary"), borderColor: barva("--md-sys-color-surface"), borderWidth: 2,
         showLine: false,
       });
@@ -388,10 +394,10 @@ export function grafPresnosti(canvas, presnost) {
     return {
       type: "line",
       data: { datasets: [
-        { id: "chmu", label: "Předpověď ČHMÚ", data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
+        { id: "chmu", label: t("Předpověď ČHMÚ", "CHMI forecast"), data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
           borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
           borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 },
-        { id: "setrvalost", label: "Bez předpovědi", data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
+        { id: "setrvalost", label: t("Bez předpovědi", "No forecast"), data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
           borderColor: barva("--md-sys-color-outline"), backgroundColor: barva("--md-sys-color-outline"),
           borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4 },
       ] },
@@ -399,14 +405,15 @@ export function grafPresnosti(canvas, presnost) {
         parsing: false,
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { type: "linear", title: { display: true, text: "na kolik hodin dopředu" }, ticks: { stepSize: 12 } },
-          y: { beginAtZero: true, title: { display: true, text: `průměrná odchylka [${jednotka}]` },
+          x: { type: "linear", title: { display: true, text: t("na kolik hodin dopředu", "hours ahead") },
+               ticks: { stepSize: 12 } },
+          y: { beginAtZero: true, title: { display: true, text: t(`průměrná odchylka [${jednotka}]`, `mean error [${jednotka}]`) },
                ticks: { callback: (h) => f.cislo(h, presnost.velicina) } },
         },
         plugins: {
           tooltip: { callbacks: {
-            title: (p) => `${nazevPredstihu(p[0].parsed.x)} (${f.pocetSlovem(body[p[0].dataIndex]?.dvojic ?? 0,
-                                                                                "porovnání", "porovnání", "porovnání")})`,
+            title: (p) => `${nazevPredstihu(p[0].parsed.x)} (${f.pocet(body[p[0].dataIndex]?.dvojic ?? 0,
+              ["porovnání", "porovnání", "porovnání"], ["comparison", "comparisons"])})`,
             label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, presnost.velicina)} ${jednotka}`,
           } },
         },
@@ -416,13 +423,17 @@ export function grafPresnosti(canvas, presnost) {
 }
 
 export function nazevPredstihu(hodin) {
-  if (hodin === 0) return "Začátek předpovědi";            // první hodnota běhu, čas vydání
-  return `Na ${f.pocetSlovem(hodin, "hodinu", "hodiny", "hodin")} dopředu`;
+  if (hodin === 0) return t("Začátek předpovědi", "Start of the forecast");     // první hodnota běhu, čas vydání
+  const kolik = f.pocet(hodin, ["hodinu", "hodiny", "hodin"], ["hour", "hours"]);
+  return t(`Na ${kolik} dopředu`, `${kolik} ahead`);
 }
 
 // Celé názvy měsíců v 1. pádě do bubliny (zkratky na ose dává Intl prohlížeče).
 export const MESICE = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září",
                        "říjen", "listopad", "prosinec"];
+export const MESICE_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                          "October", "November", "December"];
+const nazevMesice = (mesic) => t(MESICE, MESICE_EN)[mesic - 1];
 
 // Dlouhodobé měsíční průtoky: průměr jako sloupce, nejmenší denní průtok jako vodorovná
 // značka, největší jen v bublině (sloupec do 1 830 m³/s by ostatní zmáčkl k nule).
@@ -437,9 +448,11 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
       data: {
         labels: nazvy,
         datasets: [
-          { label: "Průměrný denní průtok", data: mesicni.map((m) => m.prumer), backgroundColor: zvyrazneni,
+          { label: t("Průměrný denní průtok", "Mean daily discharge"), data: mesicni.map((m) => m.prumer),
+            backgroundColor: zvyrazneni,
             borderRadius: 6, order: 2 },
-          { type: "line", label: "Nejmenší denní průtok", data: mesicni.map((m) => m.min), showLine: false,
+          { type: "line", label: t("Nejmenší denní průtok", "Lowest daily discharge"), data: mesicni.map((m) => m.min),
+            showLine: false,
             pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"), order: 1 },
         ],
       },
@@ -450,9 +463,9 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
           y: { beginAtZero: true, title: { display: true, text: "m³/s" }, ticks: { callback: (h) => f.cislo(h, "Q") } },
         },
         plugins: { tooltip: { callbacks: {
-          title: (p) => (p.length ? MESICE[mesicni[p[0].dataIndex].mesic - 1] : ""),
+          title: (p) => (p.length ? nazevMesice(mesicni[p[0].dataIndex].mesic) : ""),
           label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, "Q")} m³/s`,
-          afterBody: (p) => `Největší denní průtok: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
+          afterBody: (p) => `${t("Největší denní průtok", "Highest daily discharge")}: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
         } } },
       },
     };

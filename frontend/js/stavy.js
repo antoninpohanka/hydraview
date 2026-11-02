@@ -1,32 +1,41 @@
 // Stavy stanic a tendence: barvy, pořadí a značky. Stav určuje server (backend/dotazy.py,
-// urci_stav), tady je jen to, jak ho ukázat. Názvy přicházejí z /api/info.
+// urci_stav), tady je jen to, jak ho ukázat. České názvy přicházejí z /api/info, anglické
+// jsou tady. Oficiální anglické názvy stupňů povodňové aktivity ČHMÚ neuvádí, proto popisně:
+// „Flood level 1 – watch“ (bdělost), „2 – alert“ (pohotovost), „3 – danger“ (ohrožení).
+
+import { t } from "./jazyk.js";
+
+// nazev: vlastnost, která při každém čtení vrátí název v jazyce stránky
+function polozka(cs, en, ostatni) {
+  return { cs, en, ...ostatni, get nazev() { return t(this.cs, this.en); } };
+}
 
 export const STAVY = {
-  extremni: { nazev: "3. SPA – extrémní povodeň", znak: "!", barva: "--stav-extremni" },
-  spa3: { nazev: "3. SPA – ohrožení", znak: "3", barva: "--stav-spa3" },
-  spa2: { nazev: "2. SPA – pohotovost", znak: "2", barva: "--stav-spa2" },
-  spa1: { nazev: "1. SPA – bdělost", znak: "1", barva: "--stav-spa1" },
-  sucho: { nazev: "Sucho", znak: "", barva: "--stav-sucho" },
-  normalni: { nazev: "Normální stav", znak: "", barva: "--stav-normalni" },
-  bez_limitu: { nazev: "Limity neuvedeny", znak: "", barva: "--stav-bez-limitu" },
-  bez_dat: { nazev: "Bez aktuálních dat", znak: "", barva: "--stav-bez-dat" },
+  extremni: polozka("3. SPA – extrémní povodeň", "Flood level 3 – extreme flood", { znak: "!", barva: "--stav-extremni" }),
+  spa3: polozka("3. SPA – ohrožení", "Flood level 3 – danger", { znak: "3", barva: "--stav-spa3" }),
+  spa2: polozka("2. SPA – pohotovost", "Flood level 2 – alert", { znak: "2", barva: "--stav-spa2" }),
+  spa1: polozka("1. SPA – bdělost", "Flood level 1 – watch", { znak: "1", barva: "--stav-spa1" }),
+  sucho: polozka("Sucho", "Drought", { znak: "", barva: "--stav-sucho" }),
+  normalni: polozka("Normální stav", "Normal", { znak: "", barva: "--stav-normalni" }),
+  bez_limitu: polozka("Limity neuvedeny", "No limits given", { znak: "", barva: "--stav-bez-limitu" }),
+  bez_dat: polozka("Bez aktuálních dat", "No current data", { znak: "", barva: "--stav-bez-dat" }),
 };
 
 // Od nejvážnějšího; podle toho se řadí seznam a legenda.
 export const PORADI = Object.keys(STAVY);
 
 export const TENDENCE = {
-  rychle_stoupajici: { nazev: "rychle stoupající", ikona: "rychle_stoupa" },
-  stoupajici: { nazev: "stoupající", ikona: "stoupa" },
-  setrvaly: { nazev: "setrvalý stav", ikona: "setrvaly" },
-  klesajici: { nazev: "klesající", ikona: "klesa" },
-  rychle_klesajici: { nazev: "rychle klesající", ikona: "rychle_klesa" },
+  rychle_stoupajici: polozka("rychle stoupající", "rising fast", { ikona: "rychle_stoupa" }),
+  stoupajici: polozka("stoupající", "rising", { ikona: "stoupa" }),
+  setrvaly: polozka("setrvalý stav", "steady", { ikona: "setrvaly" }),
+  klesajici: polozka("klesající", "falling", { ikona: "klesa" }),
+  rychle_klesajici: polozka("rychle klesající", "falling fast", { ikona: "rychle_klesa" }),
 };
 
-// Názvy ze serveru mají přednost (jedno místo pravdy), tady jsou jen pro případ, že /api/info chybí.
+// České názvy ze serveru mají přednost (jedno místo pravdy), tady jsou jen pro případ, že /api/info chybí.
 export function prevezmiNazvy(info) {
-  for (const { kod, nazev } of info?.stavy ?? []) if (STAVY[kod]) STAVY[kod].nazev = nazev;
-  for (const { kod, nazev } of info?.tendence ?? []) if (TENDENCE[kod]) TENDENCE[kod].nazev = nazev;
+  for (const { kod, nazev } of info?.stavy ?? []) if (STAVY[kod]) STAVY[kod].cs = nazev;
+  for (const { kod, nazev } of info?.tendence ?? []) if (TENDENCE[kod]) TENDENCE[kod].cs = nazev;
 }
 
 export function stav(kod) {

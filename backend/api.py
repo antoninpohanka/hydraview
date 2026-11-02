@@ -189,11 +189,13 @@ def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
                 velicina: ParametrVelicina = "H", od: ParametrOd = None, do: ParametrDo = None,
                 krok: ParametrKrok = "auto",
                 format_souboru: Annotated[Literal["csv", "xlsx"], Query(
-                    alias="format", description="csv = čárka a desetinná tečka, UTF-8; xlsx = Excel")] = "csv"):
+                    alias="format", description="csv = čárka a desetinná tečka, UTF-8; xlsx = Excel")] = "csv",
+                jazyk: Annotated[Literal["cs", "en"], Query(
+                    description="jazyk záhlaví a listu s informacemi (stránka posílá svůj)")] = "cs"):
     s = _stanice_nebo_404(spojeni, stanice_id)
     try:
         uloha = _proces_exportu().submit(export.vytvor, request.app.state.databaze, s, velicina, od, do,
-                                         krok, format_souboru, MAX_RADKU_EXPORTU)
+                                         krok, format_souboru, MAX_RADKU_EXPORTU, jazyk)
         obsah, typ, jmeno = uloha.result()      # vlákno čeká, procesor pracuje v druhém procesu
     except BrokenProcessPool:
         _zrus_proces_exportu()

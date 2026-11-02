@@ -1,10 +1,23 @@
 // Dotazy na API platformy (backend/api.py). Adresy jsou relativní, stránka i API běží
 // na stejném serveru (python -m backend.api). Popis adres: navod-api.md a /docs.
 
+import { t } from "./jazyk.js";
+
+// Text chyby se skládá až při čtení (message), takže je vždy v aktuálním jazyce stránky.
+// Popisy chyb posílá server česky; anglicky je jen obecná věta s kódem odpovědi.
 export class ChybaApi extends Error {
-  constructor(zprava, kod) {
-    super(zprava);
+  constructor(kod, detail = null) {
+    super();                           // bez textu: message je vlastnost níž
     this.kod = kod;                    // stavový kód HTTP, 0 = server neodpověděl
+    this.detail = detail;              // popis chyby ze serveru, pokud nějaký poslal
+  }
+
+  get message() {
+    if (this.kod === 0) {
+      return t("Server neodpovídá. Běží API? (python -m backend.api)",
+               "The server is not responding. Is the API running? (python -m backend.api)");
+    }
+    return t(this.detail ?? `Server odpověděl chybou ${this.kod}.`, `The server returned an error (HTTP ${this.kod}).`);
   }
 }
 
@@ -23,13 +36,12 @@ async function nacti(cesta, parametry, signal) {
     odpoved = await fetch(adresa(cesta, parametry), { signal });
   } catch (chyba) {
     if (chyba.name === "AbortError") throw chyba;
-    throw new ChybaApi("Server neodpovídá. Běží API? (python -m backend.api)", 0);
+    throw new ChybaApi(0);
   }
   if (!odpoved.ok) {
     let detail = null;
     try { detail = (await odpoved.json()).detail; } catch { /* odpověď není JSON */ }
-    throw new ChybaApi(typeof detail === "string" ? detail : `Server odpověděl chybou ${odpoved.status}.`,
-                       odpoved.status);
+    throw new ChybaApi(odpoved.status, typeof detail === "string" ? detail : null);
   }
   return odpoved.json();
 }

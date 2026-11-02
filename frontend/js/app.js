@@ -1,15 +1,20 @@
 // Lepidlo stránky: načte data, propojí mapu, seznam a detail, drží vybranou stanici
 // v adrese (#/stanice/294000?velicina=Q&obdobi=30d), takže jde poslat odkaz a funguje
-// tlačítko Zpět, přepíná světlý a tmavý režim a jednou za pět minut obnoví data.
+// tlačítko Zpět, přepíná jazyk (čeština, angličtina) a světlý a tmavý režim a jednou
+// za pět minut obnoví data.
 
 import { api } from "./api.js";
 import { Detail, OBDOBI, VYCHOZI } from "./detail.js";
 import * as f from "./format.js";
 import { prekresliVse } from "./graf.js";
 import { ikona } from "./ikony.js";
+import { jazyk, nastavJazyk, priZmeneJazyka, t, vychoziJazyk } from "./jazyk.js";
 import { Mapa } from "./mapa.js";
 import { Seznam } from "./seznam.js";
 import { prevezmiNazvy } from "./stavy.js";
+
+// Jazyk jako první: mapa, seznam a detail ho potřebují už při založení.
+nastavJazyk(vychoziJazyk());
 
 const OBNOVA_DAT = 5 * 60e3;                 // ms; nová data přicházejí jednou za hodinu, víc není třeba
 const UZKY = window.matchMedia("(max-width: 839px)");
@@ -21,12 +26,13 @@ const prvky = {
   hledani: document.querySelector("#hledani"),
   smazat: document.querySelector("#smazat-hledani"),
   motiv: document.querySelector("#motiv"),
+  jazyk: document.querySelector("#jazyk"),
   prepinac: document.querySelector("#prepni-panel"),
   prubeh: document.querySelector(".lista .prubeh"),
   snackbar: document.querySelector(".snackbar"),
 };
 
-const stav = { info: null, prvky: [], posledniObnova: 0, vybrana: null };
+const stav = { info: null, prvky: [], posledniObnova: 0, vybrana: null, chybaStartu: null };
 
 // --- Snackbar ---------------------------------------------------------------------
 
@@ -42,9 +48,9 @@ prvky.snackbar.querySelector("button").addEventListener("click", () => prvky.sna
 // --- Světlý a tmavý režim -----------------------------------------------------------
 
 const MOTIVY = [
-  { kod: null, ikona: "automaticky", popis: "Režim podle systému" },
-  { kod: "svetly", ikona: "svetly", popis: "Světlý režim" },
-  { kod: "tmavy", ikona: "tmavy", popis: "Tmavý režim" },
+  { kod: null, ikona: "automaticky", cs: "Režim podle systému", en: "Theme follows the system" },
+  { kod: "svetly", ikona: "svetly", cs: "Světlý režim", en: "Light theme" },
+  { kod: "tmavy", ikona: "tmavy", cs: "Tmavý režim", en: "Dark theme" },
 ];
 
 function nactiMotiv() {
@@ -57,11 +63,17 @@ function nastavMotiv(kod, ulozit = true) {
   if (ulozit) {
     try { kod ? localStorage.setItem("motiv", kod) : localStorage.removeItem("motiv"); } catch { /* nevadí */ }
   }
-  const motiv = MOTIVY.find((m) => m.kod === kod) ?? MOTIVY[0];
-  prvky.motiv.innerHTML = ikona(motiv.ikona, motiv.popis);
-  prvky.motiv.title = `${motiv.popis} (klikni pro změnu)`;
+  popisMotivu();
   prekresliVse();
   mapa?.prebarvi();
+}
+
+// Ikona a popisek tlačítka podle zvoleného režimu a jazyka
+function popisMotivu() {
+  const motiv = MOTIVY.find((m) => m.kod === (document.documentElement.dataset.motiv ?? null)) ?? MOTIVY[0];
+  const popis = t(motiv.cs, motiv.en);
+  prvky.motiv.innerHTML = ikona(motiv.ikona, popis);
+  prvky.motiv.title = `${popis} (${t("klikni pro změnu", "click to change")})`;
 }
 
 prvky.motiv.addEventListener("click", () => {
@@ -71,6 +83,27 @@ prvky.motiv.addEventListener("click", () => {
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   if (!document.documentElement.dataset.motiv) { prekresliVse(); mapa?.prebarvi(); }
 });
+
+// --- Jazyk ------------------------------------------------------------------------------
+
+// Přepnutí bez obnovení stránky: co je na stránce napsané, se vypíše znovu (priZmeneJazyka níž).
+prvky.jazyk.addEventListener("click", (u) => {
+  const tlacitko = u.target.closest("button[data-volba-jazyka]");
+  if (!tlacitko || tlacitko.dataset.volbaJazyka === jazyk()) return;
+  nastavJazyk(tlacitko.dataset.volbaJazyka, { ulozit: true });
+  // odkaz s ?lang= by jinak po obnovení stránky vrátil původní jazyk
+  const adresa = new URL(location.href);
+  if (adresa.searchParams.has("lang")) {
+    adresa.searchParams.set("lang", jazyk());
+    history.replaceState(null, "", adresa);
+  }
+});
+
+function popisJazyka() {
+  for (const tlacitko of prvky.jazyk.querySelectorAll("button[data-volba-jazyka]")) {
+    tlacitko.setAttribute("aria-pressed", String(tlacitko.dataset.volbaJazyka === jazyk()));
+  }
+}
 
 // --- Spodní list na telefonu ------------------------------------------------------------
 
@@ -131,7 +164,8 @@ function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
   plocha.classList.toggle("bez-animace", !animovat);
   plocha.classList.toggle("panel-schovany", !otevreny);
   prvky.panel.inert = !otevreny && !UZKY.matches;      // schovaný panel nejde ovládat ani klávesnicí
-  const popis = otevreny ? "Schovat panel se stanicemi" : "Zobrazit panel se stanicemi";
+  const popis = otevreny ? t("Schovat panel se stanicemi", "Hide the station panel")
+                         : t("Zobrazit panel se stanicemi", "Show the station panel");
   prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", popis);
   prvky.prepinac.title = popis;
   prvky.prepinac.setAttribute("aria-expanded", String(otevreny));
@@ -230,7 +264,7 @@ async function podleAdresy() {
     if (!panelOtevreny) nastavPanel(true);  // detail je v panelu (stanice vybraná na mapě)
     mapa.priblizNa(id);
   }
-  document.title = `${prvek?.properties.nazev ?? oznaceni} – Hydrologická data povodí Odry`;
+  nastavTitulek(prvek?.properties.nazev ?? oznaceni);
   await detail.otevri(id, nastaveni);
 }
 
@@ -243,7 +277,12 @@ function zobrazSeznam() {
   seznam.vyber(null);
   mapa.zvyrazni(null);
   if (UZKY.matches && poloha === "vysoko") nastavPolohu("pulka");
-  document.title = "Hydrologická data povodí Odry";
+  nastavTitulek(null);
+}
+
+function nastavTitulek(stanice) {
+  const nazev = t("Hydrologická data povodí Odry", "Odra Basin Hydrological Data");
+  document.title = stanice ? `${stanice} – ${nazev}` : nazev;
 }
 
 window.addEventListener("hashchange", podleAdresy);
@@ -309,7 +348,8 @@ async function obnovData() {
     }
     await detail.obnov();
   } catch {
-    zprava("Data se nepodařilo obnovit. Zkusím to znovu za pět minut.");
+    zprava(t("Data se nepodařilo obnovit. Zkusím to znovu za pět minut.",
+             "The data could not be refreshed. I will try again in five minutes."));
   } finally {
     prvky.prubeh.classList.remove("aktivni");
   }
@@ -320,19 +360,21 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function chybaPriStartu(chyba) {
+  stav.chybaStartu = chyba;                  // po změně jazyka se karta vypíše znovu
   const obal = document.querySelector(".chyba-cela");
   const souborem = location.protocol === "file:";
   obal.innerHTML = `
     <div class="karta zvyraznena">
-      <div class="karta-hlava">${ikona("chyba")}<h3>Data teď nejde načíst</h3></div>
-      <p>${souborem ? "Stránka je otevřená jako soubor z disku. Spusť API a otevři ji přes něj:"
+      <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data teď nejde načíst", "The data cannot be loaded right now")}</h3></div>
+      <p>${souborem ? t("Stránka je otevřená jako soubor z disku. Spusť API a otevři ji přes něj:",
+                        "The page is open as a file from the disk. Start the API and open the page through it:")
                     : f.bezpecne(chyba.message)}</p>
-      <p>Ve složce projektu (s aktivním <code>.venv</code>): <code>python -m backend.api</code>,
-         pak v prohlížeči <code>http://127.0.0.1:8000</code>.</p>
-      <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">Zkusit znovu</button></div>
+      <p>${t("Ve složce projektu (s aktivním", "In the project folder (with")} <code>.venv</code>${t("):", " activated):")}
+         <code>python -m backend.api</code>, ${t("pak v prohlížeči", "then in the browser")} <code>http://127.0.0.1:8000</code>.</p>
+      <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">${t("Zkusit znovu", "Try again")}</button></div>
     </div>`;
   obal.classList.remove("skryte");
-  obal.querySelector("button").addEventListener("click", () => { obal.classList.add("skryte"); start(); });
+  obal.querySelector("button").addEventListener("click", () => { obal.classList.add("skryte"); stav.chybaStartu = null; start(); });
 }
 
 async function start() {
@@ -351,6 +393,19 @@ async function start() {
 
 document.querySelector(".znak").addEventListener("click", () => { if (!panelOtevreny) nastavPanel(true); });
 
+// Po změně jazyka: lišta, panel, seznam, mapa a otevřený detail (grafy se založí znovu)
+priZmeneJazyka(() => {
+  popisJazyka();
+  popisMotivu();
+  nastavPanel(panelOtevreny, { ulozit: false, animovat: false });
+  seznam.preloz();
+  mapa.preloz();
+  nastavTitulek(stav.vybrana ? stav.prvky.find((p) => p.id === stav.vybrana)?.properties.nazev ?? stav.vybrana : null);
+  if (stav.chybaStartu) chybaPriStartu(stav.chybaStartu);
+  detail.preloz();
+});
+
+popisJazyka();
 nastavMotiv(nactiMotiv(), false);
 nastavPolohu(poloha);
 nastavPanel(nactiPanel(), { ulozit: false, animovat: false });

@@ -1,11 +1,14 @@
 // Testy funkcí frontendu, které nepotřebují server: časová osa a osa y grafu, zápis čísel
-// a časů, dny překročení průtoku. Spuštění: v prohlížeči stránka /testy.html (při běžícím API).
-// Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném se přeskočí.
+// a časů, dny překročení průtoku, angličtina. Spuštění: v prohlížeči stránka /testy.html
+// (při běžícím API). Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném
+// se přeskočí.
 
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { dnyPrekroceni, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
-import { MESICE, nazevPredstihu, okrajOsy } from "./graf.js";
+import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy } from "./graf.js";
+import { nastavJazyk, prelozStranku } from "./jazyk.js";
+import { STAVY, TENDENCE } from "./stavy.js";
 
 const vysledky = [];
 function test(nazev, telo) {
@@ -142,6 +145,74 @@ test("celé názvy měsíců a předstih předpovědi slovy", () => {
 test("název stavu uprostřed věty: zkratka SPA zůstane velkými", () => {
   rovno(prvniMalym("2. SPA – pohotovost"), "2. SPA – pohotovost");
   rovno(prvniMalym("Normální stav"), "normální stav");
+});
+
+// --- angličtina --------------------------------------------------------------------------
+
+// Test v angličtině; jazyk se vrátí na češtinu, i když test neprojde.
+function anglicky(nazev, telo) {
+  test(nazev, () => {
+    nastavJazyk("en");
+    try { telo(); } finally { nastavJazyk("cs"); }
+  });
+}
+
+anglicky("anglicky: čísla s desetinnou tečkou a čárkou mezi tisíci", () => {
+  rovno(f.cislo(1520, "Q"), "1,520");
+  rovno(f.cislo(9.0412, "Q"), "9.04");
+  rovno(f.cislo(145.25, "H"), "145.3");
+  rovno(f.znamenko(-2.5, "H"), "−2.5");
+});
+
+anglicky("anglicky: datum se zkratkou měsíce", () => {
+  rovno(f.datum("2025-07-28"), "28 Jul 2025");
+  if (!praha) return;
+  rovno(formatCasu(cas("2026-10-18T12:00:00Z"), "day"), "18 Oct");
+  rovno(formatCasu(cas("2026-10-18T12:00:00Z"), "hour"), "14:00");
+});
+
+anglicky("anglicky: tvar podle počtu, předstih, dny překročení", () => {
+  rovno(f.pocet(1, ["stanice", "stanice", "stanic"], ["station", "stations"]), "1 station");
+  rovno(f.pocet(83, ["stanice", "stanice", "stanic"], ["station", "stations"]), "83 stations");
+  rovno(nazevPredstihu(0), "Start of the forecast");
+  rovno(nazevPredstihu(1), "1 hour ahead");
+  rovno(nazevPredstihu(24), "24 hours ahead");
+  rovno(dnyPrekroceni(26.8, BOHUMIN), "about 180 days a year");
+  rovno(dnyPrekroceni(100, BOHUMIN), "less than 30 days a year");
+});
+
+anglicky("anglicky: stavy, tendence, veličiny, povodí, limity v grafu", () => {
+  rovno(STAVY.spa2.nazev, "Flood level 2 – alert");
+  rovno(TENDENCE.setrvaly.nazev, "steady");
+  rovno(f.nazevVeliciny("Q"), "Discharge");
+  rovno(f.nazevPovodi("2-01", "Odra po Opavu"), "Odra down to the Opava");
+  rovno(f.nazevUkazatele("HD", "Průměrné denní vodní stavy"), "Daily mean water levels");
+  rovno(f.nazevUkazatele("XY", "Neznámý ukazatel"), "Neznámý ukazatel");     // neznámý zůstane česky
+  rovno(caryLimitu({ spa1: 400, sucho: null }, "H").map((c) => c.popis), ["Level 1 400"]);
+  rovno(MESICE_EN[6], "July");
+});
+
+test("česky po přepnutí zpátky: názvy ze serveru a české tvary", () => {
+  nastavJazyk("en");
+  nastavJazyk("cs");
+  rovno(STAVY.spa2.nazev, "2. SPA – pohotovost");
+  rovno(f.cislo(1520, "Q"), "1\u00a0520");
+  rovno(f.pocet(5, ["stanice", "stanice", "stanic"], ["station", "stations"]), "5 stanic");
+  rovno(document.documentElement.lang, "cs");
+});
+
+test("statické texty stránky: data-en a data-en-<atribut>", () => {
+  const obal = document.createElement("div");
+  obal.innerHTML = '<span data-en="Close">Zavřít</span><input placeholder="Hledat" data-en-placeholder="Search">';
+  nastavJazyk("en");
+  try {
+    prelozStranku(obal);
+    rovno([obal.firstChild.textContent, obal.lastChild.placeholder], ["Close", "Search"]);
+  } finally {
+    nastavJazyk("cs");
+  }
+  prelozStranku(obal);
+  rovno([obal.firstChild.textContent, obal.lastChild.placeholder], ["Zavřít", "Hledat"]);
 });
 
 // --- výsledek ---------------------------------------------------------------------------
