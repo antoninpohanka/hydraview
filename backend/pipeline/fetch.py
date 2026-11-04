@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 
-ADRESA = "https://opendata.chmi.cz/hydrology/"   # musí končit lomítkem
+ADRESA = "https://opendata.chmi.cz/hydrology/"
 CASOVY_LIMIT = 60              # s, jak dlouho čekat na odpověď
 POKUSY = 3
 CEKANI_MEZI_POKUSY = (3, 10)   # s, před 2. a před 3. pokusem
@@ -44,7 +44,7 @@ VZOR_CHARAKTERISTIK = re.compile(r"(CHAR_MDQ|CHAR_MONQ|NY|RC)_(0-\d+-\d+-[0-9A-Z
 
 # Řádek výpisu složky:  <a href="meta1.json">meta1.json</a>       06-Feb-2026 11:08      154554
 # VZOR_ODKAZU vezme odkaz a zbytek řádku až po další odkaz, VZOR_CASU v něm najde čas.
-# Měsíce jsou ve výpisu vždy anglicky, proto vlastní tabulka a ne strptime (to by záviselo na jazyce systému).
+# Měsíce jsou ve výpisu vždy anglicky
 VZOR_ODKAZU = re.compile(r'<a\s+href="([^"]+)"[^>]*>[^<]*</a>((?:(?!<a\s)[^\n])*)', re.IGNORECASE)
 VZOR_CASU = re.compile(r"(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})", re.ASCII)
 MESICE = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
@@ -88,7 +88,6 @@ def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = N
 
     cas = posledni_zmena or cas_na_serveru
     if existuje and _stejny_obsah(cil, data):
-        # server If-Modified-Since nevzal v potaz a poslal totéž
         _nastav_cas(cil, cas)
         return BEZE_ZMENY
 
@@ -151,7 +150,7 @@ def _dotaz(url: str, zmeneno_po: datetime | None = None) -> tuple:
             posledni_chyba = f"server odpověděl {chyba.code} {chyba.reason}"
             cekani = max(cekani, _pockat_podle_serveru(chyba.headers))
         except (OSError, http.client.HTTPException, EOFError, zlib.error) as chyba:
-            # OSError: nedostupný server, vypršený čas, přerušené spojení (URLError je jeho podtřída);
+            # OSError: nedostupný server, vypršel čas, přerušené spojení;
             # HTTPException: odpověď skončila uprostřed; EOFError, zlib.error: rozbitý gzip
             posledni_chyba = _popis(chyba)
         if pokus < POKUSY:

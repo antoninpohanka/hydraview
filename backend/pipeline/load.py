@@ -14,17 +14,6 @@ PRIPONY = (".json", ".csv")  # soubory, které program hledá ve složkách
 # V jakém pořadí se druhy souborů zapisují. Co je v seznamu dřív, jde dřív.
 PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data")
 
-# Příkazy SQL. Obecně:
-#   - :station_id, :tscon_id … jsou místa, kam databáze dosadí hodnoty
-#     ze záznamu podle jmen jeho klíčů. Hodnoty se do příkazu nikdy
-#     nelepí jako text.
-#   - ON CONFLICT ... DO UPDATE: když řádek se stejným klíčem už existuje,
-#     místo chyby se přepíše. "excluded" je řádek, který se nepodařilo
-#     vložit, tedy ten nový.
-#   - WHERE za DO UPDATE: přepiš, jen když je nový řádek ze stejně starého
-#     nebo novějšího souboru. Časy mají stejný tvar, proto je jde
-#     porovnávat jako text.
-
 SQL_UKAZATEL = """
 INSERT INTO indicator (tscon_id, name, unit_id, unit, source_created)
 VALUES (:tscon_id, :name, :unit_id, :unit, :source_created)

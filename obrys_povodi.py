@@ -1,10 +1,3 @@
-# Zjednodušený obrys povodí II. řádu pro mapu na webu (frontend/data/povodi.geojson).
-# Pro výpočet (vymez_povodi.py) se bere přesná vrstva, pro prohlížeč stačí zjednodušená:
-# 3 MB by se načítaly zbytečně dlouho a mapa by se při posunu sekala.
-#
-# Spuštění ze složky projektu, jednou (stačí znovu, až se změní vrstva rozvodnic):
-#   python obrys_povodi.py
-
 import json
 import sys
 from pathlib import Path

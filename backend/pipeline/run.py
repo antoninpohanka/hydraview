@@ -1,7 +1,8 @@
 # Jedno kolo stahování: stáhne ze serveru ČHMÚ, co je nového, a hned to zapíše do databáze.
-# Stahuje fetch.py, čte parse.py, zapisuje load.py; tady se jen rozhoduje, co a v jakém pořadí.
+# Stahuje fetch.py, čte parse.py, zapisuje load.py
+# Tady se jen rozhoduje, co a v jakém pořadí.
 #
-# Spuštění (ze složky projektu):
+# Spuštění, složka projektu (.venv):
 #   python -m backend.pipeline.run                 běžné kolo
 #   python -m backend.pipeline.run --historie      navíc sekce historical (denní a měsíční)
 #   python -m backend.pipeline.run --historie --hodinova   i hodinová ověřená data (velká)
@@ -24,7 +25,7 @@
 # Kopie souborů now s každým během předpovědi jdou do raw/now/predpovedi: ranní běh v pracovní
 # den je jen v now, recent ho nemá (nález B6), a databáze musí jít kdykoli postavit znovu ze souborů.
 #
-# Složka dat (u zkoušky data-zkouska):
+# Složka dat:
 #   metadata/meta1-RRRRMMDD.json, meta2-RRRRMMDD.json    denní katalog a číselník
 #   metadata/historical/meta1.json, meta2.json             historická metadata
 #   raw/now/<objID>.json                                   poslední stažený now
