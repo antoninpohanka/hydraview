@@ -58,4 +58,8 @@ export const api = {
   presnost: (id, velicina, signal) => nacti(`${stanice(id)}/presnost`, { velicina }, signal),
   krivka: (id, signal) => nacti(`${stanice(id)}/merna-krivka`, {}, signal),
   exportUrl: (id, parametry) => adresa(`${stanice(id)}/export`, parametry).toString(),
+  // záložky Přehled a Analýza
+  predpovediUzemi: (signal) => nacti("predpovedi", {}, signal),
+  analyza: (id, velicina, signal) => nacti(`${stanice(id)}/analyza`, { velicina }, signal),
+  povodi: (dni, signal) => nacti("analyza/povodi", { dni }, signal),
 };

@@ -5,9 +5,10 @@ Semestrální práce, VUT FEKT, 2026 (Antonín Pohanka; vedoucí Ing. Matěj Iš
 
 Program stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro stanice povodí
 (83 podle vymezení ze 17. 9. 2026; stanici, která v povodí přibude, přidá sám), ukládá je do
-databáze SQLite a ukazuje je na webové stránce: mapa stanic obarvená podle stavu, grafy vodního
-stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé charakteristiky, měrné křivky a export
-do CSV a Excelu.
+databáze SQLite a ukazuje je na webové stránce ve třech záložkách. Mapa: stanice obarvené podle
+stavu, grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé charakteristiky,
+měrné křivky a export do CSV a Excelu. Přehled: stav celého povodí na jedné obrazovce. Analýza:
+dlouhé řady stanice (úplnost, sezónnost, vývoj po letech, povodně a sucha, srovnání stanic).
 
 ```
 opendata.chmi.cz ──▶ stahování (backend/pipeline) ──▶ data/hydro.sqlite ──▶ API (backend/api.py) ──▶ stránka (frontend)
@@ -112,6 +113,9 @@ V prohlížeči pak otevři **http://127.0.0.1:8000/**. Dokumentace API je na
 http://127.0.0.1:8000/docs. Server se ukončí klávesami Ctrl+C. Stahování a stránka můžou běžet
 zároveň.
 
+Stránka je česky; přepínač CZ | EN v liště ji přepne do angličtiny a prohlížeč si volbu
+zapamatuje. Odkaz http://127.0.0.1:8000/?lang=en ji otevře anglicky rovnou, volbu neukládá.
+
 ### 6. Pravidelné stahování
 
 Plánovač úloh je nastavení Windows, ne součást repozitáře; na novém počítači se úloha zakládá
@@ -127,6 +131,7 @@ schtasks /Create /TN "Odra stahovani" /SC HOURLY /ST 00:35 /TR "<cesta k projekt
 backend/
   api.py              webové API (FastAPI) a stránka na jedné adrese
   dotazy.py           čtení z databáze: stanice, stav, řady, předpovědi, charakteristiky
+  analyza.py          analýza dlouhých řad a průtok v povodí proti dlouhodobému průměru
   export.py           export řady do CSV a XLSX
   db.py               databáze: tabulky, převod starší stavby, přehled (python -m backend.db)
   pipeline/

@@ -9,8 +9,18 @@ import { PORADI, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 const kratkyNazevPovodi = (kod) => ({ "2-01": "Odra", "2-02": "Opava", "2-03": t("Ostravice a Olše", "Ostravice and Olše"),
                                      "2-04": "Lužická Nisa" })[kod] ?? kod;
 
-// bez diakritiky a velkých písmen: „cerna“ najde Černou Nisu
-const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+// bez diakritiky a velkých písmen: „cerna“ najde Černou Nisu (používá i naseptavac.js)
+export const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+// Jak dobře stanice odpovídá hledání, menší je lepší: název začíná dotazem, název ho obsahuje,
+// tok, číslo stanice; -1 = vůbec. Dotaz už prošel proHledani. Pořadí návrhů i výsledků na telefonu.
+export function shodaStanice(s, dotaz) {
+  const nazev = proHledani(s.nazev);
+  if (nazev.startsWith(dotaz)) return 0;
+  if (nazev.includes(dotaz)) return 1;
+  if (proHledani(s.tok).includes(dotaz)) return 2;
+  return (s.dbc ?? "").includes(dotaz) ? 3 : -1;
+}
 
 export class Seznam {
   constructor(prvek, { priVyberu, priZmeneFiltru }) {
@@ -24,6 +34,7 @@ export class Seznam {
     this.povodi = new Set();
     this.stavy = new Set();
     this.razeni = "stav";
+    this.podleShody = false;                 // telefon při hledání: nejlepší shoda první (app.js)
     this.#kostra();
     this.seznamPrvek.innerHTML = '<li><div class="kostra" style="height:64px"></div></li>'.repeat(6);   // než přijdou data
 
@@ -101,6 +112,13 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
+  // Na telefonu se při hledání schová řazení (aplikace.css), výsledky jdou podle shody
+  seradPodleShody(ano) {
+    if (this.podleShody === ano) return;
+    this.podleShody = ano;
+    if (this.dotaz) this.#vykresliSeznam();
+  }
+
   vyber(id) {
     this.vybrana = id;
     for (const polozka of this.seznamPrvek.querySelectorAll("[data-id]")) {
@@ -163,6 +181,11 @@ export class Seznam {
       tok: (a, b) => (a.tok ?? "~").localeCompare(b.tok ?? "~", "cs") || a.nazev.localeCompare(b.nazev, "cs"),
     }[this.razeni];
     viditelne.sort(podle);
+    if (this.podleShody && this.dotaz) {
+      // shoda jen v kódu povodí nebo přes hranici názvu a toku (-1) až na konec; sort je stabilní
+      const shoda = (s) => { const k = shodaStanice(s, this.dotaz); return k < 0 ? 9 : k; };
+      viditelne.sort((a, b) => shoda(a) - shoda(b));
+    }
 
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.seznamPrvek.innerHTML = viditelne.length ? viditelne.map((s) => this.#polozka(s)).join("")

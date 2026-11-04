@@ -471,3 +471,192 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
     };
   });
 }
+
+// --- Záložka Analýza ----------------------------------------------------------------------
+
+const ROK_OSA = { ticks: { maxRotation: 0, autoSkipPadding: 12 }, grid: { display: false } };
+const dni = (n) => f.pocet(n, ["den", "dny", "dní"], ["day", "days"]);
+
+// Úplnost dat: kolik dní má každý rok, ověřené a provozní zvlášť (na sobě).
+export function grafUplnosti(canvas, roky) {
+  return new JednoduchyGraf(canvas, () => ({
+    type: "bar",
+    data: {
+      labels: roky.map((r) => String(r.rok)),
+      datasets: [
+        { label: t("ověřená data", "verified data"), data: roky.map((r) => r.overenych),
+          backgroundColor: barva("--md-sys-color-primary"), stack: "dni", barPercentage: 1, categoryPercentage: 0.9 },
+        { label: t("provozní data", "operational data"), data: roky.map((r) => r.dni - r.overenych),
+          backgroundColor: barva("--md-sys-color-tertiary"), stack: "dni", barPercentage: 1, categoryPercentage: 0.9 },
+      ],
+    },
+    options: {
+      scales: {
+        x: { stacked: true, ...ROK_OSA },
+        y: { stacked: true, beginAtZero: true, max: 366, title: { display: true, text: t("dní v roce", "days a year") },
+             ticks: { stepSize: 100 } },
+      },
+      plugins: { tooltip: { mode: "index", intersect: false, callbacks: {
+        label: (p) => `${p.dataset.label}: ${dni(p.parsed.y)}`,
+        footer: (p) => {
+          const r = roky[p[0].dataIndex];
+          return r.probiha ? t(`rok právě běží (${dni(r.dni_v_roce)} od 1. 1.)`, `the year is in progress (${dni(r.dni_v_roce)} since 1 Jan)`)
+                           : t(`z ${dni(r.dni_v_roce)} roku`, `of ${dni(r.dni_v_roce)} in the year`);
+        },
+      } } },
+    },
+  }));
+}
+
+// Rok v měsících: obvyklé rozpětí měsíčních průměrů (pásmo), medián a poslední rok řady.
+export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
+  return new JednoduchyGraf(canvas, () => {
+    const nazvy = mesice.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
+    const pasmoNazev = pasmo === "p10_p90" ? t("obvyklé rozpětí (8 z 10 let)", "usual range (8 years out of 10)")
+                                          : t("rozpětí ostatních let", "range of the other years");
+    return {
+      type: "line",
+      data: {
+        labels: nazvy,
+        datasets: [
+          { id: "dolni", label: pasmoNazev, data: mesice.map((m) => m.dolni), borderWidth: 0, pointRadius: 0,
+            pointHoverRadius: 0, fill: false },
+          { id: "horni", label: pasmoNazev, data: mesice.map((m) => m.horni), borderWidth: 0, pointRadius: 0,
+            pointHoverRadius: 0, fill: "-1", backgroundColor: barva("--md-sys-color-primary", 0.16) },
+          { id: "median", label: t("medián (obvyklá hodnota)", "median (typical value)"), data: mesice.map((m) => m.median),
+            borderColor: barva("--md-sys-color-outline"), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+          { id: "letos", label: String(rok), data: mesice.map((m) => m.letos), borderColor: barva("--md-sys-color-primary"),
+            backgroundColor: barva("--md-sys-color-primary"), borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 5,
+            spanGaps: false },
+        ],
+      },
+      options: {
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
+          y: { beginAtZero: velicina === "Q", title: { display: true, text: jednotka },
+               ticks: { callback: (h) => f.cislo(h, velicina) } },
+        },
+        plugins: { tooltip: {
+          filter: (p) => p.dataset.id === "median" || p.dataset.id === "letos",
+          callbacks: {
+            title: (p) => (p.length ? nazevMesice(mesice[p[0].dataIndex].mesic) : ""),
+            label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, velicina)} ${jednotka}`,
+            footer: (p) => {
+              const m = mesice[p[0]?.dataIndex];
+              return m?.dolni === null || m?.dolni === undefined ? ""
+                : `${pasmoNazev}: ${f.cislo(m.dolni, velicina)} – ${f.cislo(m.horni, velicina)} ${jednotka}`;
+            },
+          },
+        } },
+      },
+    };
+  });
+}
+
+// Vývoj po letech: roční hodnota (sloupce) a klouzavý průměr za 10 let (čára).
+// klic: "prumer", "maximum" nebo "minimum".
+export function grafRoku(canvas, roky, { velicina, jednotka, klic }) {
+  return new JednoduchyGraf(canvas, () => {
+    const nazev = { prumer: t("roční průměr", "annual mean"), maximum: t("roční maximum (denní průměr)", "annual maximum (daily mean)"),
+                    minimum: t("roční minimum (denní průměr)", "annual minimum (daily mean)") }[klic];
+    const sloupce = { prumer: barva("--md-sys-color-primary", 0.35), maximum: barva("--stav-spa2", 0.45),
+                      minimum: barva("--stav-sucho", 0.45) }[klic];
+    return {
+      type: "bar",
+      data: {
+        labels: roky.map((r) => String(r.rok)),
+        datasets: [
+          { id: "rok", label: nazev, data: roky.map((r) => r[klic]), backgroundColor: sloupce, order: 2,
+            barPercentage: 1, categoryPercentage: 0.85 },
+          { id: "klouzavy", type: "line", label: t("průměr posledních 10 let", "mean of the last 10 years"),
+            data: roky.map((r) => r.klouzavy?.[klic] ?? null), borderColor: barva("--md-sys-color-primary"),
+            backgroundColor: barva("--md-sys-color-primary"), borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
+            spanGaps: false, order: 1 },
+        ],
+      },
+      options: {
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: ROK_OSA,
+          y: { beginAtZero: velicina === "Q", title: { display: true, text: jednotka },
+               ticks: { callback: (h) => f.cislo(h, velicina) } },
+        },
+        plugins: { tooltip: { callbacks: {
+          label: (p) => `${p.dataset.label}: ${p.parsed.y === null ? "–" : `${f.cislo(p.parsed.y, velicina)} ${jednotka}`}`,
+          footer: (p) => {
+            const r = roky[p[0]?.dataIndex];
+            return klic === "prumer" || !r ? "" : f.datum(r[`${klic}_datum`]);
+          },
+        } } },
+      },
+    };
+  });
+}
+
+// Kolik dní v roce byl denní průměr ve stupni povodňové aktivity nebo v suchu (na sobě).
+export function grafDnu(canvas, roky) {
+  return new JednoduchyGraf(canvas, () => {
+    const rady = [["sucho", t("sucho", "drought"), "--stav-sucho"], ["spa1", t("1. SPA", "Level 1"), "--stav-spa1"],
+                  ["spa2", t("2. SPA", "Level 2"), "--stav-spa2"], ["spa3", t("3. SPA", "Level 3"), "--stav-spa3"],
+                  ["extremni", t("extrémní povodeň", "extreme flood"), "--stav-extremni"]];
+    return {
+      type: "bar",
+      data: {
+        labels: roky.map((r) => String(r.rok)),
+        datasets: rady.map(([kod, popis, promenna]) => ({
+          label: popis, data: roky.map((r) => r[kod]), backgroundColor: barva(promenna), stack: "dni",
+          barPercentage: 1, categoryPercentage: 0.85,
+        })),
+      },
+      options: {
+        scales: {
+          x: { stacked: true, ...ROK_OSA },
+          y: { stacked: true, beginAtZero: true, title: { display: true, text: t("dní v roce", "days a year") } },
+        },
+        plugins: { tooltip: { mode: "index", intersect: false,
+          filter: (p) => p.parsed.y > 0,
+          callbacks: {
+            label: (p) => `${p.dataset.label}: ${dni(p.parsed.y)}`,
+            footer: (p) => (p.length ? t(`dní s daty: ${roky[p[0].dataIndex].dni}`, `days with data: ${roky[p[0].dataIndex].dni}`) : ""),
+          },
+        } },
+      },
+    };
+  });
+}
+
+function rozpeti(serie) {
+  const casy = serie.flatMap((s) => s.body.map((b) => new Date(b.cas).getTime()));
+  return casy.length ? Math.max(...casy) - Math.min(...casy) : 0;
+}
+
+// Srovnání dvou stanic: denní průměry v čase (serie: [{nazev, body: [{cas, hodnota}]}]).
+export function grafSrovnani(canvas, serie, { velicina, jednotka }) {
+  return new JednoduchyGraf(canvas, () => {
+    const barvy = ["--md-sys-color-primary", "--md-sys-color-tertiary"];
+    return {
+      type: "line",
+      data: { datasets: serie.map((s, i) => ({
+        label: s.nazev, data: s.body.map((b) => ({ x: new Date(b.cas).getTime(), y: b.hodnota })),
+        borderColor: barva(barvy[i]), backgroundColor: barva(barvy[i]), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
+        borderDash: i ? [6, 3] : [], spanGaps: MEZERA.den,
+      })) },
+      options: {
+        parsing: false,
+        interaction: { mode: "x", intersect: false },
+        scales: {
+          // u roku popisky po měsících („led 2025“), u kratšího období po dnech
+          x: { type: "time", time: { unit: rozpeti(serie) > 90 * 864e5 ? "month" : undefined },
+               ticks: { maxRotation: 0, autoSkipPadding: 16 } },
+          y: { beginAtZero: velicina === "Q", title: { display: true, text: jednotka },
+               ticks: { callback: (h) => f.cislo(h, velicina) } },
+        },
+        plugins: { tooltip: { callbacks: {
+          title: (p) => (p.length ? formatCasu(p[0].parsed.x, "den") : ""),
+          label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, velicina)} ${jednotka}`,
+        } } },
+      },
+    };
+  });
+}

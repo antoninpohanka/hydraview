@@ -23,9 +23,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from backend import db, dotazy, export
+from backend import analyza, db, dotazy, export
 
-VERZE = "1.1"
+VERZE = "1.2"
 MAX_RADKU_EXPORTU = 1_000_000        # list Excelu unese 1 048 576 řádků
 
 POPIS_API = """
@@ -120,6 +120,19 @@ def stanice(spojeni: Spojeni,
     return {"type": "FeatureCollection", "features": prvky}
 
 
+@router.get("/predpovedi", tags=["přehled"],
+            summary="Poslední běh předpovědi ČHMÚ u všech stanic území: nejvyšší hodnota a stav")
+def predpovedi_uzemi(spojeni: Spojeni):
+    return dotazy.prehled_predpovedi(spojeni)
+
+
+@router.get("/analyza/povodi", tags=["analýza"],
+            summary="Průtok za posledních N dní proti dlouhodobému průměru ČHMÚ, všechny stanice území")
+def analyza_povodi(spojeni: Spojeni, dni: Annotated[int, Query(
+        ge=7, le=365, description="kolik dní do posledního měření v území")] = analyza.DNI_POVODI):
+    return analyza.povodi_proti_normalu(spojeni, dni)
+
+
 @router.get("/stanice/{stanice_id}", tags=["stanice"],
             summary="Detail stanice: limity, aktuální stav, dostupné řady")
 def detail_stanice(stanice_id: OznaceniStanice, spojeni: Spojeni):
@@ -181,6 +194,14 @@ def presnost(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVe
 def merna_krivka(stanice_id: OznaceniStanice, spojeni: Spojeni):
     s = _stanice_nebo_404(spojeni, stanice_id)
     return dotazy.merna_krivka(spojeni, s["id"])
+
+
+@router.get("/stanice/{stanice_id}/analyza", tags=["analýza"],
+            summary="Dlouhodobá analýza stanice z denních průměrů: úplnost, čísla, měsíce, roky, extrémy")
+def analyza_stanice(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: Annotated[Velicina | None, Query(
+        description="H, Q nebo T; bez ní průtok, když ho stanice má, jinak vodní stav")] = None):
+    s = _stanice_nebo_404(spojeni, stanice_id)
+    return analyza.analyza_stanice(spojeni, s, velicina)
 
 
 @router.get("/stanice/{stanice_id}/export", tags=["data"],

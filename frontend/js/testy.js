@@ -1,13 +1,16 @@
 // Testy funkcí frontendu, které nepotřebují server: časová osa a osa y grafu, zápis čísel
-// a časů, dny překročení průtoku, angličtina. Spuštění: v prohlížeči stránka /testy.html
+// a časů, dny překročení průtoku, angličtina, pomocné funkce Analýzy a našeptávač hledání.
+// Spuštění: v prohlížeči stránka /testy.html
 // (při běžícím API). Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném
 // se přeskočí.
 
+import { median, procento, tridaProcent, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { dnyPrekroceni, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy } from "./graf.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
+import { Naseptavac } from "./naseptavac.js";
 import { STAVY, TENDENCE } from "./stavy.js";
 
 const vysledky = [];
@@ -213,6 +216,53 @@ test("statické texty stránky: data-en a data-en-<atribut>", () => {
   }
   prelozStranku(obal);
   rovno([obal.firstChild.textContent, obal.lastChild.placeholder], ["Zavřít", "Hledat"]);
+});
+
+// --- záložka Analýza a hledání --------------------------------------------------------------
+
+test("analýza: třídy průtoku proti obvyklému", () => {
+  rovno([49.9, 50, 79.9, 80, 119.9, 120, 199.9, 200, null].map(tridaProcent),
+        ["velmi-malo", "malo", "malo", "obvykle", "obvykle", "vice", "vice", "mnohem-vice", "bez-dat"]);
+});
+
+test("analýza: úseky let, medián, procenta", () => {
+  rovno(useky([[1945, 1947], [1960, 1960]]), "1945–1947, 1960");
+  rovno(useky([]), "");
+  rovno([median([3, 1, 2]), median([4, 1, 2, 3]), median([])], [2, 2.5, null]);
+  rovno(procento(131.4), "131 %");
+});
+
+anglicky("anglicky: procenta bez mezery", () => {
+  rovno(procento(99.6), "100%");
+});
+
+test("našeptávač: pořadí návrhů a klávesy", () => {
+  const pole = document.createElement("input");
+  const seznam = document.createElement("ul");
+  document.body.append(pole, seznam);
+  let vybrano = null;
+  try {
+    const n = new Naseptavac(pole, seznam, { priVyberu: (id) => { vybrano = id; } });
+    const stanice = (id, nazev, tok) => ({ id, properties: { nazev, tok, dbc: id, stav: "normalni" } });
+    n.nastavStanice([stanice("1", "Krnov", "Opava"), stanice("2", "Opava", "Opava"), stanice("3", "Děhylov", "Opava"),
+                     stanice("4", "Bohumín", "Odra")]);
+    n.zobraz("op");                          // název začíná dotazem, pak tok (podle názvu)
+    rovno([...seznam.querySelectorAll("li[data-id]")].map((li) => li.dataset.id), ["2", "3", "1"]);
+    rovno([pole.getAttribute("aria-expanded"), pole.getAttribute("aria-activedescendant")], ["true", "navrh-0"]);
+    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));     // za posledním zase první
+    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    n.klavesa(new KeyboardEvent("keydown", { key: "Enter" }));
+    rovno([vybrano, seznam.hidden, pole.getAttribute("aria-expanded")], ["3", true, "false"]);
+    n.zobraz("bohu");                         // bez diakritiky
+    rovno(seznam.querySelector("li[data-id]").dataset.id, "4");
+    n.zobraz("xyz");
+    rovno(seznam.querySelectorAll("li[data-id]").length, 0);
+  } finally {
+    pole.remove();
+    seznam.remove();
+  }
 });
 
 // --- výsledek ---------------------------------------------------------------------------

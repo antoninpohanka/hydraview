@@ -35,14 +35,32 @@
         <span class="znak-ikona"><svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-80q-137 0-228.5-94T160-408q0-100 79.5-217.5T480-880q161 137 240.5 254.5T800-408q0 140-91.5 234T480-80Z"/></svg></span>
         <span class="znak-text"><strong data-en="Odra Basin">Povodí Odry</strong><span data-en="Hydrological data from CHMI">Hydrologická data ČHMÚ</span></span>
       </a>
-      <label class="hledani">
-        <svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M378-329q-108.16 0-183.08-75Q120-479 120-585t75-181q75-75 181.5-75t181 75Q632-691 632-584.85 632-542 618-502q-14 40-42 75l242 240q9 8.56 9 21.78T818-143q-9 9-22.22 9-13.22 0-21.78-9L533-384q-30 26-69.96 40.5Q423.08-329 378-329Zm-1-60q81.25 0 138.13-57.5Q572-504 572-585t-56.87-138.5Q458.25-781 377-781q-82.08 0-139.54 57.5Q180-666 180-585t57.46 138.5Q294.92-389 377-389Z"/></svg>
-        <span class="pro-ctecku" data-en="Search for a station">Hledat stanici</span>
-        <input id="hledani" type="search" placeholder="Hledat stanici nebo tok" data-en-placeholder="Search station or river"
-               autocomplete="off" spellcheck="false">
-        <button id="smazat-hledani" class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer skryte" type="button"
-                title="Smazat hledání" data-en-title="Clear search"><svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-438 270-228q-9 9-21 9t-21-9q-9-9-9-21t9-21l210-210-210-210q-9-9-9-21t9-21q9-9 21-9t21 9l210 210 210-210q9-9 21-9t21 9q9 9 9 21t-9 21L522-480l210 210q9 9 9 21t-9 21q-9 9-21 9t-21-9L480-438Z"/></svg></button>
-      </label>
+      <!-- Záložky: na počítači v liště, na telefonu plovoucí lišta dole i s kulatým hledáním
+           (aplikace.css). Ikony doplní app.js. -->
+      <div class="navigace">
+        <nav id="zalozky" class="zalozky" aria-label="Části platformy" data-en-aria-label="Platform sections">
+          <a href="#/" data-zalozka="mapa" aria-current="page"><span data-en="Map">Mapa</span></a>
+          <a href="#/prehled" data-zalozka="prehled"><span data-en="Overview">Přehled</span></a>
+          <a href="#/analyza" data-zalozka="analyza"><span data-en="Analysis">Analýza</span></a>
+        </nav>
+        <button id="hledat-kruh" class="hledat-kruh ripple focus-ring-outer" type="button" title="Hledat stanici"
+                data-en-title="Search for a station" aria-controls="hledani"></button>
+      </div>
+      <div class="hledani-obal">
+        <label class="hledani">
+          <button id="zavrit-hledani" class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer zavrit-hledani"
+                  type="button" title="Zavřít hledání" data-en-title="Close search"></button>
+          <svg class="ikona lupa" viewBox="0 -960 960 960" aria-hidden="true"><path d="M378-329q-108.16 0-183.08-75Q120-479 120-585t75-181q75-75 181.5-75t181 75Q632-691 632-584.85 632-542 618-502q-14 40-42 75l242 240q9 8.56 9 21.78T818-143q-9 9-22.22 9-13.22 0-21.78-9L533-384q-30 26-69.96 40.5Q423.08-329 378-329Zm-1-60q81.25 0 138.13-57.5Q572-504 572-585t-56.87-138.5Q458.25-781 377-781q-82.08 0-139.54 57.5Q180-666 180-585t57.46 138.5Q294.92-389 377-389Z"/></svg>
+          <span class="pro-ctecku" data-en="Search for a station">Hledat stanici</span>
+          <input id="hledani" type="search" placeholder="Hledat stanici nebo tok" data-en-placeholder="Search station or river"
+                 autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="naseptavac" aria-expanded="false">
+          <button id="smazat-hledani" class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer skryte" type="button"
+                  title="Smazat hledání" data-en-title="Clear search"><svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-438 270-228q-9 9-21 9t-21-9q-9-9-9-21t9-21l210-210-210-210q-9-9-9-21t9-21q9-9 21-9t21 9l210 210 210-210q9-9 21-9t21 9q9 9 9 21t-9 21L522-480l210 210q9 9 9 21t-9 21q-9 9-21 9t-21-9L480-438Z"/></svg></button>
+        </label>
+        <!-- Návrhy stanic při hledání v Přehledu a Analýze (naseptavac.js); na Mapě se filtruje seznam -->
+        <ul id="naseptavac" class="naseptavac" role="listbox" aria-label="Nalezené stanice" data-en-aria-label="Stations found"
+            hidden></ul>
+      </div>
       <div class="lista-akce">
         <!-- Přepínač jazyka: zkratky a popisky každé volby jsou v jejím jazyce (lang) -->
         <div id="jazyk" class="skupina mala prepinac-jazyka" role="group" aria-label="Jazyk stránky"
@@ -70,9 +88,18 @@
       </aside>
       <button id="prepni-panel" class="panel-prepinac ripple focus-ring-outer" type="button" aria-controls="panel"
               aria-expanded="true"></button>
+      <!-- Záložky Přehled a Analýza: celé stránky nad mapou; mapa pod nimi zůstává, jen se nekreslí znovu -->
+      <section id="stranka-prehled" class="stranka" aria-label="Přehled" data-en-aria-label="Overview" hidden>
+        <div class="stranka-obsah"></div>
+      </section>
+      <section id="stranka-analyza" class="stranka" aria-label="Analýza" data-en-aria-label="Analysis" hidden>
+        <div class="stranka-obsah"></div>
+      </section>
       <div class="chyba-cela skryte" role="alert"></div>
     </main>
   </div>
+
+  <div class="sonda-navigace" aria-hidden="true"></div>
 
   <div class="snackbar" role="status" aria-live="polite">
     <p></p>

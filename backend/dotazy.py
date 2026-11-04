@@ -840,6 +840,35 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
     }
 
 
+# Poslední běh předpovědi všech stanic území najednou (záložka Přehled): nejvyšší hodnota,
+# stav, kterého by podle ní stanice dosáhla, a konec běhu. Veličina jako v hlavičce detailu:
+# ta, podle které se vyhlašují SPA, když pro ni předpověď je, jinak ta, pro kterou je
+# (přednost má vodní stav).
+def prehled_predpovedi(spojeni) -> list[dict]:
+    vysledek = []
+    for station_id, spa_typ in spojeni.execute("""
+            SELECT station_id, spa_typ FROM station s
+            WHERE chp_2 IS NOT NULL AND EXISTS (SELECT 1 FROM forecast f WHERE f.station_id = s.station_id)
+            ORDER BY chp_2, dbc"""):
+        mozne = [v for v in ("H", "Q") if spojeni.execute(
+            "SELECT 1 FROM forecast WHERE station_id = ? AND tscon_id = ? LIMIT 1", (station_id, v + "_F")).fetchone()]
+        if not mozne:
+            continue
+        velicina = spa_typ if spa_typ in mozne else mozne[0]
+        beh = predpoved(spojeni, station_id, velicina)
+        if not beh or not beh["body"]:
+            continue
+        vysledek.append({
+            "stanice": station_id,
+            "velicina": velicina,
+            "jednotka": beh["jednotka"],
+            "pocatek": beh["pocatek"],
+            "konec": beh["body"][-1]["cas"],
+            "nejvyssi": beh["nejvyssi"],
+        })
+    return vysledek
+
+
 def pocatky_predpovedi(spojeni, stanice_id: str, velicina: str, pocet: int = 50) -> list[dict]:
     return [{"pocatek": pocatek, "od": od, "do": do, "hodnot": n}
             for pocatek, od, do, n in spojeni.execute("""

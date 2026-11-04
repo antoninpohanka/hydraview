@@ -93,6 +93,13 @@
   --stav-extremni: light-dark(#93269e, #da69e1);
   --stav-bez-limitu: light-dark(#8f97a0, #99a1ab);
   --stav-bez-dat: light-dark(#b0b0b0, #6d6d6d);
+  /* Průtok proti dlouhodobému průměru (záložka Analýza): rozbíhavá škála od sucha (okrová) přes
+     obvyklý průtok (šedá) k velké vodě (modrá). V tmavém režimu jsou výrazné odstíny světlejší. */
+  --normal-velmi-malo: light-dark(#b06a1e, #e0a25a);
+  --normal-malo: light-dark(#dcb582, #8a6a45);
+  --normal-obvykle: light-dark(#8e9aab, #6f7b8d);
+  --normal-vice: light-dark(#79a8e0, #4f78a8);
+  --normal-mnohem-vice: light-dark(#1f5fae, #9cc3ff);
   /* text na značce v barvě stavu */
   --stav-text-tmavy: #241a00;
   --stav-text-svetly: #ffffff;
@@ -104,6 +111,7 @@
 
   --sirka-panelu: min(560px, 46vw);
   --vyska-listy: 72px;
+  --misto-navigace: 0px;                  /* telefon: místo pro plovoucí lištu dole (aplikace.css) */
 }
 
 /* Ruční volba režimu (tlačítko v liště); bez volby se řídí systémem. */

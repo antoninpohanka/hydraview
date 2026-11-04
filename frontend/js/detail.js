@@ -34,9 +34,13 @@ const LIMITY = [["sucho", "sucho"], ["spa1", "spa1"], ["spa2", "spa2"], ["spa3",
 const nazevLimitu = (kod) => (kod === "q50" ? t("Úroveň Q50", "Q50 level") : stav(kod).nazev);
 
 export class Detail {
-  // priZmene(nastaveni): zapsat do adresy; priChybe(text): snackbar; priRozsireni(): široký panel
-  constructor(prvek, { priZavreni, priZmene, priChybe, priRozsireni }) {
+  // priZmene(nastaveni): zapsat do adresy; priChybe(text): snackbar; priRozsireni(): široký panel;
+  // priAnalyze(id): záložka Analýza s touto stanicí; popisZpet(): kam vede šipka zpět (seznam,
+  // nebo záložka, ze které se stanice otevřela)
+  constructor(prvek, { priZavreni, priZmene, priChybe, priRozsireni, priAnalyze, popisZpet }) {
     this.prvek = prvek;
+    this.priAnalyze = priAnalyze;
+    this.popisZpet = popisZpet ?? (() => t("Zpět na seznam", "Back to the list"));
     this.priZavreni = priZavreni;
     this.priZmene = priZmene;
     this.priChybe = priChybe;
@@ -97,8 +101,17 @@ export class Detail {
     this.prvek.innerHTML = "";
   }
 
+  // Popisek šipky zpět, když se detail nevykresluje znovu (návrat na Mapu na tutéž stanici)
+  aktualizujZpet() {
+    const tlacitko = this.prvek.querySelector("[data-akce=zpet]");
+    if (!tlacitko) return;
+    const popis = this.popisZpet();
+    tlacitko.title = popis;
+    tlacitko.innerHTML = ikona("zpet", popis);
+  }
+
   #zobrazChybu() {
-    this.prvek.innerHTML = chybaHtml(this.chyba);
+    this.prvek.innerHTML = chybaHtml(this.chyba, this.popisZpet());
     this.prvek.querySelector("[data-akce=zpet]")?.addEventListener("click", () => this.priZavreni());
   }
 
@@ -152,10 +165,11 @@ export class Detail {
     for (const graf of this.grafy) graf.znic();
     this.grafy = [];
     this.grafRady = null;                    // zničený s ostatními; nový graf patří na nové plátno
-    const zpet = t("Zpět na seznam", "Back to the list");
+    const zpet = this.popisZpet();
     const siroky = this.prvek.closest(".panel")?.classList.contains("siroky");
     const sirka = siroky ? t("Zúžit panel", "Narrow the panel") : t("Rozšířit panel", "Widen the panel");
     const povodi = d.povodi ? f.nazevPovodi(d.povodi, d.povodi_nazev) : t("mimo zájmové území", "outside the area of interest");
+    const analyza = t("Dlouhodobá analýza stanice", "Long-term analysis of the station");
     this.prvek.innerHTML = `
       <div class="detail-hlava">
         <button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer" type="button"
@@ -164,6 +178,8 @@ export class Detail {
           <h2>${f.bezpecne(d.nazev)}</h2>
           <p>${f.bezpecne(d.tok ?? t("tok neuveden", "river not given"))} · ${f.bezpecne(povodi)}</p>
         </div>
+        <button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer" type="button"
+                data-akce="analyza" title="${analyza}">${ikona("analyza", analyza)}</button>
         <button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer rozsirit" type="button"
                 data-akce="rozsirit" title="${sirka}">${ikona(siroky ? "zmensit" : "zvetsit", sirka)}</button>
       </div>
@@ -179,6 +195,7 @@ export class Detail {
         are not verified; verified data arrive later, in the historical section.`)}</p>`;
 
     this.prvek.querySelector("[data-akce=zpet]").addEventListener("click", () => this.priZavreni());
+    this.prvek.querySelector("[data-akce=analyza]").addEventListener("click", () => this.priAnalyze?.(this.id));
     this.prvek.querySelector("[data-akce=rozsirit]").addEventListener("click", () => {
       const siroky = this.priRozsireni();
       const tlacitko = this.prvek.querySelector("[data-akce=rozsirit]");
@@ -749,12 +766,12 @@ function kostra() {
     <div class="kostra" style="height:420px;border-radius:var(--md-sys-shape-corner-xl)"></div>`;
 }
 
-function chybaHtml(chyba) {
+function chybaHtml(chyba, zpet) {
   const text = chyba.kod === 404 ? t("Tahle stanice v databázi není.", "This station is not in the database.")
                                  : f.bezpecne(chyba.message);
   return `
     <div class="detail-hlava"><button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer" type="button"
-      data-akce="zpet">${ikona("zpet", t("Zpět na seznam", "Back to the list"))}</button><div class="nazev">
+      data-akce="zpet" title="${zpet}">${ikona("zpet", zpet)}</button><div class="nazev">
       <h2>${t("Stanici nejde zobrazit", "The station cannot be shown")}</h2></div></div>
     <div class="upozorneni">${ikona("chyba")}<p>${text}</p></div>`;
 }

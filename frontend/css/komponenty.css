@@ -295,6 +295,8 @@ body {
   opacity: 0;
   transition: transform 400ms var(--pohyb-pruzina-mekka), opacity 150ms linear;
 }
+/* schovaný nesmí chytat kliknutí: na telefonu leží nad plovoucí lištou */
+.snackbar:not(.zobrazeny) { pointer-events: none; }
 .snackbar.zobrazeny { transform: translate(-50%, 0); opacity: 1; }
 .snackbar p { flex: 1; margin: 0; padding-block: 10px; }
 .snackbar .btn-text { --label-text-color: var(--md-sys-color-inverse-primary); }
