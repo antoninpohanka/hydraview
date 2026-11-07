@@ -785,6 +785,12 @@ html[lang="en"] [data-jazyk="cs"] {
   background: var(--md-sys-color-surface-container);
 }
 
+/* Chrome při kliknutí na SVG polygon povodí zaostří <path> a vykreslí kolem jeho obdélníkového
+   obalu rámeček (outline). Obrys povodí jen ukazuje popisek při najetí, není to tlačítko. */
+.leaflet-container path.leaflet-interactive {
+  outline: none;
+}
+
 .leaflet-tile-pane {
   filter: saturate(0.35) brightness(1.04) contrast(0.95);
 }
@@ -1482,26 +1488,31 @@ html[lang="en"] [data-jazyk="cs"] {
     padding-inline: 12px 18px;
   }
 
-  /* Z mapy zbyde vedle otevřeného panelu jen pruh s tlačítkem panelu: tlačítka mapy by se s ním
-     překrývala a atribuce by koukala kolem panelu. Po zavření panelu jsou zpátky. */
-  .plocha:not(.panel-schovany) .leaflet-control-container {
+  /* Z mapy zbyde vedle otevřeného panelu jen pruh s tlačítkem panelu: tlačítka mapy vpravo nahoře
+     by se s ním překrývala. Po zavření panelu jsou zpátky. */
+  .plocha:not(.panel-schovany) .leaflet-top {
     visibility: hidden;
   }
 
-  /* Atribuce vpravo dole nad plovoucí lištou záložek, nejmenším písmem a nejvýš přes tři čtvrtiny
-     šířky; přes celou šířku by nad lištou zabrala dva řádky mapy */
-  .leaflet-bottom {
-    bottom: var(--misto-navigace);
+  /* Atribuce jako pruh přes celou šířku u spodní hrany; text se smí zalomit a plovoucí lišta
+     záložek se zvedne o skutečnou výšku pruhu (--vyska-atribuce měří mapa.js) */
+  .leaflet-bottom.leaflet-right {
+    bottom: 0;
+    left: 0;
   }
 
-  .leaflet-control-attribution {
-    max-width: min(75vw, 300px);
-    padding: 2px 8px;
+  .leaflet-bottom.leaflet-right .leaflet-control-attribution {
+    float: none;
+    max-width: none;
+    margin: 0;
+    padding: 2px 12px;
     font: var(--md-sys-typescale-label-sm);
     font-weight: 400;
-    line-height: 1.35;
-    text-align: right;
-    border-bottom-left-radius: var(--md-sys-shape-corner-sm);
+    line-height: 16px;
+    text-align: center;
+    text-wrap: balance;
+    /* dva řádky zhruba stejně dlouhé, ne osamocené slovo */
+    border-radius: 0;
   }
 
   .graf-obal,
@@ -1538,10 +1549,15 @@ html[lang="en"] [data-jazyk="cs"] {
 
 @media (max-width: 839px) {
 
-  /* Lišta 56 px a 16 px od okraje, nad ní ještě 16 px místa: panel nad ní končí a stránky
-     o tolik víc odsadí obsah, aby poslední řádek nebyl schovaný pod lištou. */
+  /* Lišta 56 px stojí --odstup-navigace nad pruhem atribuce u spodní hrany, nad ní ještě 8 px
+     místa: panel nad ní končí a stránky o tolik víc odsadí obsah, aby poslední řádek nebyl schovaný
+     pod lištou. Výšku pruhu (jeden nebo dva řádky) měří mapa.js. */
   :root {
-    --misto-navigace: calc(88px + env(safe-area-inset-bottom, 0px));
+    --vyska-atribuce: 20px;
+    --odstup-navigace: 28px;
+    /* mezera mezi lištou a spodním okrajem / atribucí; bylo 8px */
+    --misto-navigace: calc(var(--vyska-atribuce) + var(--odstup-navigace) + 64px);
+    /* lišta 56 + 8 nad ní */
   }
 
   .hledani-obal {
@@ -1553,14 +1569,14 @@ html[lang="en"] [data-jazyk="cs"] {
     z-index: 1200;
     margin: 0;
     left: 50%;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--vyska-atribuce) + var(--odstup-navigace));
     transform: translateX(-50%);
     transition: transform 400ms var(--pohyb-pruzina-mekka);
   }
 
   /* Otevřené hledání lištu dole nahradí polem */
   .hledani-otevrene .navigace {
-    transform: translate(-50%, calc(100% + 48px));
+    transform: translate(-50%, calc(100% + var(--vyska-atribuce) + var(--odstup-navigace) + 16px));
   }
 
   .zalozky {
