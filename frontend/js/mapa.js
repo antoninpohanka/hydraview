@@ -13,9 +13,10 @@ const L = window.L;
 const UZEMI = [[49.4, 14.7], [51.05, 18.9]];
 
 export class Mapa {
-  // priVyberu(id): klik na stanici; odsazeni(): {x, y} kolik pixelů zakrývá panel
-  constructor(prvek, { priVyberu, odsazeni }) {
+  // priVyberu(id): klik na stanici; priVyberuPovodi(kod): klik na obrys povodí; odsazeni(): {x, y} kolik pixelů zakrývá panel
+  constructor(prvek, { priVyberu, priVyberuPovodi, odsazeni }) {
     this.priVyberu = priVyberu;
+    this.priVyberuPovodi = priVyberuPovodi;
     this.odsazeni = odsazeni;
     this.znacky = new Map();                 // id stanice -> L.marker
     this.vlastnosti = new Map();             // id stanice -> poslední vlastnosti z API
@@ -66,6 +67,7 @@ export class Mapa {
         vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
         vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
         vrstva.on("mouseout", () => vrstva.setStyle(this.#stylPovodi(false)));
+        vrstva.on("click", () => this.priVyberuPovodi?.(prvek.properties.chp_2));
       },
     }).addTo(this.mapa);
     this.povodi.bringToBack();

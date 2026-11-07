@@ -1687,6 +1687,14 @@ html[lang="en"] [data-jazyk="cs"] {
     transition: none;
   }
 
+  .hledani-otevrene[data-zalozka="mapa"] #pohled-seznam {
+    display: block !important;
+  }
+
+  .hledani-otevrene[data-zalozka="mapa"] #pohled-detail {
+    display: none !important;
+  }
+
   .hledani-otevrene[data-zalozka="mapa"] #pohled-seznam .pohled-obsah> :not(.seznam, .filtry),
   .hledani-otevrene[data-zalozka="mapa"] .filtry .popisek:not(:has(+ .radek-cipu .cip[aria-pressed="true"])),
   .hledani-otevrene[data-zalozka="mapa"] .filtry .cip[aria-pressed="false"],

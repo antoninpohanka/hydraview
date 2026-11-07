@@ -202,7 +202,7 @@ prvky.zalozky.addEventListener("click", (u) => {
 // Ukáže stránku záložky. Mapa pod Přehledem a Analýzou zůstává, jen nejde ovládat.
 function zobrazZalozku(zalozka) {
   if (zalozka !== stav.zalozka) {
-    zavriHledani();
+    zavriHledani({ zHistorie: true });
     naseptavac.zavri();
     // text v poli mohl vzniknout v jiné záložce; seznam se vykreslí znovu, jen když se liší
     if (zalozka === "mapa" && proHledani(prvky.hledani.value.trim()) !== seznam.dotaz) seznam.hledej(prvky.hledani.value);
@@ -231,7 +231,15 @@ function aktualizujNavigaci() {
 
 // --- Mapa, seznam, detail ------------------------------------------------------------
 
-const mapa = new Mapa(document.querySelector("#mapa"), { priVyberu: (id) => otevriStanici(id), odsazeni });
+const mapa = new Mapa(document.querySelector("#mapa"), {
+  priVyberu: (id) => otevriStanici(id),
+  priVyberuPovodi: (kod) => {
+    seznam.vyberPovodi(kod);
+    if (stav.vybrana) location.hash = "#/";
+    if (!panelOtevreny && !UZKY.matches) nastavPanel(true);
+  },
+  odsazeni,
+});
 mapa.nactiPovodi();
 
 const seznam = new Seznam(prvky.seznam.querySelector(".pohled-obsah"), {
@@ -277,11 +285,21 @@ const analyza = new Analyza(prvky.stranky.analyza.querySelector(".stranka-obsah"
 // Návrhy při hledání v Přehledu (otevře stanici na Mapě) a v Analýze (vybere stanici)
 const naseptavac = new Naseptavac(prvky.hledani, prvky.naseptavac, {
   priVyberu: (id) => {
-    zavriHledani();
+    const zHledani = Boolean(history.state?.hledani);
+    zavriHledani({ zHistorie: true });
     prvky.hledani.value = "";
     prvky.smazat.classList.add("skryte");
-    if (stav.zalozka === "analyza") location.hash = adresaAnalyzy(id, { ...analyza.nastaveni, velicina: null });
-    else otevriStanici(id);
+    if (stav.zalozka === "analyza") {
+      const cil = adresaAnalyzy(id, { ...analyza.nastaveni, velicina: null });
+      if (zHledani) {
+        history.replaceState(null, "", cil);
+        podleAdresy();
+      } else {
+        location.hash = cil;
+      }
+    } else {
+      otevriStanici(id, { zHledani });
+    }
   },
 });
 
@@ -291,11 +309,18 @@ const idStanice = (oznaceni) => stav.prvky.find((p) => p.id === oznaceni || p.pr
 // Stanice otevřená z Přehledu nebo Analýzy si v historii prohlížeče (history.state) pamatuje,
 // odkud je: šipka zpět v detailu pak vrátí tam, ne na seznam (zavriStanici). Na telefonu by
 // seznam na Mapě po kliknutí v Přehledu nedával smysl.
-function otevriStanici(id) {
+function otevriStanici(id, { zHledani = Boolean(history.state?.hledani) } = {}) {
   const odkud = stav.zalozka === "mapa" ? null : location.hash;
+  zavriHledani({ zHistorie: true });
   if (odkud && !panelOtevreny) nastavPanel(true);   // i když je tatáž stanice na Mapě otevřená, ale panel zavřený
-  location.hash = `#/stanice/${dbcStanice(id)}`;
-  if (odkud) history.replaceState({ navrat: odkud }, "", location.href);   // nový záznam už je ten se stanicí
+  const cil = `#/stanice/${dbcStanice(id)}`;
+  if (zHledani) {
+    history.replaceState(odkud ? { navrat: odkud } : null, "", cil);
+    podleAdresy();
+  } else {
+    location.hash = cil;
+    if (odkud) history.replaceState({ navrat: odkud }, "", location.href);   // nový záznam už je ten se stanicí
+  }
 }
 
 function zavriStanici() {
@@ -396,7 +421,7 @@ async function podleAdresy() {
   const prvek = stav.prvky.find((p) => p.id === oznaceni || p.properties.dbc === oznaceni);
   const id = prvek?.id ?? oznaceni;
   stav.vybrana = id;
-  zavriHledani();                             // telefon: stanice vybraná z výsledků hledání
+  zavriHledani({ zHistorie: true });            // telefon: stanice vybraná z výsledků hledání
   prvky.seznam.classList.add("skryte");
   prvky.detail.classList.remove("skryte");
   prvky.detail.scrollTop = 0;
@@ -426,6 +451,9 @@ function nastavTitulek(stanice) {
 }
 
 window.addEventListener("hashchange", podleAdresy);
+window.addEventListener("popstate", () => {
+  if (stav.hledaniOtevrene && !history.state?.hledani) zavriHledani({ zHistorie: true });
+});
 
 // --- Hledání ---------------------------------------------------------------------------
 
@@ -437,7 +465,7 @@ prvky.hledani.addEventListener("input", () => {
     return;
   }
   seznam.hledej(prvky.hledani.value);
-  if (stav.vybrana) location.hash = "#/";
+  if (stav.vybrana && !stav.hledaniOtevrene) location.hash = "#/";
   // výsledky hledání jsou v panelu; na telefonu ho ukáže hledání přes celou obrazovku samo
   if (!panelOtevreny && !UZKY.matches) nastavPanel(true);
 });
@@ -461,9 +489,13 @@ prvky.hledani.addEventListener("focus", () => {
 prvky.hledani.addEventListener("blur", () => naseptavac.zavri());
 
 // Telefon: kulaté tlačítko vedle záložek otevře pole hledání dole, nad klávesnicí. Na Mapě je
-// seznam s výsledky přes celou obrazovku nad polem (aplikace.css). Zavřením se hledání smaže.
+// seznam s výsledky přes celou obrazovku nad polem (aplikace.css). Zavřením se hledání smaže;
+// záznam v historii zajistí, že gesto Zpět na telefonu zavře hledání a vrátí do téže záložky.
 function otevriHledani() {
-  stav.hledaniOtevrene = true;
+  if (!stav.hledaniOtevrene) {
+    stav.hledaniOtevrene = true;
+    history.pushState({ ...history.state, hledani: true }, "", location.href);
+  }
   seznam.seradPodleShody(true);
   aktualizujNavigaci();
   nastavOvladatelnost();
@@ -471,7 +503,7 @@ function otevriHledani() {
   if (stav.zalozka !== "mapa" && prvky.hledani.value) naseptavac.zobraz(prvky.hledani.value);
 }
 
-function zavriHledani() {
+function zavriHledani({ zHistorie = false } = {}) {
   if (!stav.hledaniOtevrene) return;
   stav.hledaniOtevrene = false;
   seznam.seradPodleShody(false);
@@ -482,6 +514,7 @@ function zavriHledani() {
   prvky.hledani.blur();
   aktualizujNavigaci();
   nastavOvladatelnost();
+  if (!zHistorie && history.state?.hledani) history.back();
 }
 
 prvky.hledatKruh.addEventListener("click", otevriHledani);

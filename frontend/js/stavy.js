@@ -15,8 +15,8 @@ export const STAVY = {
   spa3: polozka("3. SPA – ohrožení", "Flood level 3 – danger", { znak: "3", barva: "--stav-spa3" }),
   spa2: polozka("2. SPA – pohotovost", "Flood level 2 – alert", { znak: "2", barva: "--stav-spa2" }),
   spa1: polozka("1. SPA – bdělost", "Flood level 1 – watch", { znak: "1", barva: "--stav-spa1" }),
-  sucho: polozka("Sucho", "Drought", { znak: "", barva: "--stav-sucho" }),
   normalni: polozka("Normální stav", "Normal", { znak: "", barva: "--stav-normalni" }),
+  sucho: polozka("Sucho", "Drought", { znak: "", barva: "--stav-sucho" }),
   bez_limitu: polozka("Limity neuvedeny", "No limits given", { znak: "", barva: "--stav-bez-limitu" }),
   bez_dat: polozka("Bez aktuálních dat", "No current data", { znak: "", barva: "--stav-bez-dat" }),
 };

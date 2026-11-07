@@ -643,6 +643,8 @@ export class Analyza {
     this.grafSrovnani?.znic();
     this.grafSrovnani = null;
     const n = this.nastaveni;
+    const prepinacKm2 = this.prvek.querySelector('[data-pole="km2"]');
+    if (prepinacKm2) prepinacKm2.disabled = !(this.#plocha(this.id) && this.#plocha(n.srovnani));
     if (!n.srovnani) {
       misto.innerHTML = `<p class="prazdna-karta">${t("Vyberte stanici, se kterou chcete tuto srovnat.", "Choose a station to compare this one with.")}</p>`;
       return;

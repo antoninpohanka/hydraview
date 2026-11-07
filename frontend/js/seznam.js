@@ -99,6 +99,19 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
+  // Kliknutí na obrys povodí na mapě: vybere jen toto povodí, další kliknutí na totéž povodí výběr zruší
+  vyberPovodi(kod) {
+    const uzVybrane = this.povodi.size === 1 && this.povodi.has(kod);
+    this.povodi.clear();
+    if (kod && !uzVybrane) this.povodi.add(kod);
+    for (const cip of this.prvek.querySelectorAll('[data-filtr="povodi"] button[data-hodnota]')) {
+      const vybrany = this.povodi.has(cip.dataset.hodnota);
+      cip.setAttribute("aria-pressed", String(vybrany));
+      cip.querySelector(".zatrzeni")?.classList.toggle("skryte", !vybrany);
+    }
+    this.#vykresliSeznam();
+  }
+
   // prvky: features z /api/stanice; info: /api/info
   aktualizuj(prvky, info) {
     this.stanice = prvky.map((p) => ({ id: p.id, ...p.properties }));
