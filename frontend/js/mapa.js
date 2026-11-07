@@ -60,6 +60,9 @@ export class Mapa {
       style: () => this.#stylPovodi(false),
       interactive: true,
       onEachFeature: (prvek, vrstva) => {
+        // Leaflet jinak na SVG <path> pověsí posluchač focus, kvůli kterému Chrome při stisku myši
+        // prvek zaostří a přesune sticky popisek od kurzoru do středu polygonu povodí
+        vrstva._addFocusListeners = () => { };
         vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
         vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
         vrstva.on("mouseout", () => vrstva.setStyle(this.#stylPovodi(false)));
