@@ -39,7 +39,6 @@ const prvky = {
   hledatKruh: document.querySelector("#hledat-kruh"),
   zavritHledani: document.querySelector("#zavrit-hledani"),
   naseptavac: document.querySelector("#naseptavac"),
-  sonda: document.querySelector(".sonda-navigace"),
   stranky: { prehled: document.querySelector("#stranka-prehled"), analyza: document.querySelector("#stranka-analyza") },
 };
 
@@ -124,55 +123,12 @@ function popisJazyka() {
   }
 }
 
-// --- Spodní list na telefonu ------------------------------------------------------------
+// --- Panel se stanicemi ----------------------------------------------------------------
 
-// Tři polohy: nízko (jen hlavička), půlka, vysoko. Tah za úchyt, klik na úchyt přepíná.
-// Nízko kouká z listu hlavička nad plovoucí lištou záložek (--misto-navigace, aplikace.css).
-const POLOHY = { nizko: "calc(100% - 128px - var(--misto-navigace))", pulka: "52%", vysoko: "0px" };
-let poloha = "pulka";
-
-function nastavPolohu(nova) {
-  poloha = nova;
-  prvky.panel.style.setProperty("--posun-listu", POLOHY[nova]);
-  aktualizujNavigaci();
-}
-
-(function tahListu() {
-  const uchyt = prvky.panel.querySelector(".panel-uchyt");
-  let start = null;
-  uchyt.addEventListener("pointerdown", (u) => {
-    start = { y: u.clientY, posun: new DOMMatrix(getComputedStyle(prvky.panel).transform).m42, cas: u.timeStamp };
-    uchyt.setPointerCapture(u.pointerId);
-    prvky.panel.classList.add("tahne");
-  });
-  uchyt.addEventListener("pointermove", (u) => {
-    if (!start) return;
-    const posun = Math.max(0, start.posun + u.clientY - start.y);
-    prvky.panel.style.setProperty("--posun-listu", `${posun}px`);
-  });
-  const konec = (u) => {
-    if (!start) return;
-    const dy = u.clientY - start.y;
-    const rychlost = dy / Math.max(1, u.timeStamp - start.cas);
-    prvky.panel.classList.remove("tahne");
-    if (Math.abs(dy) < 6) {                  // klik: další poloha
-      nastavPolohu({ nizko: "pulka", pulka: "vysoko", vysoko: "nizko" }[poloha]);
-    } else {
-      const vyska = prvky.panel.getBoundingClientRect().height;
-      const cil = start.posun + dy + rychlost * 200;                // švihnutí dojede dál
-      const kandidati = { vysoko: 0, pulka: vyska * 0.52, nizko: vyska - 128 - prvky.sonda.offsetHeight };
-      nastavPolohu(Object.entries(kandidati).sort((a, b) => Math.abs(a[1] - cil) - Math.abs(b[1] - cil))[0][0]);
-    }
-    start = null;
-  };
-  uchyt.addEventListener("pointerup", konec);
-  uchyt.addEventListener("pointercancel", konec);
-})();
-
-// --- Panel do boku (široký displej) -----------------------------------------------------
-
-// Schovaný panel odjede doleva a zůstane z něj jen úchyt u okraje, mapa je vidět celá.
-// Prohlížeč si volbu pamatuje jako režim. Na telefonu je panel spodní list, tam to neplatí.
+// Schovaný panel odjede doleva, mapa je vidět celá. Počítač: zůstane z něj úchyt u okraje
+// a prohlížeč si volbu pamatuje jako režim. Telefon: panel vyjíždí zleva pod horní lištou,
+// otevírá a zavírá ho tlačítko „Stanice“ vlevo nahoře; po načtení je zavřený a volba se
+// neukládá (aplikace.css, oddíl Úzký displej).
 let panelOtevreny = true;
 
 function nactiPanel() {
@@ -186,28 +142,29 @@ function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
   plocha.classList.toggle("panel-schovany", !otevreny);
   nastavOvladatelnost();
   const popis = otevreny ? t("Schovat panel se stanicemi", "Hide the station panel")
-                         : t("Zobrazit panel se stanicemi", "Show the station panel");
-  prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", popis);
+    : t("Zobrazit panel se stanicemi", "Show the station panel");
+  if (UZKY.matches) {                       // zavřený: tlačítko s nápisem, ať je jasné, co otevírá
+    prvky.prepinac.innerHTML = otevreny ? ikona("doleva", popis) : `${ikona("seznam")}<span>${t("Stanice", "Stations")}</span>`;
+  } else {
+    prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", popis);
+  }
   prvky.prepinac.title = popis;
   prvky.prepinac.setAttribute("aria-expanded", String(otevreny));
   if (!animovat) {
     void plocha.offsetWidth;                // prohlížeč stav použije hned, bez přejezdu
     requestAnimationFrame(() => plocha.classList.remove("bez-animace"));
   }
-  if (ulozit) {
+  if (ulozit && !UZKY.matches) {
     try { otevreny ? localStorage.removeItem("panel") : localStorage.setItem("panel", "schovany"); } catch { /* nevadí */ }
   }
 }
 
 prvky.prepinac.addEventListener("click", () => nastavPanel(!panelOtevreny));
 
-// Kolik pixelů mapy zakrývá panel (aby stanice po přiblížení nebyla pod ním).
+// Kolik pixelů mapy zakrývá panel (aby stanice po přiblížení nebyla pod ním). Na telefonu
+// zakrývá otevřený panel skoro celou mapu; mapa se tam řídí celou plochou (mapa.ukazStanici).
 function odsazeni() {
-  if (UZKY.matches) {
-    const obdelnik = prvky.panel.getBoundingClientRect();
-    const mapaObdelnik = document.querySelector("#mapa").getBoundingClientRect();
-    return { x: 0, y: Math.max(0, mapaObdelnik.bottom - obdelnik.top) };
-  }
+  if (UZKY.matches) return { x: 0, y: 0 };
   // offsetLeft a offsetWidth posun (transform) nezapočítají: dají místo panelu, i když zrovna vyjíždí
   return { x: panelOtevreny ? prvky.panel.offsetLeft + prvky.panel.offsetWidth : 0, y: 0 };
 }
@@ -258,18 +215,17 @@ function zobrazZalozku(zalozka) {
   aktualizujNavigaci();
 }
 
-// Mapa a panel nejdou ovládat (ani Tabem), když jsou pod jinou záložkou nebo je panel schovaný
+// Mapa a panel nejdou ovládat (ani Tabem), když jsou pod jinou záložkou nebo je panel schovaný.
+// Výjimka: hledání na telefonu ukazuje výsledky v panelu, i když je panel zavřený.
 function nastavOvladatelnost() {
   const naMape = stav.zalozka === "mapa";
   prvky.mapa.inert = !naMape;
   prvky.prepinac.inert = !naMape;
-  prvky.panel.inert = !naMape || (!panelOtevreny && !UZKY.matches);
+  prvky.panel.inert = !naMape || (!panelOtevreny && !stav.hledaniOtevrene);
 }
 
-// Telefon: plovoucí lišta se schová, když je spodní list vytažený nahoru (čte se detail),
-// a když je otevřené hledání, které ji dole nahradí
+// Telefon: otevřené hledání nahradí dole plovoucí lištu polem (aplikace.css)
 function aktualizujNavigaci() {
-  prvky.aplikace.classList.toggle("nav-skryta", UZKY.matches && stav.zalozka === "mapa" && poloha === "vysoko");
   prvky.aplikace.classList.toggle("hledani-otevrene", stav.hledaniOtevrene);
 }
 
@@ -337,7 +293,7 @@ const idStanice = (oznaceni) => stav.prvky.find((p) => p.id === oznaceni || p.pr
 // seznam na Mapě po kliknutí v Přehledu nedával smysl.
 function otevriStanici(id) {
   const odkud = stav.zalozka === "mapa" ? null : location.hash;
-  if (odkud && UZKY.matches) nastavPolohu("vysoko");   // i když je tatáž stanice na Mapě otevřená ve stažené poloze
+  if (odkud && !panelOtevreny) nastavPanel(true);   // i když je tatáž stanice na Mapě otevřená, ale panel zavřený
   location.hash = `#/stanice/${dbcStanice(id)}`;
   if (odkud) history.replaceState({ navrat: odkud }, "", location.href);   // nový záznam už je ten se stanicí
 }
@@ -355,7 +311,7 @@ function adresaAnalyzy(id, nastaveni) {
   const parametry = new URLSearchParams();
   for (const [klic, hodnota] of Object.entries(nastaveni)) {
     if (!(klic in VYCHOZI_ANALYZY) || hodnota === VYCHOZI_ANALYZY[klic] || hodnota === null || hodnota === undefined
-        || hodnota === false) continue;
+      || hodnota === false) continue;
     parametry.set(klic, klic === "srovnani" ? dbcStanice(hodnota) : hodnota === true ? "1" : hodnota);
   }
   const dotaz = parametry.toString();
@@ -369,8 +325,10 @@ function prectiAdresu() {
   const casti = cesta.split("/").filter(Boolean);
   const parametry = new URLSearchParams(dotaz);
   if (casti[0] === "prehled") return { zalozka: "prehled", stanice: null, nastaveni: {} };
-  if (casti[0] === "analyza") return { zalozka: "analyza", stanice: casti[1] ? decodeURIComponent(casti[1]) : null,
-                                       nastaveni: nastaveniAnalyzy(parametry) };
+  if (casti[0] === "analyza") return {
+    zalozka: "analyza", stanice: casti[1] ? decodeURIComponent(casti[1]) : null,
+    nastaveni: nastaveniAnalyzy(parametry)
+  };
   const nastaveni = {};
   if (parametry.has("velicina")) nastaveni.velicina = parametry.get("velicina");
   if (OBDOBI[parametry.get("obdobi")] || parametry.get("obdobi") === "vlastni") nastaveni.obdobi = parametry.get("obdobi");
@@ -444,12 +402,9 @@ async function podleAdresy() {
   prvky.detail.scrollTop = 0;
   seznam.vyber(id);
   mapa.zvyrazni(id);
-  if (UZKY.matches) {
-    nastavPolohu("vysoko");
-  } else {
-    if (!panelOtevreny) nastavPanel(true);  // detail je v panelu (stanice vybraná na mapě)
-    mapa.priblizNa(id);
-  }
+  if (!panelOtevreny) nastavPanel(true);    // detail je v panelu (stanice vybraná na mapě)
+  if (UZKY.matches) mapa.ukazStanici(id);   // přiblížení by pod panelem nebylo vidět
+  else mapa.priblizNa(id);
   nastavTitulek(prvek?.properties.nazev ?? oznaceni);
   await detail.otevri(id, nastaveni);
 }
@@ -462,7 +417,6 @@ function zobrazSeznam() {
   prvky.seznam.classList.remove("skryte");
   seznam.vyber(null);
   mapa.zvyrazni(null);
-  if (UZKY.matches && poloha === "vysoko") nastavPolohu("pulka");
   nastavTitulek(null);
 }
 
@@ -484,9 +438,8 @@ prvky.hledani.addEventListener("input", () => {
   }
   seznam.hledej(prvky.hledani.value);
   if (stav.vybrana) location.hash = "#/";
-  if (UZKY.matches && poloha !== "vysoko" && stav.hledaniOtevrene) nastavPolohu("vysoko");
-  if (UZKY.matches && poloha === "nizko") nastavPolohu("pulka");
-  if (!panelOtevreny) nastavPanel(true);    // výsledky hledání jsou v panelu
+  // výsledky hledání jsou v panelu; na telefonu ho ukáže hledání přes celou obrazovku samo
+  if (!panelOtevreny && !UZKY.matches) nastavPanel(true);
 });
 prvky.hledani.addEventListener("keydown", (u) => {
   if (naseptavac.klavesa(u)) return;
@@ -507,13 +460,13 @@ prvky.hledani.addEventListener("focus", () => {
 });
 prvky.hledani.addEventListener("blur", () => naseptavac.zavri());
 
-// Telefon: kulaté tlačítko vedle záložek otevře pole hledání dole, nad klávesnicí. Na Mapě se
-// list vytáhne nahoru, aby byly výsledky vidět nad polem. Zavřením se hledání smaže.
+// Telefon: kulaté tlačítko vedle záložek otevře pole hledání dole, nad klávesnicí. Na Mapě je
+// seznam s výsledky přes celou obrazovku nad polem (aplikace.css). Zavřením se hledání smaže.
 function otevriHledani() {
   stav.hledaniOtevrene = true;
   seznam.seradPodleShody(true);
   aktualizujNavigaci();
-  if (stav.zalozka === "mapa") nastavPolohu("vysoko");
+  nastavOvladatelnost();
   prvky.hledani.focus();                      // hned v obsluze klepnutí, jinak telefon neukáže klávesnici
   if (stav.zalozka !== "mapa" && prvky.hledani.value) naseptavac.zobraz(prvky.hledani.value);
 }
@@ -527,8 +480,8 @@ function zavriHledani() {
   seznam.hledej("");
   naseptavac.zavri();
   prvky.hledani.blur();
-  if (stav.zalozka === "mapa" && !stav.vybrana && poloha === "vysoko") nastavPolohu("pulka");
   aktualizujNavigaci();
+  nastavOvladatelnost();
 }
 
 prvky.hledatKruh.addEventListener("click", otevriHledani);
@@ -597,7 +550,7 @@ async function obnovData() {
     await detail.obnov();
   } catch {
     zprava(t("Data se nepodařilo obnovit. Zkusím to znovu za pět minut.",
-             "The data could not be refreshed. I will try again in five minutes."));
+      "The data could not be refreshed. I will try again in five minutes."));
   } finally {
     prvky.prubeh.classList.remove("aktivni");
   }
@@ -615,8 +568,8 @@ function chybaPriStartu(chyba) {
     <div class="karta zvyraznena">
       <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data teď nejde načíst", "The data cannot be loaded right now")}</h3></div>
       <p>${souborem ? t("Stránka je otevřená jako soubor z disku. Spusť API a otevři ji přes něj:",
-                        "The page is open as a file from the disk. Start the API and open the page through it:")
-                    : f.bezpecne(chyba.message)}</p>
+    "The page is open as a file from the disk. Start the API and open the page through it:")
+      : f.bezpecne(chyba.message)}</p>
       <p>${t("Ve složce projektu (s aktivním", "In the project folder (with")} <code>.venv</code>${t("):", " activated):")}
          <code>python -m backend.api</code>, ${t("pak v prohlížeči", "then in the browser")} <code>http://127.0.0.1:8000</code>.</p>
       <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">${t("Zkusit znovu", "Try again")}</button></div>
@@ -640,7 +593,7 @@ async function start() {
   await podleAdresy();
 }
 
-document.querySelector(".znak").addEventListener("click", () => { if (!panelOtevreny) nastavPanel(true); });
+document.querySelector(".znak").addEventListener("click", () => { if (!panelOtevreny && !UZKY.matches) nastavPanel(true); });
 
 // Po změně jazyka: lišta, panel, seznam, mapa a otevřený detail (grafy se založí znovu)
 priZmeneJazyka(() => {
@@ -664,13 +617,12 @@ popisZalozek();
 prvky.hledatKruh.innerHTML = ikona("hledat");
 prvky.zavritHledani.innerHTML = ikona("zpet");
 nastavMotiv(nactiMotiv(), false);
-nastavPolohu(poloha);
-nastavPanel(nactiPanel(), { ulozit: false, animovat: false });
+nastavPanel(UZKY.matches ? false : nactiPanel(), { ulozit: false, animovat: false });
 UZKY.addEventListener("change", () => {
   mapa.prepocitejVelikost();
   if (!UZKY.matches) zavriHledani();
-  nastavPolohu(poloha);
-  nastavOvladatelnost();
+  // telefon: otevřený, jen když je vybraná stanice; počítač: jak si prohlížeč pamatuje
+  nastavPanel(UZKY.matches ? Boolean(stav.vybrana) : nactiPanel(), { ulozit: false, animovat: false });
 });
 start();
 setInterval(obnovData, OBNOVA_DAT);

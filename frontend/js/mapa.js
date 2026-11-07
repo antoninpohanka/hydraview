@@ -105,8 +105,10 @@ export class Mapa {
       const minule = this.vlastnosti.get(id);
       let m = this.znacky.get(id);
       if (!m) {
-        m = L.marker([lat, lon], { icon: ikonaZnacky(v.stav), keyboard: true, title: v.nazev,
-                                   riseOnHover: true, zIndexOffset: vyska(v.stav) });
+        m = L.marker([lat, lon], {
+          icon: ikonaZnacky(v.stav), keyboard: true, title: v.nazev,
+          riseOnHover: true, zIndexOffset: vyska(v.stav)
+        });
         m.bindTooltip(() => popisZnacky(this.vlastnosti.get(id)), { direction: "top", offset: [0, -14], opacity: 1 });
         m.on("click", () => this.priVyberu(id));
         m.on("add", () => this.#tridy(id));
@@ -159,12 +161,23 @@ export class Mapa {
     this.mapa.flyTo(this.mapa.unproject(bod, zoom), zoom, { duration: 0.6 });
   }
 
+  // Telefon: otevřený panel zakrývá skoro celou mapu, přiblížení by nebylo vidět a animace by
+  // běžela zároveň s vyjížděním panelu. Stanice mimo výřez mapy se jen přesune doprostřed, bez
+  // animace, aby byla vidět po zavření panelu; stanice ve výřezu (klik na mapě) se nechá být.
+  ukazStanici(id) {
+    const m = this.znacky.get(id);
+    if (!m || this.mapa.getBounds().contains(m.getLatLng())) return;
+    this.mapa.setView(m.getLatLng(), Math.max(this.mapa.getZoom(), 10), { animate: false });
+  }
+
   zobrazVse() {
     const body = [...this.znacky.values()].map((m) => m.getLatLng());
     if (!body.length) return;
     const { x, y } = this.odsazeni();
-    this.mapa.fitBounds(L.latLngBounds(body), { paddingTopLeft: [x + 24, 24], paddingBottomRight: [64, y + 24],
-                                               maxZoom: 11 });
+    this.mapa.fitBounds(L.latLngBounds(body), {
+      paddingTopLeft: [x + 24, 24], paddingBottomRight: [64, y + 24],
+      maxZoom: 11
+    });
   }
 
   prepocitejVelikost() {
@@ -200,7 +213,7 @@ export class Mapa {
         const podleZoomu = () => {
           for (const tlacitko of tlacitka) {
             const naKraji = tlacitko.dataset.smer === "1" ? mapa.getZoom() >= mapa.getMaxZoom()
-                                                          : mapa.getZoom() <= mapa.getMinZoom();
+              : mapa.getZoom() <= mapa.getMinZoom();
             tlacitko.classList.toggle("disabled", naKraji);
             tlacitko.setAttribute("aria-disabled", String(naKraji));
           }
@@ -218,7 +231,7 @@ export class Mapa {
     obal.setAttribute("aria-label", t("Přiblížení mapy", "Map zoom"));
     for (const tlacitko of obal.querySelectorAll("button")) {
       const [jmeno, popis] = tlacitko.dataset.smer === "1" ? ["pridat", t("Přiblížit", "Zoom in")]
-                                                            : ["odebrat", t("Oddálit", "Zoom out")];
+        : ["odebrat", t("Oddálit", "Zoom out")];
       tlacitko.title = popis;
       tlacitko.innerHTML = ikona(jmeno, popis);
     }
