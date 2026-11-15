@@ -596,15 +596,11 @@ document.addEventListener("visibilitychange", () => {
 function chybaPriStartu(chyba) {
   stav.chybaStartu = chyba;                  // po změně jazyka se karta vypíše znovu
   const obal = document.querySelector(".chyba-cela");
-  const souborem = location.protocol === "file:";
   obal.innerHTML = `
     <div class="karta zvyraznena">
-      <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data teď nejde načíst", "The data cannot be loaded right now")}</h3></div>
-      <p>${souborem ? t("Stránka je otevřená jako soubor z disku. Spusť API a otevři ji přes něj:",
-    "The page is open as a file from the disk. Start the API and open the page through it:")
-      : f.bezpecne(chyba.message)}</p>
-      <p>${t("Ve složce projektu (s aktivním", "In the project folder (with")} <code>.venv</code>${t("):", " activated):")}
-         <code>python -m backend.api</code>, ${t("pak v prohlížeči", "then in the browser")} <code>http://127.0.0.1:8000</code>.</p>
+      <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data jsou momentálně nedostupná", "The data are unavailable")}</h3></div>
+      <p>${t("Omlouváme se za komplikace. Hydrologická data jsou momentálně nedostupná nebo se nepodařilo spojit se serverem. Zkuste to prosím později.",
+    "We apologize for the inconvenience. Hydrological data are currently unavailable or the server could not be reached. Please try again later.")}</p>
       <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">${t("Zkusit znovu", "Try again")}</button></div>
     </div>`;
   obal.classList.remove("skryte");

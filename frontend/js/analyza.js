@@ -305,6 +305,8 @@ export class Analyza {
   #vyplnPovodi() {
     const misto = this.prvek.querySelector(".karta-povodi .obsah");
     if (!misto) return;
+    const stranka = this.prvek.closest(".stranka");
+    const posun = stranka?.scrollTop;
     const p = this.povodi;
     if (p === null) {
       misto.innerHTML = '<div class="nacitani-blok"><div class="nacitani"></div></div>';
@@ -351,6 +353,7 @@ export class Analyza {
         za ${f.bezpecne(p.obdobi_normalu ?? "")} pro tytéž měsíce (100 % = obvyklý průtok). Klepnutím na stanici ji vyberete níž.`,
           `Mean discharge from ${f.datum(p.od)} to ${f.datum(p.do)} compared with the CHMI long-term mean for
         ${f.bezpecne(p.obdobi_normalu ?? "")} for the same months (100% = usual discharge). Tap a station to choose it below.`)}</p>`;
+    if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
   // Mapa bez podkladu: obrys povodí a stanice; zeměpisná délka se zkrátí kosinem šířky,
@@ -477,8 +480,8 @@ export class Analyza {
     }
     const pasmo = m.pasmo === "p10_p90" ? t("obvyklé rozpětí: do pásma spadá 8 let z 10", "usual range: 8 years out of 10 fall within the band")
       : t("rozpětí od nejmenší po největší hodnotu ostatních let", "range from the lowest to the highest value of the other years");
-    return `<section class="karta siroka" aria-label="${t("Rok v měsících", "The year by month")}">
-      <div class="karta-hlava">${ikona("kalendar")}<h3>${t("Rok v měsících", "The year by month")}</h3></div>
+    return `<section class="karta siroka" aria-label="${t("Rok po měsících", "The year by month")}">
+      <div class="karta-hlava">${ikona("kalendar")}<h3>${t("Rok po měsících", "The year by month")}</h3></div>
       <p class="veta">${veta}</p>
       <div class="graf-obal"><canvas data-graf="mesice" role="img" aria-label="${t("Měsíční průměry: obvyklé rozpětí a poslední rok",
       "Monthly means: usual range and the last year")}"></canvas></div>

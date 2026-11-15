@@ -26,7 +26,7 @@ export class Mapa {
     this.mapa = L.map(prvek, { zoomControl: false, minZoom: 6, maxZoom: 17 });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> contributors',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.mapa);
     this.mapa.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se náš text
