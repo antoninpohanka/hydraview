@@ -129,7 +129,7 @@ export class Prehled {
       ? ` · ${t("poslední předpověď ČHMÚ", "latest CHMI forecast")} ${f.denACas(info.posledni_predpoved)}` : "";
     return `<p class="cerstvost${stare ? " stare" : ""}">${ikona("cas")}<span>${t("Poslední měření", "Last measurement")}
       ${f.denACas(info.posledni_mereni)} (${f.predChvili(info.posledni_mereni)})${stare
-        ? t(" – stahování asi neběží", " – downloading is probably not running") : ""}${predpoved}</span></p>`;
+        ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}${predpoved}</span></p>`;
   }
 
   // --- Kde voda stoupá -------------------------------------------------------------------

@@ -124,7 +124,7 @@ export class Analyza {
     this.#vyplnPovodi();
   }
 
-  async #nactiAnalyzu() {
+  async #nactiAnalyzu(posun) {
     this.prerusit?.abort();
     this.prerusit = new AbortController();
     const id = this.id;
@@ -137,7 +137,7 @@ export class Analyza {
       if (chyba.name === "AbortError") return;
       this.data = chyba;
     }
-    this.#vykresli();
+    this.#vykresli({ posun });
     await this.#nactiSrovnani();
   }
 
@@ -210,10 +210,12 @@ export class Analyza {
     const jinaVelicina = zmena.velicina && zmena.velicina !== this.data?.velicina;
     this.nastaveni = n;
     if (jinaVelicina) {
+      const posun = this.prvek.closest(".stranka")?.scrollTop;
+      const minVyskaKaret = this.prvek.querySelector(".analyza-karty")?.offsetHeight ?? 0;
       this.data = null;
       this.srovnani = null;
-      this.#vykresli();
-      this.#nactiAnalyzu();
+      this.#vykresli({ posun, minVyskaKaret });
+      this.#nactiAnalyzu(posun);
     } else if ("vyvoj" in zmena) {
       this.#vykresliVyvoj();
     } else {
@@ -230,12 +232,13 @@ export class Analyza {
     this.grafSrovnani = null;
   }
 
-  #vykresli() {
+  #vykresli({ posun, minVyskaKaret = 0 } = {}) {
     const stranka = this.prvek.closest(".stranka");
-    const posun = stranka?.scrollTop;
+    if (posun === undefined) posun = stranka?.scrollTop;
     this.#znic();
     const s = this.prvky.find((p) => p.id === this.id)?.properties;
     const nazev = s ? s.nazev : this.id;
+    const stylKaret = minVyskaKaret ? ` style="min-height:${minVyskaKaret}px"` : "";
     this.prvek.innerHTML = `
       <div class="stranka-hlava">
         <h2>${t("Analýza", "Analysis")}</h2>
@@ -256,7 +259,7 @@ export class Analyza {
         <span class="mezera"></span>
         <button type="button" class="btn btn-text btn-sm ripple focus-ring-outer" data-akce="mapa">${ikona("mapa")}${t("Na mapě", "On the map")}</button>
       </div>
-      <div class="mrizka analyza-karty">${this.#karty()}</div>`;
+      <div class="mrizka analyza-karty"${stylKaret}>${this.#karty()}</div>`;
     this.#vyplnPovodi();
     this.#napojGrafy();
     this.#vyplnSrovnani();

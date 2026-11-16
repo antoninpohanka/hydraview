@@ -164,7 +164,7 @@ export class Seznam {
     cerstvost.classList.toggle("stare", stari > 3 * 3600e3);
     cerstvost.innerHTML = `${ikona("cas")}<span>${t("Poslední měření", "Last measurement")} ${f.denACas(info.posledni_mereni, { dlouhyMesic: true })}
       (${f.predChvili(info.posledni_mereni)})${stari > 3 * 3600e3
-        ? t(" – stahování asi neběží", " – downloading is probably not running") : ""}</span>`;
+        ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}</span>`;
   }
 
   #vykresliFiltry() {
