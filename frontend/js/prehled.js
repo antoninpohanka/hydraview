@@ -34,14 +34,10 @@ export class Prehled {
   async zobraz(info, prvky, { znovu = false } = {}) {
     this.info = info;
     this.prvky = prvky;
-    if (znovu) {
-      this.predpovedi = null;
-      this.zaver = null;
-    }
     this.#vykresli();
     const ulohy = [];
-    if (this.predpovedi === null) ulohy.push(this.#nactiPredpovedi());
-    if (this.zaver === null) ulohy.push(this.#nactiZaver());
+    if (znovu || this.predpovedi === null) ulohy.push(this.#nactiPredpovedi());
+    if (znovu || this.zaver === null) ulohy.push(this.#nactiZaver());
     await Promise.all(ulohy);
   }
 
@@ -57,17 +53,17 @@ export class Prehled {
       <div class="stranka-hlava">
         <h2>${t("Přehled povodí", "Basin overview")}</h2>
         <p>${t("Co se teď děje na stanicích české části povodí Odry. Klepnutím na stanici ji otevřete na mapě.",
-               "What is happening now at the stations in the Czech part of the Odra basin. Tap a station to open it on the map.")}</p>
+      "What is happening now at the stations in the Czech part of the Odra basin. Tap a station to open it on the map.")}</p>
       </div>
       <div class="mrizka">
         ${this.#kartaStavu()}
         ${this.#kartaStoupani()}
         <section class="karta karta-predpovedi" aria-label="${t("Předpovědi ČHMÚ", "CHMI forecasts")}">
-          <div class="karta-hlava">${ikona("predpoved")}<h3>${t("Co čekají předpovědi ČHMÚ", "What the CHMI forecasts expect")}</h3></div>
+          <div class="karta-hlava">${ikona("predpoved")}<h3>${t("Očekávání předpovědí ČHMÚ", "CHMI forecasts expectations")}</h3></div>
           <div class="obsah"></div>
         </section>
         <section class="karta siroka karta-zaver" aria-label="Bohumín">
-          <div class="karta-hlava">${ikona("vlny")}<h3>${t("Bohumín: kde Odra opouští Česko", "Bohumín: where the Odra leaves Czechia")}</h3></div>
+          <div class="karta-hlava">${ikona("vlny")}<h3>${t("Bohumín: stanice, kde Odra opouští Česko", "Bohumín: the station, where the Odra leaves Czechia")}</h3></div>
           <div class="obsah"></div>
         </section>
       </div>`;
@@ -133,7 +129,7 @@ export class Prehled {
       ? ` · ${t("poslední předpověď ČHMÚ", "latest CHMI forecast")} ${f.denACas(info.posledni_predpoved)}` : "";
     return `<p class="cerstvost${stare ? " stare" : ""}">${ikona("cas")}<span>${t("Poslední měření", "Last measurement")}
       ${f.denACas(info.posledni_mereni)} (${f.predChvili(info.posledni_mereni)})${stare
-        ? t(" – stahování asi neběží", " – downloading is probably not running") : ""}${predpoved}</span></p>`;
+        ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}${predpoved}</span></p>`;
   }
 
   // --- Kde voda stoupá -------------------------------------------------------------------
@@ -186,6 +182,8 @@ export class Prehled {
   #vyplnPredpovedi() {
     const misto = this.prvek.querySelector(".karta-predpovedi .obsah");
     if (!misto) return;
+    const stranka = this.prvek.closest(".stranka");
+    const posun = stranka?.scrollTop;
     if (this.predpovedi === null) {
       misto.innerHTML = '<div class="nacitani-blok"><div class="nacitani"></div></div>';
       return;
@@ -214,13 +212,13 @@ export class Prehled {
     const naStanicich = f.pocet(vazne.length, ["stanici", "stanicích", "stanicích"], ["station", "stations"]);
     const veta = vazne.length
       ? t(`Podle předpovědí dosáhne voda stupně povodňové aktivity na ${naStanicich}.`,
-          `According to the forecasts, the water will reach a flood level at ${naStanicich}.`)
+        `According to the forecasts, the water will reach a flood level at ${naStanicich}.`)
       : t("Podle předpovědí voda nikde nedosáhne stupně povodňové aktivity.",
-          "According to the forecasts, the water will not reach a flood level anywhere.");
+        "According to the forecasts, the water will not reach a flood level anywhere.");
     const radky = vazne.map((p) => {
       const n = p.nejvyssi;
       return this.#radek(podleId.get(p.stanice), `${f.cislo(n.hodnota, p.velicina)} ${f.jednotka(p.jednotka)}`,
-                         f.denACas(n.cas), n.stav, t(`nejvýš ${stav(n.stav).nazev}`, `up to ${stav(n.stav).nazev}`));
+        f.denACas(n.cas), n.stav, t(`nejvýš ${stav(n.stav).nazev}`, `up to ${stav(n.stav).nazev}`));
     }).join("");
     misto.innerHTML = `
       <p class="veta">${veta}</p>
@@ -229,8 +227,9 @@ export class Prehled {
         <div class="cipy-stanic">${sucho.map((p) => this.#cip(podleId.get(p.stanice), "sucho")).join("")}</div></div>` : ""}
       <p class="popis t-body-sm">${t(`Předpovědních stanic: ${platne.length}. Předpovědi sahají do ${f.denACas(konec)}. U stanice
         je nejvyšší předpovězená hodnota a stupeň, kterého by podle limitů stanice dosáhla.`,
-        `Forecast stations: ${platne.length}. The forecasts run until ${f.denACas(konec)}. Each station shows the highest
+      `Forecast stations: ${platne.length}. The forecasts run until ${f.denACas(konec)}. Each station shows the highest
         forecast value and the flood level it would reach under the station limits.`)}</p>`;
+    if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
   // --- Bohumín ---------------------------------------------------------------------------
@@ -259,7 +258,11 @@ export class Prehled {
   #vyplnZaver() {
     const karta = this.prvek.querySelector(".karta-zaver");
     if (!karta) return;
+    const stranka = this.prvek.closest(".stranka");
+    const posun = stranka?.scrollTop;
     const misto = karta.querySelector(".obsah");
+    this.graf?.znic();
+    this.graf = null;
     if (this.zaver === false) {
       karta.hidden = true;                      // Bohumín v databázi není nebo nejde načíst
       return;
@@ -283,11 +286,11 @@ export class Prehled {
         <span class="casove-razitko">${ikona("cas")}${f.denACas(a.cas)}</span>
       </div>
       <div class="graf-obal"><canvas role="img" aria-label="${t("Graf posledních dní stanice Bohumín",
-        "Chart of the last days at Bohumín")}"></canvas></div>
+      "Chart of the last days at Bohumín")}"></canvas></div>
       <div class="graf-legenda t-body-sm">
         <span><b style="color:var(--md-sys-color-primary)">━</b> ${f.bezpecne(f.nazevVeliciny(velicina))} [${jednotka}]</span>
         ${platna ? `<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ČHMÚ od ${f.denACas(predpoved.pocatek)}`,
-          `CHMI forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
+        `CHMI forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
       </div>
       <button type="button" class="btn btn-tonal btn-sm ripple focus-ring-outer odkaz-tlacitko" data-stanice="${f.bezpecne(prvek.id)}">
         ${ikona("mapa")}${t("Otevřít stanici na mapě", "Open the station on the map")}</button>`;
@@ -303,5 +306,6 @@ export class Prehled {
       normal: null,
       volby: { predpoved: true, limity: true, starsi: false, normal: false, od, do: doCas, osaSLimity: false },
     });
+    if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 }

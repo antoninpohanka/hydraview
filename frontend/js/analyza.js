@@ -1,9 +1,3 @@
-// Záložka Analýza: dlouhé řady vybrané stanice z denních průměrů (backend/analyza.py)
-// a průtok v celém povodí za posledních 30 dní proti dlouhodobému průměru. Nahoře povodí,
-// pod ním výběr stanice a veličiny, pod nimi karty: úplnost dat, základní čísla, rok
-// v měsících, vývoj po letech, největší a nejmenší hodnoty, dny ve stupních povodňové
-// aktivity a v suchu, srovnání s jinou stanicí. Každá karta má větu pro laika.
-
 import { api, ChybaApi } from "./api.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, grafDnu, grafMesicu, grafRoku, grafSrovnani, grafUplnosti } from "./graf.js";
@@ -33,7 +27,7 @@ const nazevMesice = (mesic, padOd = false) => {
   if (anglicky()) return MESICE_EN[mesic - 1];
   // „v lednu“: 6. pád pro větu „nejvíc vody bývá v …“
   return padOd ? ["lednu", "únoru", "březnu", "dubnu", "květnu", "červnu", "červenci", "srpnu", "září", "říjnu",
-                  "listopadu", "prosinci"][mesic - 1] : MESICE[mesic - 1];
+    "listopadu", "prosinci"][mesic - 1] : MESICE[mesic - 1];
 };
 
 // Úseky let jako text: [[1945, 1947], [1960, 1960]] -> „1945–1947, 1960“
@@ -130,7 +124,7 @@ export class Analyza {
     this.#vyplnPovodi();
   }
 
-  async #nactiAnalyzu() {
+  async #nactiAnalyzu(posun) {
     this.prerusit?.abort();
     this.prerusit = new AbortController();
     const id = this.id;
@@ -143,7 +137,7 @@ export class Analyza {
       if (chyba.name === "AbortError") return;
       this.data = chyba;
     }
-    this.#vykresli();
+    this.#vykresli({ posun });
     await this.#nactiSrovnani();
   }
 
@@ -207,7 +201,7 @@ export class Analyza {
   #vyberStanici(id) {
     if (id === this.id) return;
     this.priZmene(id, { ...this.nastaveni, velicina: null, srovnani: this.nastaveni.srovnani === id ? null : this.nastaveni.srovnani },
-                  { nova: true });
+      { nova: true });
   }
 
   #zmen(zmena) {
@@ -216,10 +210,12 @@ export class Analyza {
     const jinaVelicina = zmena.velicina && zmena.velicina !== this.data?.velicina;
     this.nastaveni = n;
     if (jinaVelicina) {
+      const posun = this.prvek.closest(".stranka")?.scrollTop;
+      const minVyskaKaret = this.prvek.querySelector(".analyza-karty")?.offsetHeight ?? 0;
       this.data = null;
       this.srovnani = null;
-      this.#vykresli();
-      this.#nactiAnalyzu();
+      this.#vykresli({ posun, minVyskaKaret });
+      this.#nactiAnalyzu(posun);
     } else if ("vyvoj" in zmena) {
       this.#vykresliVyvoj();
     } else {
@@ -236,21 +232,22 @@ export class Analyza {
     this.grafSrovnani = null;
   }
 
-  #vykresli() {
+  #vykresli({ posun, minVyskaKaret = 0 } = {}) {
     const stranka = this.prvek.closest(".stranka");
-    const posun = stranka?.scrollTop;
+    if (posun === undefined) posun = stranka?.scrollTop;
     this.#znic();
     const s = this.prvky.find((p) => p.id === this.id)?.properties;
     const nazev = s ? s.nazev : this.id;
+    const stylKaret = minVyskaKaret ? ` style="min-height:${minVyskaKaret}px"` : "";
     this.prvek.innerHTML = `
       <div class="stranka-hlava">
         <h2>${t("Analýza", "Analysis")}</h2>
         <p>${t("Dlouhodobá data stanic: kolik jich je, jaké hodnoty bývají, jak se mění během roku i po letech a kdy byly povodně a sucha.",
-               "Long-term station data: how much there is, what values are usual, how they change during the year and over the years, and when floods and droughts occurred.")}</p>
+      "Long-term station data: how much there is, what values are usual, how they change during the year and over the years, and when floods and droughts occurred.")}</p>
       </div>
       <section class="karta siroka karta-povodi" aria-label="${t("Průtok v povodí", "Discharge in the basin")}">
         <div class="karta-hlava">${ikona("vlny")}<h3>${t("Průtok v povodí za posledních 30 dní proti obvyklému",
-          "Discharge in the basin over the last 30 days compared with usual")}</h3></div>
+        "Discharge in the basin over the last 30 days compared with usual")}</h3></div>
         <div class="obsah"></div>
       </section>
       <div class="vyber-stanice">
@@ -262,7 +259,7 @@ export class Analyza {
         <span class="mezera"></span>
         <button type="button" class="btn btn-text btn-sm ripple focus-ring-outer" data-akce="mapa">${ikona("mapa")}${t("Na mapě", "On the map")}</button>
       </div>
-      <div class="mrizka analyza-karty">${this.#karty()}</div>`;
+      <div class="mrizka analyza-karty"${stylKaret}>${this.#karty()}</div>`;
     this.#vyplnPovodi();
     this.#napojGrafy();
     this.#vyplnSrovnani();
@@ -286,7 +283,7 @@ export class Analyza {
     }
     if (d instanceof Error) {
       const text = d instanceof ChybaApi && d.kod === 404 ? t("Tahle stanice v databázi není.", "This station is not in the database.")
-                                                         : d.message;
+        : d.message;
       return `<section class="karta siroka"><div class="upozorneni">${ikona("chyba")}<p>${f.bezpecne(text)}</p></div></section>`;
     }
     if (!d.dni) {
@@ -294,8 +291,8 @@ export class Analyza {
         `The station has no ${f.nazevVeliciny(d.velicina).toLowerCase()} data.`)}</p></section>`;
     }
     return [this.#kartaUplnosti(), this.#kartaCisel(), this.#kartaMesicu(), this.#kartaVyvoje(),
-            this.#kartaExtremu("nejvetsi"), this.#kartaExtremu("nejmensi"), this.#kartaDnu(), this.#kartaSrovnani(),
-            this.#metoda()].join("");
+    this.#kartaExtremu("nejvetsi"), this.#kartaExtremu("nejmensi"), this.#kartaDnu(), this.#kartaSrovnani(),
+    this.#metoda()].join("");
   }
 
   get #jednotka() {
@@ -311,6 +308,8 @@ export class Analyza {
   #vyplnPovodi() {
     const misto = this.prvek.querySelector(".karta-povodi .obsah");
     if (!misto) return;
+    const stranka = this.prvek.closest(".stranka");
+    const posun = stranka?.scrollTop;
     const p = this.povodi;
     if (p === null) {
       misto.innerHTML = '<div class="nacitani-blok"><div class="nacitani"></div></div>';
@@ -346,8 +345,8 @@ export class Analyza {
         <div class="mapa-povodi">${this.#svgPovodi(p)}</div>
         <div class="povodi-seznamy">
           ${serazene.length <= 8
-            ? `<h4>${t("Od nejméně po nejvíc vody", "From least to most water")}</h4><ol>${serazene.map(polozka).join("")}</ol>`
-            : `<h4>${t("Nejméně vody", "Least water")}</h4><ol>${serazene.slice(0, 4).map(polozka).join("")}</ol>
+        ? `<h4>${t("Od nejméně po nejvíc vody", "From least to most water")}</h4><ol>${serazene.map(polozka).join("")}</ol>`
+        : `<h4>${t("Nejméně vody", "Least water")}</h4><ol>${serazene.slice(0, 4).map(polozka).join("")}</ol>
                <h4>${t("Nejvíc vody", "Most water")}</h4><ol>${serazene.slice(-4).reverse().map(polozka).join("")}</ol>`}
           <ul class="legenda-trid">${[...TRIDY.map(([, tr]) => tr), "bez-dat"].map((tr) => `
             <li class="trida-${tr}"><span class="tecka${tr === "bez-dat" ? " bez-dat" : ""}"></span>${popisTridy(tr)}</li>`).join("")}</ul>
@@ -355,8 +354,9 @@ export class Analyza {
       </div>
       <p class="popis t-body-sm">${t(`Průměrný průtok od ${f.datum(p.od)} do ${f.datum(p.do)} proti dlouhodobému průměru ČHMÚ
         za ${f.bezpecne(p.obdobi_normalu ?? "")} pro tytéž měsíce (100 % = obvyklý průtok). Klepnutím na stanici ji vyberete níž.`,
-        `Mean discharge from ${f.datum(p.od)} to ${f.datum(p.do)} compared with the CHMI long-term mean for
+          `Mean discharge from ${f.datum(p.od)} to ${f.datum(p.do)} compared with the CHMI long-term mean for
         ${f.bezpecne(p.obdobi_normalu ?? "")} for the same months (100% = usual discharge). Tap a station to choose it below.`)}</p>`;
+    if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
   // Mapa bez podkladu: obrys povodí a stanice; zeměpisná délka se zkrátí kosinem šířky,
@@ -382,7 +382,7 @@ export class Analyza {
       const [x, y] = xy([s.lon, s.lat]).split(",");
       const trida = tridaProcent(s.procent);
       const text = s.procent === null ? `${s.nazev}: ${t("bez dat", "no data")}`
-                                      : `${s.nazev}: ${procento(s.procent)} ${t("obvyklého průtoku", "of usual discharge")}`;
+        : `${s.nazev}: ${procento(s.procent)} ${t("obvyklého průtoku", "of usual discharge")}`;
       return `<circle class="stanice-bod trida-${trida}${trida === "bez-dat" ? " bez-dat" : ""}${s.stanice === this.id ? " vybrana" : ""}"
         cx="${x}" cy="${y}" r="${s.stanice === this.id ? 9 : 7}" tabindex="0" role="button" data-stanice="${f.bezpecne(s.stanice)}"
         aria-label="${f.bezpecne(text)}"><title>${f.bezpecne(text)}</title></circle>`;
@@ -402,18 +402,18 @@ export class Analyza {
       t(`Denní data od ${f.datum(this.data.od)} do ${f.datum(this.data.do)}: ${let_}, celkem ${dni}.`,
         `Daily data from ${f.datum(this.data.od)} to ${f.datum(this.data.do)}: ${let_}, ${dni} in total.`),
       u.chybi.length ? t(`Celé roky chybí: ${useky(u.chybi)}.`, `Whole years missing: ${useky(u.chybi)}.`)
-                     : t("Žádný rok mezi nimi nechybí celý.", "No year in between is missing entirely."),
+        : t("Žádný rok mezi nimi nechybí celý.", "No year in between is missing entirely."),
       u.neuplne.length ? t(`Neúplné roky (méně než ${this.data.pravidla.min_dnu_roku} dní): ${u.neuplne.length}.`,
-                           `Incomplete years (fewer than ${this.data.pravidla.min_dnu_roku} days): ${u.neuplne.length}.`) : "",
+        `Incomplete years (fewer than ${this.data.pravidla.min_dnu_roku} days): ${u.neuplne.length}.`) : "",
       overene.length ? t(`Ověřená data ČHMÚ jsou do roku ${overene[overene.length - 1].rok}, novější jen provozní.`,
-                         `Verified CHMI data reach the year ${overene[overene.length - 1].rok}, newer ones are operational only.`)
-                     : t("Všechna data jsou provozní, ověřená ČHMÚ zatím nejsou.", "All data are operational, there are no verified CHMI data yet."),
+        `Verified CHMI data reach the year ${overene[overene.length - 1].rok}, newer ones are operational only.`)
+        : t("Všechna data jsou provozní, ověřená ČHMÚ zatím nejsou.", "All data are operational, there are no verified CHMI data yet."),
     ].filter(Boolean).join(" ");
     return `<section class="karta" aria-label="${t("Úplnost dat", "Data completeness")}">
       <div class="karta-hlava">${ikona("kalendar")}<h3>${t("Kolik je dat", "How much data there is")}</h3></div>
       <p class="veta">${vety}</p>
       <div class="maly-graf"><canvas data-graf="uplnost" role="img" aria-label="${t("Počet dní s daty v jednotlivých letech",
-        "Number of days with data in each year")}"></canvas></div>
+      "Number of days with data in each year")}"></canvas></div>
       <div class="graf-legenda t-body-sm"><span><b style="color:var(--md-sys-color-primary)">■</b> ${t("ověřená data", "verified data")}</span>
         <span><b style="color:var(--md-sys-color-tertiary)">■</b> ${t("provozní data", "operational data")}</span></div>
     </section>`;
@@ -429,11 +429,11 @@ export class Analyza {
       chmu = c.z_dat !== null && c.pokryti >= c.min_pokryti
         ? t(`ČHMÚ uvádí dlouhodobý průměrný průtok za ${c.od}–${c.do} ${this.#hodnota(c.chmu)}. Z denních dat v databázi
             vychází za stejné období ${this.#hodnota(c.z_dat)}.`,
-            `CHMI gives a long-term mean discharge of ${this.#hodnota(c.chmu)} for ${c.od}–${c.do}. The daily data in the
+          `CHMI gives a long-term mean discharge of ${this.#hodnota(c.chmu)} for ${c.od}–${c.do}. The daily data in the
             database give ${this.#hodnota(c.z_dat)} for the same period.`)
         : t(`ČHMÚ uvádí dlouhodobý průměrný průtok za ${c.od}–${c.do} ${this.#hodnota(c.chmu)}. Z toho období má databáze jen
             ${procento(c.pokryti * 100)} dní, srovnání by nebylo spolehlivé.`,
-            `CHMI gives a long-term mean discharge of ${this.#hodnota(c.chmu)} for ${c.od}–${c.do}. The database has only
+          `CHMI gives a long-term mean discharge of ${this.#hodnota(c.chmu)} for ${c.od}–${c.do}. The database has only
             ${procento(c.pokryti * 100)} of the days of that period, so a comparison would not be reliable.`);
     }
     return `<section class="karta" aria-label="${t("Základní čísla", "Basic figures")}">
@@ -445,7 +445,7 @@ export class Analyza {
         ${udaj(t("Největší denní průměr", "Highest daily mean"), this.#hodnota(z.maximum.hodnota), f.datum(z.maximum.datum))}
       </div>
       ${z.p10 !== null ? `<p class="veta">${t(`V 8 dnech z 10 je hodnota mezi ${this.#hodnota(z.p10)} a ${this.#hodnota(z.p90)}.`,
-        `On 8 days out of 10, the value is between ${this.#hodnota(z.p10)} and ${this.#hodnota(z.p90)}.`)}</p>` : ""}
+      `On 8 days out of 10, the value is between ${this.#hodnota(z.p10)} and ${this.#hodnota(z.p90)}.`)}</p>` : ""}
       ${chmu ? `<p class="popis">${chmu}</p>` : ""}
     </section>`;
   }
@@ -471,23 +471,23 @@ export class Analyza {
         let srovnani;
         if (v === "Q") {
           srovnani = t(`${procento(posledni.letos / posledni.median * 100)} obvyklé hodnoty`,
-                       `${procento(posledni.letos / posledni.median * 100)} of the typical value`);
+            `${procento(posledni.letos / posledni.median * 100)} of the typical value`);
         } else {
           const o = `${f.cislo(Math.abs(rozdil), v)} ${this.#jednotka}`;
           srovnani = v === "H" ? t(`o ${o} ${rozdil >= 0 ? "výš" : "níž"} než obvykle`, `${o} ${rozdil >= 0 ? "higher" : "lower"} than usual`)
-                               : t(`o ${o} ${rozdil >= 0 ? "tepleji" : "chladněji"} než obvykle`, `${o} ${rozdil >= 0 ? "warmer" : "colder"} than usual`);
+            : t(`o ${o} ${rozdil >= 0 ? "tepleji" : "chladněji"} než obvykle`, `${o} ${rozdil >= 0 ? "warmer" : "colder"} than usual`);
         }
         veta += " " + t(`Průměr za ${mesic}: ${this.#hodnota(posledni.letos)}, obvykle ${this.#hodnota(posledni.median)} (${srovnani}).`,
-                        `Mean for ${mesic}: ${this.#hodnota(posledni.letos)}, typically ${this.#hodnota(posledni.median)} (${srovnani}).`);
+          `Mean for ${mesic}: ${this.#hodnota(posledni.letos)}, typically ${this.#hodnota(posledni.median)} (${srovnani}).`);
       }
     }
     const pasmo = m.pasmo === "p10_p90" ? t("obvyklé rozpětí: do pásma spadá 8 let z 10", "usual range: 8 years out of 10 fall within the band")
-                                        : t("rozpětí od nejmenší po největší hodnotu ostatních let", "range from the lowest to the highest value of the other years");
-    return `<section class="karta siroka" aria-label="${t("Rok v měsících", "The year by month")}">
-      <div class="karta-hlava">${ikona("kalendar")}<h3>${t("Rok v měsících", "The year by month")}</h3></div>
+      : t("rozpětí od nejmenší po největší hodnotu ostatních let", "range from the lowest to the highest value of the other years");
+    return `<section class="karta siroka" aria-label="${t("Rok po měsících", "The year by month")}">
+      <div class="karta-hlava">${ikona("kalendar")}<h3>${t("Rok po měsících", "The year by month")}</h3></div>
       <p class="veta">${veta}</p>
       <div class="graf-obal"><canvas data-graf="mesice" role="img" aria-label="${t("Měsíční průměry: obvyklé rozpětí a poslední rok",
-        "Monthly means: usual range and the last year")}"></canvas></div>
+      "Monthly means: usual range and the last year")}"></canvas></div>
       <div class="graf-legenda t-body-sm">
         <span><b style="color:hsl(from var(--md-sys-color-primary) h s l / 40%)">■</b> ${pasmo}</span>
         <span><b style="color:var(--md-sys-color-outline)">╍</b> ${t("medián (obvyklá hodnota)", "median (typical value)")}</span>
@@ -511,18 +511,18 @@ export class Analyza {
     } else {
       obsah = `<p class="veta veta-vyvoje">${this.#vetaVyvoje()}</p>
         <div class="graf-obal"><canvas data-graf="vyvoj" role="img" aria-label="${t("Roční hodnoty a průměr za 10 let",
-          "Annual values and the 10-year mean")}"></canvas></div>
+        "Annual values and the 10-year mean")}"></canvas></div>
         <div class="graf-legenda t-body-sm legenda-vyvoje"></div>`;
     }
     const pozn = this.data.velicina === "H"
       ? `<p class="popis t-body-sm">${t("Vodní stav se mezi desítkami let nemusí dát srovnat: závisí na nule vodočtu a na korytě, které se mění. Pro dlouhé srovnání je spolehlivější průtok.",
-          "Water levels decades apart may not be comparable: they depend on the gauge zero and on the river bed, which change. Discharge is more reliable for long comparisons.")}</p>` : "";
+        "Water levels decades apart may not be comparable: they depend on the gauge zero and on the river bed, which change. Discharge is more reliable for long comparisons.")}</p>` : "";
     return `<section class="karta siroka karta-vyvoje" aria-label="${t("Vývoj po letech", "Development over the years")}">
       <div class="karta-hlava">${ikona("graf")}<h3>${t("Vývoj po letech", "Development over the years")}</h3></div>
       ${tlacitka}${obsah}
       <p class="popis t-body-sm">${t(`Jen úplné roky (aspoň ${this.data.pravidla.min_dnu_roku} dní). Čára je průměr posledních
         ${this.data.pravidla.klouzavy_prumer} let (z aspoň ${this.data.pravidla.min_let_v_okne} úplných), vyhladí výkyvy jednotlivých let.`,
-        `Complete years only (at least ${this.data.pravidla.min_dnu_roku} days). The line is the mean of the last
+      `Complete years only (at least ${this.data.pravidla.min_dnu_roku} days). The line is the mean of the last
         ${this.data.pravidla.klouzavy_prumer} years (of at least ${this.data.pravidla.min_let_v_okne} complete ones), it smooths the swings of single years.`)}</p>
       ${pozn}
     </section>`;
@@ -533,11 +533,13 @@ export class Analyza {
     const klic = this.nastaveni.vyvoj;
     const prumer = (r) => r.reduce((s, x) => s + x[klic], 0) / r.length;
     const posledni = roky.filter((r) => r.rok > roky[roky.length - 1].rok - 10);
-    const co = { prumer: t("ročních průměrů", "of the annual means"), maximum: t("ročních maxim", "of the annual maxima"),
-                 minimum: t("ročních minim", "of the annual minima") }[klic];
+    const co = {
+      prumer: t("ročních průměrů", "of the annual means"), maximum: t("ročních maxim", "of the annual maxima"),
+      minimum: t("ročních minim", "of the annual minima")
+    }[klic];
     return t(`Průměr ${co} za posledních 10 let (${posledni[0].rok}–${posledni[posledni.length - 1].rok}, ${posledni.length} úplných)
               je ${this.#hodnota(prumer(posledni))}, za celé období (${roky[0].rok}–${roky[roky.length - 1].rok}) ${this.#hodnota(prumer(roky))}.`,
-             `The mean ${co} over the last 10 years (${posledni[0].rok}–${posledni[posledni.length - 1].rok}, ${posledni.length} complete)
+      `The mean ${co} over the last 10 years (${posledni[0].rok}–${posledni[posledni.length - 1].rok}, ${posledni.length} complete)
               is ${this.#hodnota(prumer(posledni))}, over the whole period (${roky[0].rok}–${roky[roky.length - 1].rok}) ${this.#hodnota(prumer(roky))}.`);
   }
 
@@ -545,21 +547,25 @@ export class Analyza {
     const v = this.data.velicina;
     const radky = this.data.extremy[druh];
     const nadpis = druh === "nejvetsi"
-      ? { Q: t("Největší průtoky", "Highest discharges"), H: t("Nejvyšší vodní stavy", "Highest water levels"),
-          T: t("Nejteplejší dny", "Warmest days") }[v]
-      : { Q: t("Nejmenší průtoky", "Lowest discharges"), H: t("Nejnižší vodní stavy", "Lowest water levels"),
-          T: t("Nejchladnější dny", "Coldest days") }[v];
+      ? {
+        Q: t("Největší průtoky", "Highest discharges"), H: t("Nejvyšší vodní stavy", "Highest water levels"),
+        T: t("Nejteplejší dny", "Warmest days")
+      }[v]
+      : {
+        Q: t("Nejmenší průtoky", "Lowest discharges"), H: t("Nejnižší vodní stavy", "Lowest water levels"),
+        T: t("Nejchladnější dny", "Coldest days")
+      }[v];
     const popis = druh === "nejvetsi"
       ? t("Největší denní průměr každého roku, seřazené. Okamžitý vrchol povodně byl vyšší než denní průměr.",
-          "The highest daily mean of each year, sorted. The instantaneous flood peak was higher than the daily mean.")
+        "The highest daily mean of each year, sorted. The instantaneous flood peak was higher than the daily mean.")
       : t("Nejmenší denní průměr každého roku, seřazené.", "The lowest daily mean of each year, sorted.");
     return `<section class="karta" aria-label="${nadpis}">
       <div class="karta-hlava">${ikona(druh === "nejvetsi" ? "povoden" : "sucho")}<h3>${nadpis}</h3></div>
       <div class="tabulka-obal"><table class="tabulka">
         <thead><tr><th>#</th><th class="vlevo">${t("Datum", "Date")}</th><th>${f.bezpecne(this.#jednotka)}</th></tr></thead>
         <tbody>${radky.map((r, i) => `<tr><td>${i + 1}</td><td class="vlevo">${f.datum(r.datum)}${r.overeno ? ""
-          : ` <small style="color:var(--md-sys-color-on-surface-variant)">${t("provozní", "operational")}</small>`}${r.dni < this.data.pravidla.min_dnu_roku
-          && !(this.data.uplnost.roky.find((u) => u.rok === r.rok)?.probiha) ? " *" : ""}</td>
+      : ` <small style="color:var(--md-sys-color-on-surface-variant)">${t("provozní", "operational")}</small>`}${r.dni < this.data.pravidla.min_dnu_roku
+        && !(this.data.uplnost.roky.find((u) => u.rok === r.rok)?.probiha) ? " *" : ""}</td>
           <td>${f.cislo(r.hodnota, v)}</td></tr>`).join("")}</tbody>
       </table></div>
       <p class="popis t-body-sm">${popis}${radky.some((r) => r.dni < this.data.pravidla.min_dnu_roku) ? " " + t("* rok s neúplnými daty.", "* year with incomplete data.") : ""}</p>
@@ -572,7 +578,7 @@ export class Analyza {
     if (!d) {
       return `<section class="karta siroka"><div class="karta-hlava">${ikona("povoden")}<h3>${t("Dny ve stupních povodňové aktivity a v suchu",
         "Days at flood levels and in drought")}</h3></div><p class="prazdna-karta">${t("ČHMÚ pro tuto veličinu stanice neuvádí limity.",
-        "CHMI gives no limits for this quantity at this station.")}</p></section>`;
+          "CHMI gives no limits for this quantity at this station.")}</p></section>`;
     }
     const roky = d.roky;
     const spa = (r) => r.spa1 + r.spa2 + r.spa3 + r.extremni;
@@ -581,19 +587,19 @@ export class Analyza {
     const dni = (n) => f.pocet(n, ["den", "dny", "dní"], ["day", "days"]);
     const vety = [
       spa(nejvicSpa) ? t(`Nejvíc dní ve stupni povodňové aktivity: ${nejvicSpa.rok} (${dni(spa(nejvicSpa))}).`,
-                         `Most days at a flood level: ${nejvicSpa.rok} (${dni(spa(nejvicSpa))}).`)
-                     : t("Denní průměr žádného dne nedosáhl stupně povodňové aktivity.", "No daily mean reached a flood level."),
+        `Most days at a flood level: ${nejvicSpa.rok} (${dni(spa(nejvicSpa))}).`)
+        : t("Denní průměr žádného dne nedosáhl stupně povodňové aktivity.", "No daily mean reached a flood level."),
       nejvicSucha.sucho ? t(`Nejvíc dní v suchu: ${nejvicSucha.rok} (${dni(nejvicSucha.sucho)}).`,
-                            `Most days in drought: ${nejvicSucha.rok} (${dni(nejvicSucha.sucho)}).`) : "",
+        `Most days in drought: ${nejvicSucha.rok} (${dni(nejvicSucha.sucho)}).`) : "",
     ].filter(Boolean).join(" ");
     const podle = d.spa_podle && d.spa_podle !== this.data.velicina
       ? t(` Stupně se u stanice vyhlašují podle ${d.spa_podle === "Q" ? "průtoku" : "vodního stavu"}, tady jsou počítané z ${this.data.velicina === "Q" ? "průtoku" : "vodního stavu"}.`,
-          ` Flood levels at this station are declared by ${d.spa_podle === "Q" ? "discharge" : "water level"}; here they are calculated from ${this.data.velicina === "Q" ? "discharge" : "water level"}.`) : "";
+        ` Flood levels at this station are declared by ${d.spa_podle === "Q" ? "discharge" : "water level"}; here they are calculated from ${this.data.velicina === "Q" ? "discharge" : "water level"}.`) : "";
     return `<section class="karta siroka" aria-label="${t("Dny ve stupních a v suchu", "Days at flood levels and in drought")}">
       <div class="karta-hlava">${ikona("povoden")}<h3>${t("Dny ve stupních povodňové aktivity a v suchu", "Days at flood levels and in drought")}</h3></div>
       <p class="veta">${vety}</p>
       <div class="graf-obal"><canvas data-graf="dny" role="img" aria-label="${t("Počet dní ve stupních a v suchu v jednotlivých letech",
-        "Number of days at flood levels and in drought in each year")}"></canvas></div>
+      "Number of days at flood levels and in drought in each year")}"></canvas></div>
       <p class="popis t-body-sm">${t(`Podle dnešních limitů z katalogu ČHMÚ a z denních průměrů. Limity se v čase mění a denní průměr
         vyhladí vrchol povodně, čísla jsou proto přibližná.`, `Based on today's limits from the CHMI catalogue and on daily means. The
         limits change over time and the daily mean smooths the flood peak, so the numbers are approximate.`)}${podle}</p>
@@ -611,7 +617,7 @@ export class Analyza {
     }
     const moznosti = Object.keys(skupiny).sort().map((kod) => `<optgroup label="${f.bezpecne(`${kod} ${povodi[kod] ?? ""}`)}">
       ${skupiny[kod].sort((a, b) => (a.properties.tok ?? "").localeCompare(b.properties.tok ?? "", locale())
-        || a.properties.nazev.localeCompare(b.properties.nazev, locale()))
+      || a.properties.nazev.localeCompare(b.properties.nazev, locale()))
         .map((p) => `<option value="${f.bezpecne(p.id)}"${p.id === n.srovnani ? " selected" : ""}>${f.bezpecne(p.properties.nazev)}
           (${f.bezpecne(p.properties.tok ?? "–")})</option>`).join("")}</optgroup>`).join("");
     const roky = this.data.uplnost.roky.filter((r) => r.dni).map((r) => r.rok).reverse();
@@ -629,7 +635,7 @@ export class Analyza {
       </div>
       <div class="obsah-srovnani"></div>
       ${v === "Q" ? `<p class="popis t-body-sm">${t("Na km² plochy povodí (l/s/km²) jde srovnat i malou řeku s velkou: kolik vody odteče z každého km² povodí.",
-        "Per km² of basin area (l/s/km²) even a small river can be compared with a big one: how much water runs off each km² of the basin.")}</p>` : ""}
+      "Per km² of basin area (l/s/km²) even a small river can be compared with a big one: how much water runs off each km² of the basin.")}</p>` : ""}
     </section>`;
   }
 
@@ -643,6 +649,8 @@ export class Analyza {
     this.grafSrovnani?.znic();
     this.grafSrovnani = null;
     const n = this.nastaveni;
+    const prepinacKm2 = this.prvek.querySelector('[data-pole="km2"]');
+    if (prepinacKm2) prepinacKm2.disabled = !(this.#plocha(this.id) && this.#plocha(n.srovnani));
     if (!n.srovnani) {
       misto.innerHTML = `<p class="prazdna-karta">${t("Vyberte stanici, se kterou chcete tuto srovnat.", "Choose a station to compare this one with.")}</p>`;
       return;
@@ -701,8 +709,10 @@ export class Analyza {
     const jednotka = this.#jednotka;
     if (platno("uplnost")) this.grafy.push(grafUplnosti(platno("uplnost"), d.uplnost.roky));
     if (platno("mesice")) {
-      this.grafy.push(grafMesicu(platno("mesice"), d.mesice.mesice, { velicina: d.velicina, jednotka, rok: d.mesice.rok,
-                                                                     pasmo: d.mesice.pasmo }));
+      this.grafy.push(grafMesicu(platno("mesice"), d.mesice.mesice, {
+        velicina: d.velicina, jednotka, rok: d.mesice.rok,
+        pasmo: d.mesice.pasmo
+      }));
     }
     if (platno("dny")) this.grafy.push(grafDnu(platno("dny"), d.dny.roky));
     this.#vykresliVyvoj();
@@ -722,8 +732,10 @@ export class Analyza {
     this.grafVyvoje = grafRoku(platno, this.data.roky, { velicina: this.data.velicina, jednotka: this.#jednotka, klic });
     this.grafy.push(this.grafVyvoje);
     const barva = { prumer: "hsl(from var(--md-sys-color-primary) h s l / 45%)", maximum: "var(--stav-spa2)", minimum: "var(--stav-sucho)" }[klic];
-    const nazev = { prumer: t("roční průměr", "annual mean"), maximum: t("roční maximum (denní průměr)", "annual maximum (daily mean)"),
-                    minimum: t("roční minimum (denní průměr)", "annual minimum (daily mean)") }[klic];
+    const nazev = {
+      prumer: t("roční průměr", "annual mean"), maximum: t("roční maximum (denní průměr)", "annual maximum (daily mean)"),
+      minimum: t("roční minimum (denní průměr)", "annual minimum (daily mean)")
+    }[klic];
     karta.querySelector(".legenda-vyvoje").innerHTML = `<span><b style="color:${barva}">■</b> ${nazev}</span>
       <span><b style="color:var(--md-sys-color-primary)">━</b> ${t("průměr posledních 10 let", "mean of the last 10 years")}</span>`;
   }

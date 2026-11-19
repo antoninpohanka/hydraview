@@ -82,10 +82,11 @@ const datumVolby = () => ({ day: "numeric", month: mesic(), year: "numeric" });
 export const naDatum = (text) => (text instanceof Date ? text : new Date(text));
 
 // „18. 10. 14:00“, s rokem jen mimo letošek
-export function denACas(text) {
+export function denACas(text, { dlouhyMesic = false } = {}) {
   if (!text) return "–";
   const cas = naDatum(text);
-  const volby = cas.getFullYear() === new Date().getFullYear() ? denACasVolby() : { ...denACasVolby(), year: "numeric" };
+  const zaklad = dlouhyMesic ? { ...denACasVolby(), month: t("numeric", "long") } : denACasVolby();
+  const volby = cas.getFullYear() === new Date().getFullYear() ? zaklad : { ...zaklad, year: "numeric" };
   return zapisovac(Intl.DateTimeFormat, volby).format(cas);
 }
 

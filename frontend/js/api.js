@@ -14,8 +14,12 @@ export class ChybaApi extends Error {
 
   get message() {
     if (this.kod === 0) {
-      return t("Server neodpovídá. Běží API? (python -m backend.api)",
-               "The server is not responding. Is the API running? (python -m backend.api)");
+      return t("Nepodařilo se spojit se serverem.",
+               "Could not connect to the server.");
+    }
+    if (this.kod >= 500) {
+      return t("Data jsou momentálně nedostupná.",
+               "The data are currently unavailable.");
     }
     return t(this.detail ?? `Server odpověděl chybou ${this.kod}.`, `The server returned an error (HTTP ${this.kod}).`);
   }

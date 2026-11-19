@@ -13,16 +13,17 @@ const L = window.L;
 const UZEMI = [[49.4, 14.7], [51.05, 18.9]];
 
 export class Mapa {
-  // priVyberu(id): klik na stanici; odsazeni(): {x, y} kolik pixelů zakrývá panel
-  constructor(prvek, { priVyberu, odsazeni }) {
+  // priVyberu(id): klik na stanici; priVyberuPovodi(kod): klik na obrys povodí; odsazeni(): {x, y} kolik pixelů zakrývá panel
+  constructor(prvek, { priVyberu, priVyberuPovodi, odsazeni }) {
     this.priVyberu = priVyberu;
+    this.priVyberuPovodi = priVyberuPovodi;
     this.odsazeni = odsazeni;
     this.znacky = new Map();                 // id stanice -> L.marker
     this.vlastnosti = new Map();             // id stanice -> poslední vlastnosti z API
     this.vybrana = null;
     this.viditelne = null;                   // null = všechny, jinak Set id
 
-    this.mapa = L.map(prvek, { zoomControl: false, minZoom: 6, maxZoom: 17 });
+    this.mapa = L.map(prvek, { zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17 });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -31,6 +32,13 @@ export class Mapa {
     // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se náš text
     // přidává znovu na konec, takže pořadí zůstane stejné jako po načtení
     this.mapa.whenReady(() => this.#atribuce());
+    // Na telefonu je atribuce pruh u spodní hrany a lišta záložek nad ním (aplikace.css). Výšku
+    // pruhu (jeden nebo dva řádky podle šířky a jazyka) předáme CSS; 0 = mapa je skrytá, nechat.
+    const pruh = this.mapa.attributionControl.getContainer();
+    new ResizeObserver(() => {
+      const vyska = pruh.offsetHeight;
+      if (vyska) document.documentElement.style.setProperty("--vyska-atribuce", vyska + "px");
+    }).observe(pruh);
     // při malém přiblížení (celé povodí na telefonu) menší značky, viz aplikace.css
     const podleZoomu = () => prvek.classList.toggle("mapa-oddalena", this.mapa.getZoom() <= 7);
     this.mapa.on("zoomend", podleZoomu);
@@ -38,6 +46,7 @@ export class Mapa {
     podleZoomu();
     this.#priblizeni();
     this.#legenda();
+    this.#dvojdotykZoom(prvek);
   }
 
   async nactiPovodi() {
@@ -53,9 +62,13 @@ export class Mapa {
       style: () => this.#stylPovodi(false),
       interactive: true,
       onEachFeature: (prvek, vrstva) => {
+        // Leaflet jinak na SVG <path> pověsí posluchač focus, kvůli kterému Chrome při stisku myši
+        // prvek zaostří a přesune sticky popisek od kurzoru do středu polygonu povodí
+        vrstva._addFocusListeners = () => { };
         vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
         vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
         vrstva.on("mouseout", () => vrstva.setStyle(this.#stylPovodi(false)));
+        vrstva.on("click", () => this.priVyberuPovodi?.(prvek.properties.chp_2));
       },
     }).addTo(this.mapa);
     this.povodi.bringToBack();
@@ -105,8 +118,10 @@ export class Mapa {
       const minule = this.vlastnosti.get(id);
       let m = this.znacky.get(id);
       if (!m) {
-        m = L.marker([lat, lon], { icon: ikonaZnacky(v.stav), keyboard: true, title: v.nazev,
-                                   riseOnHover: true, zIndexOffset: vyska(v.stav) });
+        m = L.marker([lat, lon], {
+          icon: ikonaZnacky(v.stav), keyboard: true, title: v.nazev,
+          riseOnHover: true, zIndexOffset: vyska(v.stav)
+        });
         m.bindTooltip(() => popisZnacky(this.vlastnosti.get(id)), { direction: "top", offset: [0, -14], opacity: 1 });
         m.on("click", () => this.priVyberu(id));
         m.on("add", () => this.#tridy(id));
@@ -159,16 +174,127 @@ export class Mapa {
     this.mapa.flyTo(this.mapa.unproject(bod, zoom), zoom, { duration: 0.6 });
   }
 
+  // Telefon: otevřený panel zakrývá skoro celou mapu, přiblížení by nebylo vidět a animace by
+  // běžela zároveň s vyjížděním panelu. Stanice mimo výřez mapy se jen přesune doprostřed, bez
+  // animace, aby byla vidět po zavření panelu; stanice ve výřezu (klik na mapě) se nechá být.
+  ukazStanici(id) {
+    const m = this.znacky.get(id);
+    if (!m || this.mapa.getBounds().contains(m.getLatLng())) return;
+    this.mapa.setView(m.getLatLng(), Math.max(this.mapa.getZoom(), 10), { animate: false });
+  }
+
   zobrazVse() {
     const body = [...this.znacky.values()].map((m) => m.getLatLng());
     if (!body.length) return;
     const { x, y } = this.odsazeni();
-    this.mapa.fitBounds(L.latLngBounds(body), { paddingTopLeft: [x + 24, 24], paddingBottomRight: [64, y + 24],
-                                               maxZoom: 11 });
+    this.mapa.fitBounds(L.latLngBounds(body), {
+      paddingTopLeft: [x + 24, 24], paddingBottomRight: [64, y + 24],
+      maxZoom: 11
+    });
   }
 
   prepocitejVelikost() {
     this.mapa.invalidateSize({ pan: false });
+  }
+
+  // Jednoruční přiblížení na telefonu (jako Google Maps / Mapy.com): dvojité klepnutí s podržením
+  // druhého dotyku a tažením prstu dolů (přiblížit) nebo nahoru (oddálit). Prostý dvojklik
+  // bez tažení mapu nepřibližuje (doubleClickZoom je vypnuté).
+  #dvojdotykZoom(prvek) {
+    const mapa = this.mapa;
+    let prvniDotyk = null;
+    let aktivni = null;
+    let vypnuteTazeni = false;
+    let potlacKlikDo = 0;
+
+    const obnovTazeni = () => {
+      if (!vypnuteTazeni) return;
+      mapa.dragging.enable();
+      vypnuteTazeni = false;
+    };
+
+    const ukonci = (dokoncitZoom) => {
+      const stav = aktivni;
+      aktivni = null;
+      if (stav?.animRequest) L.Util.cancelAnimFrame(stav.animRequest);
+      obnovTazeni();
+      if (!stav?.moved) return;
+      potlacKlikDo = Date.now() + 350;
+      if (!dokoncitZoom) return;
+      if (mapa.options.zoomAnimation) mapa._animateZoom(stav.center, stav.zoom, true, false);
+      else mapa._move(stav.center, stav.zoom)._moveEnd(true);
+    };
+
+    prvek.addEventListener("click", (u) => {
+      if (Date.now() < potlacKlikDo) u.stopPropagation();
+    }, true);
+
+    prvek.addEventListener("touchstart", (u) => {
+      if (u.touches.length !== 1 || mapa._animatingZoom) {
+        prvniDotyk = null;
+        if (aktivni) ukonci(true);
+        return;
+      }
+      if (u.target.closest(".leaflet-control, .mapa-znacka")) {
+        prvniDotyk = null;
+        return;
+      }
+      const dotyk = u.touches[0];
+      const ted = Date.now();
+      if (prvniDotyk?.skoncil && ted - prvniDotyk.cas < 350
+        && Math.hypot(dotyk.clientX - prvniDotyk.x, dotyk.clientY - prvniDotyk.y) < 40) {
+        prvniDotyk = null;
+        const zoom = mapa.getZoom();
+        aktivni = { startY: dotyk.clientY, startZoom: zoom, center: mapa.getCenter(), zoom, moved: false, animRequest: null };
+        if (mapa.dragging.enabled()) {
+          mapa.dragging.disable();
+          vypnuteTazeni = true;
+        }
+        mapa._stop();
+      } else {
+        prvniDotyk = { cas: ted, x: dotyk.clientX, y: dotyk.clientY, skoncil: false };
+      }
+    }, { passive: true });
+
+    prvek.addEventListener("touchmove", (u) => {
+      if (prvniDotyk && !prvniDotyk.skoncil) {
+        const dotyk = u.touches[0];
+        if (!dotyk || Math.hypot(dotyk.clientX - prvniDotyk.x, dotyk.clientY - prvniDotyk.y) > 12) prvniDotyk = null;
+      }
+      if (!aktivni || u.touches.length !== 1) return;
+      u.preventDefault();
+      const y = u.touches[0].clientY;
+      if (!aktivni.moved) {
+        if (Math.abs(y - aktivni.startY) < 6) return;
+        aktivni.moved = true;
+        aktivni.startY = y;
+        mapa._moveStart(true, false);
+        return;
+      }
+      let novyZoom = aktivni.startZoom + (y - aktivni.startY) / 100;
+      const min = mapa.getMinZoom();
+      const max = mapa.getMaxZoom();
+      if (novyZoom > max || novyZoom < min) {
+        novyZoom = Math.max(min, Math.min(max, novyZoom));
+        aktivni.startZoom = novyZoom;
+        aktivni.startY = y;
+      }
+      aktivni.zoom = novyZoom;
+      if (aktivni.animRequest) L.Util.cancelAnimFrame(aktivni.animRequest);
+      aktivni.animRequest = L.Util.requestAnimFrame(() => {
+        if (aktivni) mapa._move(aktivni.center, aktivni.zoom, { pinch: true, round: false });
+      });
+    }, { passive: false });
+
+    const konecDotyku = (u) => {
+      if (prvniDotyk && !prvniDotyk.skoncil) {
+        if (u.type === "touchcancel" || Date.now() - prvniDotyk.cas > 250) prvniDotyk = null;
+        else prvniDotyk.skoncil = true;
+      }
+      if (aktivni) ukonci(true);
+    };
+    prvek.addEventListener("touchend", konecDotyku, { passive: true });
+    prvek.addEventListener("touchcancel", konecDotyku, { passive: true });
   }
 
   // Přiblížení a oddálení stejnými tlačítky jako legenda. Vestavěná tlačítka Leafletu mají
@@ -200,7 +326,7 @@ export class Mapa {
         const podleZoomu = () => {
           for (const tlacitko of tlacitka) {
             const naKraji = tlacitko.dataset.smer === "1" ? mapa.getZoom() >= mapa.getMaxZoom()
-                                                          : mapa.getZoom() <= mapa.getMinZoom();
+              : mapa.getZoom() <= mapa.getMinZoom();
             tlacitko.classList.toggle("disabled", naKraji);
             tlacitko.setAttribute("aria-disabled", String(naKraji));
           }
@@ -218,7 +344,7 @@ export class Mapa {
     obal.setAttribute("aria-label", t("Přiblížení mapy", "Map zoom"));
     for (const tlacitko of obal.querySelectorAll("button")) {
       const [jmeno, popis] = tlacitko.dataset.smer === "1" ? ["pridat", t("Přiblížit", "Zoom in")]
-                                                            : ["odebrat", t("Oddálit", "Zoom out")];
+        : ["odebrat", t("Oddálit", "Zoom out")];
       tlacitko.title = popis;
       tlacitko.innerHTML = ikona(jmeno, popis);
     }

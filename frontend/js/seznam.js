@@ -6,8 +6,10 @@ import * as f from "./format.js";
 import { t } from "./jazyk.js";
 import { PORADI, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 
-const kratkyNazevPovodi = (kod) => ({ "2-01": "Odra", "2-02": "Opava", "2-03": t("Ostravice a Olše", "Ostravice and Olše"),
-                                     "2-04": "Lužická Nisa" })[kod] ?? kod;
+const kratkyNazevPovodi = (kod) => ({
+  "2-01": "Odra", "2-02": "Opava", "2-03": t("Ostravice a Olše", "Ostravice and Olše"),
+  "2-04": "Lužická Nisa"
+})[kod] ?? kod;
 
 // bez diakritiky a velkých písmen: „cerna“ najde Černou Nisu (používá i naseptavac.js)
 export const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -59,7 +61,7 @@ export class Seznam {
   // Hlavička, filtry a řazení; seznam stanic se do ní vypíše zvlášť
   #kostra() {
     const razeni = [["stav", t("Podle stavu", "By status")], ["nazev", t("Podle názvu", "By name")],
-                    ["tok", t("Podle toku", "By river")]];
+    ["tok", t("Podle toku", "By river")]];
     this.prvek.innerHTML = `
       <div class="seznam-hlava"><h2>${t("Stanice", "Stations")}</h2><span class="pocet t-body-md"></span></div>
       <div class="cerstvost" aria-live="polite"></div>
@@ -99,12 +101,28 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
+  // Kliknutí na obrys povodí na mapě: vybere jen toto povodí, další kliknutí na totéž povodí výběr zruší
+  vyberPovodi(kod) {
+    const uzVybrane = this.povodi.size === 1 && this.povodi.has(kod);
+    this.povodi.clear();
+    if (kod && !uzVybrane) this.povodi.add(kod);
+    for (const cip of this.prvek.querySelectorAll('[data-filtr="povodi"] button[data-hodnota]')) {
+      const vybrany = this.povodi.has(cip.dataset.hodnota);
+      cip.setAttribute("aria-pressed", String(vybrany));
+      cip.querySelector(".zatrzeni")?.classList.toggle("skryte", !vybrany);
+    }
+    this.#vykresliSeznam();
+  }
+
   // prvky: features z /api/stanice; info: /api/info
   aktualizuj(prvky, info) {
+    const pohled = this.prvek.closest(".pohled");
+    const posun = pohled?.scrollTop;
     this.stanice = prvky.map((p) => ({ id: p.id, ...p.properties }));
     this.info = info;
     this.#vykresliFiltry();
     this.#vykresliSeznam();
+    if (pohled && posun !== undefined) pohled.scrollTop = posun;
   }
 
   hledej(dotaz) {
@@ -139,14 +157,14 @@ export class Seznam {
     const cerstvost = this.prvek.querySelector(".cerstvost");
     if (!info?.posledni_mereni) {
       cerstvost.innerHTML = `${ikona("varovani")}<span>${t("V databázi zatím nejsou žádná měření.",
-                                                          "There are no measurements in the database yet.")}</span>`;
+        "There are no measurements in the database yet.")}</span>`;
       return;
     }
     const stari = Date.now() - new Date(info.posledni_mereni).getTime();
     cerstvost.classList.toggle("stare", stari > 3 * 3600e3);
-    cerstvost.innerHTML = `${ikona("cas")}<span>${t("Poslední měření", "Last measurement")} ${f.denACas(info.posledni_mereni)}
+    cerstvost.innerHTML = `${ikona("cas")}<span>${t("Poslední měření", "Last measurement")} ${f.denACas(info.posledni_mereni, { dlouhyMesic: true })}
       (${f.predChvili(info.posledni_mereni)})${stari > 3 * 3600e3
-        ? t(" – stahování asi neběží", " – downloading is probably not running") : ""}</span>`;
+        ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}</span>`;
   }
 
   #vykresliFiltry() {
@@ -169,7 +187,7 @@ export class Seznam {
         ${f.bezpecne(stav(kod).nazev)} <span class="cisla">${pocetStavu[kod] ?? 0}</span>
       </button>`).join("");
     this.prvek.querySelector(".pocet").textContent = f.pocet(this.stanice.length, ["stanice", "stanice", "stanic"],
-                                                             ["station", "stations"]);
+      ["station", "stations"]);
   }
 
   #vykresliSeznam() {
@@ -190,7 +208,7 @@ export class Seznam {
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.seznamPrvek.innerHTML = viditelne.length ? viditelne.map((s) => this.#polozka(s)).join("")
       : `<li class="prazdny-seznam">${t("Žádná stanice neodpovídá hledání nebo filtrům.",
-                                        "No station matches the search or filters.")}</li>`;
+        "No station matches the search or filters.")}</li>`;
     if (posun !== undefined) this.prvek.closest(".pohled").scrollTop = posun;
     this.priZmeneFiltru(viditelne.length === this.stanice.length ? null : new Set(viditelne.map((s) => s.id)));
   }
@@ -201,7 +219,7 @@ export class Seznam {
     const text = (v) => `${f.cislo(s[v], v)} ${v === "Q" ? "m³/s" : "cm"}`;
     const hlavni = s[prvni] !== null ? text(prvni) : s[druha] !== null ? text(druha) : "–";
     const vedlejsi = s[prvni] !== null && s[druha] !== null ? text(druha)
-                     : s.cas ? f.hodinyAMinuty(s.cas) : t("bez dat", "no data");
+      : s.cas ? f.hodinyAMinuty(s.cas) : t("bez dat", "no data");
     const tend = TENDENCE[s.tendence];                  // neznámý kód ze serveru se prostě nezobrazí
     const tendence = tend ? ikona(tend.ikona, tend.nazev) : "";
     const vybrana = s.id === this.vybrana;
