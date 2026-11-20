@@ -2,9 +2,9 @@
  *
  * Tvary, písmo, pohyb a stíny jsou oficiální tokeny Googlu (vendor/material,
  * balíček @material/web 2.5.0, licence Apache 2.0). Tady jsou jen věci navíc:
- *  - barvy rolí vygenerované z naší výchozí barvy knihovnou Material Color Utilities
+ *  - barvy rolí vygenerované z výchozí barvy platformy knihovnou Material Color Utilities
  *    0.4.0 (schéma Expressive, specifikace 2025, výchozí barva #0b6bcb),
- *  - barvy stavů stanic (naše volba, popsaná v navod-frontend.md),
+ *  - barvy stavů stanic (vlastní volba),
  *  - písmo Roboto Flex z vlastní složky (stránka nesmí záviset na cizím serveru).
  *
  * Tokeny Googlu jsou ve vrstvách (@layer md.sys…), tyhle bez vrstvy, takže mají přednost.
@@ -82,7 +82,7 @@
   --md-sys-color-scrim: #000000;
   --md-sys-color-shadow: #000000;
 
-  /* Barvy stavů stanic: naše volba (HCT, viz navod-frontend.md). Od chladných k teplým;
+  /* Barvy stavů stanic: vlastní volba (HCT). Od chladných k teplým;
      stupně SPA jako u výstrah žlutá, oranžová, červená, extrémní povodeň fialová.
      Sucho okrová a normální stav modrá podle tabulky na webu ČHMÚ. */
   --stav-normalni: light-dark(#4492ca, #6db7f2);

@@ -1,6 +1,6 @@
 // Zápis čísel, jednotek, časů a názvů v jazyce stránky (jazyk.js): česky „1 520“, „9,04“,
 // „18. 10. 14:00“, anglicky „1,520“, „9.04“, „18 Oct, 14:00“. Časy přicházejí z API v UTC
-// (2026-10-18T12:00:00Z), zobrazují se v místním čase prohlížeče (u nás SEČ, nebo SELČ).
+// (2026-10-18T12:00:00Z), zobrazují se v místním čase prohlížeče (v Česku SEČ, nebo SELČ).
 
 import { anglicky, locale, t } from "./jazyk.js";
 
@@ -61,11 +61,6 @@ export function cislo(hodnota, velicina = null) {
   if (hodnota === null || hodnota === undefined || Number.isNaN(hodnota)) return "–";
   if (velicina === "Q") return zapisovac(Intl.NumberFormat, Math.abs(hodnota) >= 100 ? CISLA.Qvelky : CISLA.Qmaly).format(hodnota);
   return zapisovac(Intl.NumberFormat, CISLA[velicina] ?? CISLA.obecny).format(hodnota);
-}
-
-export function hodnotaSJednotkou(hodnota, velicina, jednotkaText) {
-  if (hodnota === null || hodnota === undefined) return "–";
-  return `${cislo(hodnota, velicina)} ${jednotka(jednotkaText)}`;
 }
 
 export function znamenko(hodnota, velicina) {

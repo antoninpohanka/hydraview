@@ -1,6 +1,7 @@
-# Umožňuje psát typy jako `list[str]` a `str | None` i ve starších Pythonech
-# (3.7–3.9). Musí být úplně první příkaz souboru, hned za docstringem.
-from __future__ import annotations
+# Vymezení zájmového území: které stanice z katalogu ČHMÚ leží v povodí Odry (bod stanice
+# uvnitř polygonu vrstvy rozvodnic). Spouští se ručně, jednou: python vymez_povodi.py
+# Výstup data/stanice_povodi_odry.csv čte stahování; stanice, které do povodí přibudou
+# později, do něj připisuje samo kolo stahování (backend/pipeline/run.py).
 
 import argparse          # zpracování přepínačů z příkazové řádky (--inspect)
 import json              # čtení katalogu stanic
@@ -12,18 +13,18 @@ import pandas as pd                # tabulka bez geometrie
 from shapely.geometry import Point # jeden bod v rovině
 
 # ---------------------------------------------------------------------------
-# Nastavení — uprav cesty podle toho, kam sis soubory stáhl
+# Nastavení: vstupy a výstupy (cesty vůči složce projektu)
 # ---------------------------------------------------------------------------
 
 # Katalog stanic: /hydrology/recent/metadata/meta1-<RRRRMMDD>.json
-# (meta2 je číselník veličin — pro vymezení ho nepotřebujeme)
+# (meta2 je číselník veličin, pro vymezení není potřeba)
 KATALOG = Path("data-input/meta1.json")
 ROZVODNICE = Path("data/rozvodnice.geojson")   # vrstva rozvodnic z opendat ČHMÚ
 VYSTUP = Path("data/stanice_povodi_odry.csv")
 VYSTUP_XLSX = Path("data/stanice_povodi_odry.xlsx")
 
 # Ověřeno 18. 9. 2026: stažená vrstva obsahuje POUZE povodí Odry — čtyři
-# polygony II. řádu (2-01 až 2-04). Filtr proto není potřeba a necháváme ho
+# polygony II. řádu (2-01 až 2-04). Filtr proto není potřeba a je
 # vypnutý (None). Kdyby se stahovala vrstva celé ČR, stačí nastavit
 # SLOUPEC_CHP = "chp_2" a PREFIX_ODRA = "2".
 SLOUPEC_CHP = None
@@ -69,27 +70,27 @@ def nacti_katalog(cesta: Path) -> pd.DataFrame:
     """
     Načte katalog stanic z JSONu a vrátí ho jako tabulku (DataFrame).
 
-    Katalog ČHMÚ přichází ve dvou tvarech (viz kvalita-dat.md, nález A1):
+    Katalog ČHMÚ přichází ve dvou tvarech:
 
       a) seznam objektů:   [{"ID": ..., "LAT": ...}, ...]
       b) obal DataCollection s odděleným hlavičkovým řádkem:
          {"data": {"header": "ID,LAT,LON", "values": [[...], [...]]}}
 
-    Varianta b) ukládá hodnoty jako holé seznamy (nález A2). Záznamy proto
-    skládáme podle `header`, NIKDY podle pevných indexů — kdyby ČHMÚ přidalo
+    Varianta b) ukládá hodnoty jako holé seznamy. Záznamy se proto
+    skládají podle `header`, NIKDY podle pevných indexů — kdyby ČHMÚ přidalo
     sloupec doprostřed, pevné indexy by tiše četly špatné hodnoty.
     """
     # encoding="utf-8" je na Windows nutné: bez něj by Python sáhl po
     # systémovém kódování a na názvech stanic s háčky by spadl.
     syrovy = json.loads(cesta.read_text(encoding="utf-8"))
 
-    # --- varianta b): najdeme uzel s hlavičkou a hodnotami ---
+    # --- varianta b): uzel s hlavičkou a hodnotami ---
     uzel = _najdi_datacollection(syrovy)
     if uzel is not None:
         header = uzel["header"]
 
         # `header` bývá jeden řetězec "objID,DBC,...", ale pro jistotu
-        # zvládneme i případ, kdy by přišel rovnou jako seznam.
+        # funguje i případ, kdy by přišel rovnou jako seznam.
         surove_nazvy = header.split(",") if isinstance(header, str) else header
 
         # .strip() ořeže případné mezery kolem názvů sloupců.
@@ -104,14 +105,14 @@ def nacti_katalog(cesta: Path) -> pd.DataFrame:
 
     # --- varianta a) schovaná o úroveň níž: {"neco": [{...}, {...}]} ---
     for hodnota in (syrovy.values() if isinstance(syrovy, dict) else []):
-        # Zajímá nás jen neprázdný seznam, jehož první prvek je slovník.
+        # Hledá se jen neprázdný seznam, jehož první prvek je slovník.
         if isinstance(hodnota, list) and hodnota and isinstance(hodnota[0], dict):
             return pd.DataFrame(hodnota)
 
-    # Radši se zastavíme, než abychom vrátili prázdnou tabulku, která by
+    # Raději skončit chybou než vrátit prázdnou tabulku, která by
     # dál v programu vypadala jako platný (ale prázdný) výsledek.
     raise ValueError(
-        "Nepoznávám strukturu katalogu. Spusť skript s --inspect a pošli mi výpis."
+        "Nepoznávám strukturu katalogu. Co v souboru je, vypíše: python vymez_povodi.py --inspect"
     )
 
 
@@ -120,34 +121,34 @@ def _najdi_datacollection(uzel):
     Rekurzivně prolézá strom JSONu a vrátí první slovník, který má zároveň
     klíč 'header' i 'values'.
 
-    Podtržítko na začátku názvu je dohoda mezi programátory: tohle je vnitřní
-    pomocná funkce, zvenku ji nevolej. Python to nijak nevynucuje.
+    Podtržítko na začátku názvu je dohoda mezi programátory: jde o vnitřní
+    pomocnou funkci modulu, která se zvenku nevolá. Python to nijak nevynucuje.
 
-    Rekurze = funkce volá sama sebe. Logika je: "jsi to ty? vrať se.
-    nejsi? polož stejnou otázku každému svému potomkovi."
+    Rekurze = funkce volá sama sebe. Když je uzel hledaný slovník, vrátí ho,
+    jinak stejně prohledá všechny jeho potomky.
 
-    Píšeme to takhle místo natvrdo `syrovy["data"]["data"]`, aby to fungovalo
-    i kdyby ČHMÚ přidalo nebo ubralo obalovou úroveň.
+    Hledání místo pevné cesty `syrovy["data"]["data"]` funguje, i kdyby ČHMÚ
+    přidalo nebo ubralo obalovou úroveň.
     """
     if isinstance(uzel, dict):
         # Podmínka konce rekurze: tenhle slovník je ten hledaný.
         if "header" in uzel and "values" in uzel:
             return uzel
 
-        # Jinak se zeptáme každé hodnoty ve slovníku.
+        # Jinak se prohledá každá hodnota ve slovníku.
         for hodnota in uzel.values():
             nalez = _najdi_datacollection(hodnota)
-            if nalez is not None:   # našel potomek? hned to posíláme výš
+            if nalez is not None:   # potomek ho našel: výsledek jde rovnou výš
                 return nalez
 
     elif isinstance(uzel, list):
-        # U seznamu se ptáme každé položky.
+        # U seznamu se prohledá každá položka.
         for polozka in uzel:
             nalez = _najdi_datacollection(polozka)
             if nalez is not None:
                 return nalez
 
-    # Ani tenhle uzel, ani nikdo pod ním. None znamená "nenašel jsem".
+    # Ani tenhle uzel, ani nikdo pod ním. None znamená "nenalezeno".
     return None
 
 
@@ -159,8 +160,8 @@ def najdi_sloupec(df: pd.DataFrame, kandidati: list[str]) -> str | None:
     Existuje proto, aby skript přežil, kdyby ČHMÚ sloupec přejmenovalo —
     seznam kandidátů je seřazený podle pravděpodobnosti.
     """
-    # Slovník {NÁZEV VELKÝMI: původní název}, abychom mohli hledat
-    # bez ohledu na velikost písmen a vrátit přitom původní podobu.
+    # Slovník {NÁZEV VELKÝMI: původní název}: hledá se bez ohledu
+    # na velikost písmen a vrací se přitom původní podoba.
     mapa = {s.upper(): s for s in df.columns}
 
     for kandidat in kandidati:
@@ -179,23 +180,23 @@ def vymez(katalog: pd.DataFrame, povodi: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     Z katalogu vybere stanice, jejichž souřadnice leží uvnitř některého
     z polygonů povodí. Vrátí tabulku stanic doplněnou o atributy polygonu.
     """
-    # --- 1. Najdeme sloupce se souřadnicemi ---------------------------------
+    # --- 1. Sloupce se souřadnicemi -----------------------------------------
     # GEOGR1 = zeměpisná šířka, GEOGR2 = délka (ověřeno na meta1 z 17. 9. 2026:
     # GEOGR1 je v rozsahu 48,6–51,0 a GEOGR2 v 12,4–18,8, což odpovídá ČR).
     sl_lat = najdi_sloupec(katalog, ["GEOGR1", "LAT", "LATITUDE", "GPS_LAT", "Y"])
     sl_lon = najdi_sloupec(katalog, ["GEOGR2", "LON", "LONG", "LONGITUDE", "GPS_LON", "X"])
 
     if not sl_lat or not sl_lon:
-        # Do hlášky dáváme seznam dostupných sloupců, aby bylo hned vidět,
+        # Hláška vypíše seznam dostupných sloupců, aby bylo hned vidět,
         # co v souboru doopravdy je, a nemuselo se to dohledávat.
         raise ValueError(
-            f"Nenašel jsem sloupce se souřadnicemi. Dostupné: {list(katalog.columns)}"
+            f"V katalogu chybí sloupce se souřadnicemi. Dostupné: {list(katalog.columns)}"
         )
 
-    # --- 2. Vyčistíme souřadnice --------------------------------------------
+    # --- 2. Čištění souřadnic -----------------------------------------------
     # V JSONu můžou souřadnice přijít jako text, prázdný řetězec nebo null.
-    # errors="coerce" znamená: co nejde převést na číslo, nahraď NaN
-    # (Not a Number) místo toho, abys spadl.
+    # errors="coerce" znamená: co nejde převést na číslo, se nahradí NaN
+    # (Not a Number), místo aby převod spadl.
     katalog[sl_lat] = pd.to_numeric(katalog[sl_lat], errors="coerce")
     katalog[sl_lon] = pd.to_numeric(katalog[sl_lon], errors="coerce")
 
@@ -206,23 +207,23 @@ def vymez(katalog: pd.DataFrame, povodi: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     if bez_souradnic.any():          # .any() = je aspoň jedno True?
         print(f"  ! {bez_souradnic.sum()} stanic nemá souřadnice, vynechávám je")
         # Vlnovka ~ je negace masky; katalog[maska] vybere odpovídající řádky.
-        # Čte se: "nech jen řádky, které NEjsou bez souřadnic".
+        # Čte se: "jen řádky, které NEjsou bez souřadnic".
         katalog = katalog[~bez_souradnic]
 
-    # --- 3. Z dvojic čísel uděláme body -------------------------------------
+    # --- 3. Body z dvojic čísel ---------------------------------------------
     # zip spáruje oba sloupce po dvojicích, comprehension z každé udělá bod.
     #
     # POZOR: Point bere souřadnice v pořadí x, y — tedy NEJDŘÍV DÉLKU,
     # pak šířku. Lidé i ČHMÚ píšou opačně ("50,7 N, 15,6 E"). Kdyby se to
     # prohodilo, body skončí u Somálska a výsledek bude prázdný bez chyby.
     stanice = gpd.GeoDataFrame(
-        katalog.copy(),   # .copy() = pracujeme na vlastní kopii, ne na vstupu
+        katalog.copy(),   # .copy() = vlastní kopie, vstup zůstane beze změny
         geometry=[Point(lon, lat) for lon, lat in zip(katalog[sl_lon], katalog[sl_lat])],
         crs="EPSG:4326",  # jen ŠTÍTEK "tahle čísla jsou WGS-84", nic nepřepočítává
     )
 
-    # --- 4. Srovnáme souřadnicové systémy -----------------------------------
-    # PAST (kvalita-dat.md, D1): některé vrstvy rozvodnic jsou v EPSG:3035,
+    # --- 4. Sjednocení souřadnicových systémů -------------------------------
+    # PAST: některé vrstvy rozvodnic jsou v EPSG:3035,
     # kde jsou souřadnice v metrech (čísla řádu milionů), kdežto stanice jsou
     # ve stupních. Bez převodu `within` nespadne — jen na všechno odpoví False.
     if povodi.crs is None:
@@ -237,7 +238,7 @@ def vymez(katalog: pd.DataFrame, povodi: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     # sjoin = spatial join. Funguje jako JOIN v SQL, jen se nespojuje podle
     # shody klíče, ale podle polohy.
     #   predicate="within" — podmínkou je "bod leží uvnitř polygonu"
-    #   how="inner"        — ponech jen stanice, ke kterým se polygon našel
+    #   how="inner"        — zůstanou jen stanice, ke kterým se polygon našel
     return gpd.sjoin(stanice, povodi, how="inner", predicate="within")
 
 
@@ -254,10 +255,10 @@ def uloz_xlsx(df: pd.DataFrame, cesta: Path) -> None:
     znamená. Hodnotu `2-01` si vyloží jako datum 2. ledna a kód stanice
     `001000` jako číslo 1000 bez vedoucích nul. Data se tím nenávratně mění.
 
-    Soubor .xlsx naproti tomu nese u každé buňky i její typ. Když sem
-    zapíšeme text, Excel ho jako text i přečte a nic nepřevádí.
+    Soubor .xlsx naproti tomu nese u každé buňky i její typ. Text zapsaný
+    do .xlsx Excel jako text i přečte a nic nepřevádí.
     """
-    # Zahodíme technické sloupce. Podmínka `if s in df.columns` ošetří případ,
+    # Bez technických sloupců. Podmínka `if s in df.columns` ošetří případ,
     # že některý z nich ve vstupu není — drop by jinak spadl.
     tabulka = df.drop(columns=[s for s in SLOUPCE_PRYC if s in df.columns])
 
@@ -268,10 +269,10 @@ def uloz_xlsx(df: pd.DataFrame, cesta: Path) -> None:
     # ExcelWriter jako kontextový manažer (with ...): po opuštění bloku se
     # soubor sám korektně uzavře i v případě chyby.
     with pd.ExcelWriter(cesta, engine="openpyxl") as writer:
-        # index=False = nepřidávej sloupec s pořadovým číslem řádku.
+        # index=False = bez sloupce s pořadovým číslem řádku.
         tabulka.to_excel(writer, sheet_name="Stanice", index=False)
 
-        # Sáhneme na hotový list, abychom doladili vzhled.
+        # Hotový list, na kterém se doladí vzhled.
         list_ = writer.sheets["Stanice"]
 
         # Zmrazí vše nad buňkou A2, tedy řádek se záhlavím.
@@ -282,7 +283,7 @@ def uloz_xlsx(df: pd.DataFrame, cesta: Path) -> None:
 
         # Šířka sloupců podle nejdelší hodnoty.
         for i, nazev in enumerate(tabulka.columns, start=1):   # start=1: Excel počítá od 1
-            # Měříme jen prvních 200 řádků — na odhad to stačí a je to rychlé.
+            # Měří se jen prvních 200 řádků — na odhad to stačí a je to rychlé.
             nejdelsi = max(
                 [len(str(nazev))] + [len(str(v)) for v in tabulka[nazev].head(200)]
             )
@@ -302,7 +303,7 @@ def inspect() -> None:
     Vypíše strukturu obou vstupních souborů a skončí.
 
     Existuje proto, že názvy sloupců se u různých verzí dat liší a hádat je
-    je horší než se zeptat dat. Používej při každém problému jako první krok.
+    je horší než se podívat do dat. Při každém problému je to první krok.
     """
     print("=" * 70)
     print("KATALOG STANIC:", KATALOG)
@@ -329,12 +330,10 @@ def inspect() -> None:
         print(f"CRS: {povodi.crs}")           # souřadnicový systém vrstvy
         print(f"sloupce: {list(povodi.columns)}")
         print("\nprvních pět záznamů (bez geometrie):")
-        # Geometrii vynecháváme — je to tisíce souřadnic a výpis by zahltila.
+        # Geometrie se nevypisuje — je to tisíce souřadnic a výpis by zahltila.
         print(povodi.drop(columns="geometry").head().to_string())
     else:
         print("!! soubor neexistuje")
-
-    print("\nPošli mi tenhle výpis, když něco nesedí.")
 
 
 # ---------------------------------------------------------------------------
@@ -349,9 +348,8 @@ def main() -> int:
     Vrací návratový kód: 0 = úspěch, 1 = chyba (unixová konvence).
     """
     # --- Přepínače z příkazové řádky ----------------------------------------
-    # description=__doc__ použije jako nápovědu docstring nahoře v souboru,
-    # takže `--help` vypíše něco smysluplného a nepíšeme to dvakrát.
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Vymezí stanice katalogu ČHMÚ, které leží v povodí Odry.")
     parser.add_argument(
         "--inspect",
         action="store_true",   # přepínač bez hodnoty: buď tam je, nebo není
@@ -385,7 +383,7 @@ def main() -> int:
         print(f"  filtr {SLOUPEC_CHP} začíná na '{PREFIX_ODRA}': {pred} -> {len(povodi)}")
 
         if povodi.empty:
-            print("!! Filtr nevybral žádný polygon. Zkontroluj SLOUPEC_CHP a PREFIX_ODRA.")
+            print("!! Filtr nevybral žádný polygon. Zkontrolujte SLOUPEC_CHP a PREFIX_ODRA.")
             return 1
 
     # --- Výpočet -------------------------------------------------------------
@@ -400,18 +398,18 @@ def main() -> int:
 
     if pocet == 0:
         print("!! ŽÁDNÁ stanice. Nejpravděpodobnější příčina je špatný souřadnicový")
-        print("   systém nebo prohozené zeměpisné šířky a délky. Spusť --inspect.")
+        print("   systém nebo prohozené zeměpisné šířky a délky. Spusťte s volbou --inspect.")
         return 1
 
     if pocet == len(katalog):
         print("!! VŠECHNY stanice. Polygon je nejspíš moc velký nebo filtr nevybral nic.")
         return 1
 
-    # Řetězené porovnání a <= x <= b je pythonská zkratka; v C ani Javě to
-    # takhle napsat nejde. Tahle kontrola jen varuje, běh nepřerušuje.
+    # Řetězené porovnání a <= x <= b je pythonská zkratka pro a <= x and x <= b.
+    # Tahle kontrola jen varuje, běh nepřerušuje.
     if not (OCEKAVANO_MIN <= pocet <= OCEKAVANO_MAX):
         print(f"!! Počet je mimo očekávaný rozsah {OCEKAVANO_MIN}–{OCEKAVANO_MAX}.")
-        print("   Nemusí to být chyba, ale podívej se na výsledek na mapě.")
+        print("   Nemusí to být chyba, ale výsledek je dobré zkontrolovat na mapě.")
 
     if SLOUPEC_NAZEV_POVODI in vysledek.columns:
         print("\nRozdělení podle povodí II. řádu:")
@@ -421,13 +419,14 @@ def main() -> int:
     # parents=True vyrobí i mezilehlé složky, exist_ok=True nevadí, když už je.
     VYSTUP.parent.mkdir(parents=True, exist_ok=True)
 
-    # Geometrii do tabulkových výstupů nedáváme — je to tisíce souřadnic.
+    # Geometrie do tabulkových výstupů nepatří — je to tisíce souřadnic.
     bez_geometrie = vysledek.drop(columns="geometry")
 
     # CSV = strojový výstup pro další kroky pipeline. NEOTVÍRAT v Excelu
-    # a hlavně z něj v Excelu neukládat — viz kvalita-dat.md, nález D4.
+    # a hlavně z něj v Excelu neukládat: Excel z 2-01 udělá datum a z 001000 číslo 1000.
     # utf-8-sig přidá na začátek značku, bez které Excel rozsype diakritiku.
-    bez_geometrie.to_csv(VYSTUP, index=False, encoding="utf-8-sig")
+    # Konce řádků LF jako u všech souborů repozitáře (.gitattributes), na každém systému.
+    bez_geometrie.to_csv(VYSTUP, index=False, encoding="utf-8-sig", lineterminator="\n")
     print(f"\nZapsáno do {VYSTUP}")
 
     # XLSX = tabulka pro lidi.

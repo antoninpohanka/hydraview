@@ -214,7 +214,7 @@ export class Seznam {
   }
 
   #polozka(s) {
-    // napřed veličina, podle které se u stanice vyhlašují SPA (C10)
+    // napřed veličina, podle které se u stanice vyhlašují SPA
     const [prvni, druha] = s.spa_podle === "Q" ? ["Q", "H"] : ["H", "Q"];
     const text = (v) => `${f.cislo(s[v], v)} ${v === "Q" ? "m³/s" : "cm"}`;
     const hlavni = s[prvni] !== null ? text(prvni) : s[druha] !== null ? text(druha) : "–";

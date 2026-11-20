@@ -7,7 +7,7 @@ Spuštění ze složky projektu (private-oder-hydrology):
 Testy nepotřebují internet ani stažené soubory. Vzorky jsou přímo
 tady, jako zkrácené výňatky ze skutečných souborů ČHMÚ (data stanice
 Bohumín, katalog stanic, číselníky ukazatelů) a z výstupu vymezení
-povodí. Když parser změníš, testy ti řeknou, jestli se chová pořád stejně.
+povodí. Po změně parseru testy ukážou, jestli se chová pořád stejně.
 
 Jak unittest funguje: každý test je metoda, jejíž jméno začíná "test_".
 unittest je najde sám, spustí jednu po druhé a na konci vypíše, které
@@ -136,7 +136,7 @@ def vzorek_ciselnik():
 def vzorek_ciselnik_historical():
     """
     historical/metadata/meta2.json (vytvořen 13. 2. 2025), ukazatele
-    z našich vzorků dat. Celý soubor jich má 16.
+    ze vzorků dat v tomto souboru. Celý soubor jich má 16.
     """
     return obal_metadat("TSCON_ID,TSCON_DS,UNIT_ID,UNIT_DS", [
         ["HD", "Průměrné denní vodní stavy", "CM", "cm"],
@@ -178,7 +178,7 @@ def vzorek_metadata_stanic():
     """
     historical/metadata/meta1.json (vytvořen 6. 2. 2026), dvě stanice.
     Slapany v denním katalogu nejsou (dnes neměří), VD Hracholusky ano.
-    Souřadnice a limity se od denního katalogu trochu liší (nález C18).
+    Souřadnice a limity se od denního katalogu trochu liší.
     """
     return obal_metadat(HLAVICKA_METADAT_STANIC, [
         ["0-203-1-206200", "206200", "Slapany", "Odrava", 50.0285906, 12.3757759, "H", "vodní stav", "CM",
@@ -302,7 +302,7 @@ class TestTvary(unittest.TestCase):
         self.assertIsNone(zaznamy[0]["value"])
 
     def test_zaporny_vodni_stav_projde(self):
-        # vodní stav se měří od nuly vodočtu, může být záporný (nález C15)
+        # vodní stav se měří od nuly vodočtu, může být záporný
         zaznamy = rozeber(jedna_rada_recent([{"dt": "2025-01-01T00:00:00Z", "value": -3}]))
         self.assertEqual(zaznamy[0]["value"], -3)
 
@@ -347,7 +347,7 @@ class TestChybyStavby(unittest.TestCase):
         self.overit_chybu({"objList": [{"tsList": []}]}, "test.json, stanice č. 1: chybí klíč 'objID'")
 
     def test_stanice_neni_objekt(self):
-        self.overit_chybu({"objList": ["0-203-1-294000"]}, "stanice č. 1: čekal jsem objekt")
+        self.overit_chybu({"objList": ["0-203-1-294000"]}, "stanice č. 1: má být objekt")
 
     def test_chybi_tslist(self):
         self.overit_chybu({"objID": "X"}, "stanice X: chybí klíč 'tsList'")
@@ -452,7 +452,7 @@ class TestUpozorneni(unittest.TestCase):
     def test_opakovany_cas(self):
         body = [{"dt": "2025-01-01T00:00:00Z", "value": 1}, {"dt": "2025-01-01T00:00:00Z", "value": 2}]
         zaznamy = self.overit_upozorneni(jedna_rada_recent(body), "opakovaných časů v řadě: 1")
-        self.assertEqual(len(zaznamy), 2)                  # data neměníme, jen upozorníme
+        self.assertEqual(len(zaznamy), 2)                  # data zůstanou beze změny, jen upozornění
 
     def test_cislo_mimo_rozsah_databaze(self):
         # SQLite uloží celé číslo jen do 64 bitů; větší by shodilo zápis celého souboru
@@ -618,7 +618,7 @@ class TestMetadata(unittest.TestCase):
             "lat": 49.9211635, "lon": 18.3281217, "spa_typ": "H", "has_forecast": 1})
 
     def test_prazdny_nazev_toku_je_none(self):
-        # Šumperk náhon má v katalogu místo názvu toku prázdný text (nález C1)
+        # Šumperk náhon má v katalogu místo názvu toku prázdný text
         sumperk = rozeber_metadata(vzorek_katalog())["stanice"][3]
         self.assertEqual(sumperk["name"], "Šumperk náhon")
         self.assertIsNone(sumperk["stream"])
@@ -632,7 +632,7 @@ class TestMetadata(unittest.TestCase):
                                      "dry": 8.36, "spa1": 288, "spa2": 510, "spa3": 896, "q50": 1450})
 
     def test_stanice_bez_limitu_ma_prazdne_radky(self):
-        # Stráž nad Nisou nemá v katalogu žádný limit (nález C16), řádky limitů přesto vzniknou
+        # Stráž nad Nisou nemá v katalogu žádný limit, řádky limitů přesto vzniknou
         straz = [l for l in rozeber_metadata(vzorek_katalog())["limity"] if l["station_id"] == "0-203-1-317000"]
         self.assertEqual([l["quantity"] for l in straz], ["H", "Q"])
         for limit in straz:
@@ -648,7 +648,7 @@ class TestMetadata(unittest.TestCase):
         ])
 
     def test_poradi_sloupcu_nehraje_roli(self):
-        # sloupce přehodíme v hlavičce i ve všech řádcích stejně; výsledek musí být stejný (nález A2)
+        # sloupce se přehodí v hlavičce i ve všech řádcích stejně; výsledek musí být stejný
         data = vzorek_ciselnik()
         tabulka = data["data"]["data"]
         tabulka["header"] = "UNIT_DS,TSCON_ID,UNIT_ID,TSCON_DS"
@@ -704,7 +704,7 @@ class TestChybyMetadat(unittest.TestCase):
         self.overit_chybu(data, "stanice 0-203-1-294000: sloupec STATION_NAME má být neprázdný text")
 
     def test_cislo_stanice_jako_cislo(self):
-        # DBC musí zůstat textem, jinak by se ztratily nuly na začátku (nález D4)
+        # DBC musí zůstat textem, jinak by se ztratily nuly na začátku
         data = vzorek_katalog()
         data["data"]["data"]["values"][0][1] = 294000
         self.overit_chybu(data, "sloupec DBC má být neprázdný text")

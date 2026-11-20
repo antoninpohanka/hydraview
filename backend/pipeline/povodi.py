@@ -129,7 +129,7 @@ def main(cesta_databaze: str = db.VYCHOZI_DATABAZE, vrstva: str = VRSTVA) -> int
     try:
         uvnitr = v_povodi(mimo + ve_vymezeni, vrstva)
     except ImportError as chyba:
-        print(f"CHYBA: chybí knihovna geopandas ({chyba}). Nainstaluj ji: python -m pip install -r requirements.txt")
+        print(f"CHYBA: chybí knihovna geopandas ({chyba}). Nainstalujte ji: python -m pip install -r requirements.txt")
         return 1
     except ValueError as chyba:                            # vrstva bez souřadnicového systému nebo bez chp_2
         print(f"CHYBA: {chyba}")
@@ -154,7 +154,7 @@ def main(cesta_databaze: str = db.VYCHOZI_DATABAZE, vrstva: str = VRSTVA) -> int
             kde = "podle souřadnic " + (uvnitr.get(s["station_id"], {}).get("chp_2") or "mimo povodí Odry")
         print(f"  {popis(s)}: ve vymezení {s['chp_2']}, {kde}")
     if jinde:
-        print("  Kolo stahování stanice z vymezení samo neubírá; jestli tam patří, rozhodni ty.")
+        print("  Kolo stahování stanice z vymezení samo neubírá; jestli tam patří, je třeba rozhodnout ručně.")
     return 0
 
 

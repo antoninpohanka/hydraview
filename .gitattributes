@@ -1,0 +1,6 @@
+# Konce řádků: textové soubory mají v repozitáři i v pracovní složce LF (\n),
+# na Windows stejně jako na Linuxu. Git je při ukládání (git add) převede sám.
+* text=auto eol=lf
+
+# Knihovny třetích stran zůstávají přesně tak, jak je jejich autoři vydali.
+frontend/vendor/** -text

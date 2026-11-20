@@ -246,7 +246,7 @@ class TestStavu(unittest.TestCase):
         self.assertEqual(self.stav(h=686, q=100), "extremni")
 
     def test_extremni_jen_ve_3_spa(self):
-        # Fulnek: úroveň Q50 (182) je pod 3. SPA (230), C14
+        # Fulnek: úroveň Q50 (182) je pod 3. SPA (230)
         fulnek = {"H": {"sucho": 10.0, "spa1": 140.0, "spa2": 180.0, "spa3": 230.0, "q50": 182.0}}
         self.assertEqual(self.stav(h=200, limity=fulnek), "spa2")
         self.assertEqual(self.stav(h=230, limity=fulnek), "extremni")
@@ -273,7 +273,7 @@ class TestStavu(unittest.TestCase):
         self.assertEqual(self.stav(q=200, spa_typ="Q", limity=sance), "extremni")
 
     def test_zaporny_vodni_stav(self):
-        # Zlaté Hory: limit sucha −3 cm (C15)
+        # Zlaté Hory: limit sucha −3 cm
         zlate_hory = {"H": {"sucho": -3.0, "spa1": 150.0, "spa2": 180.0, "spa3": 210.0}}
         self.assertEqual(self.stav(h=-3, limity=zlate_hory), "sucho")
         self.assertEqual(self.stav(h=-2.5, limity=zlate_hory), "normalni")

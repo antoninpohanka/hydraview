@@ -220,8 +220,8 @@ def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
         obsah, typ, jmeno = uloha.result()      # vlákno čeká, procesor pracuje v druhém procesu
     except BrokenProcessPool:
         _zrus_proces_exportu()
-        raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštěj "
-                                                    "příkazem python -m backend.api a export zkus znovu") from None
+        raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
+                                                    "příkazem python -m backend.api a export zkuste znovu") from None
     return Response(content=obsah, media_type=typ,
                     headers={"Content-Disposition": f'attachment; filename="{jmeno}"'})
 

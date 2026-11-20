@@ -359,7 +359,7 @@ export class Detail {
         const od = karta.querySelector('[data-pole="od"]').value;
         const doDne = karta.querySelector('[data-pole="do"]').value;
         if (!od || !doDne || od > doDne) {
-          this.priChybe(t("Zadej začátek i konec období, začátek dřív než konec.",
+          this.priChybe(t("Zadejte začátek i konec období, začátek dřív než konec.",
                           "Enter both the start and the end of the period, the start before the end."));
           return;
         }
@@ -538,7 +538,7 @@ export class Detail {
     if (prekroceni) udaje.push([t("Aktuální průtok je v průměru překročen", "The current discharge is on average exceeded"), prekroceni]);
 
     // Q50 v katalogu (limit extrémní povodně) a v souboru N-letých průtoků se u stanic na Odře
-    // liší a ČHMÚ neuvádí proč (kvalita-dat, C20): obě čísla na stránce, tak to říct rovnou.
+    // liší a ČHMÚ neuvádí proč: obě čísla na stránce, tak to říct rovnou.
     const q50Katalog = this.detail.limity?.Q?.q50 ?? null;
     const q50Soubor = ch.n_lete.find((r) => r.n === 50)?.q ?? null;
     const q50 = `${f.cislo(q50Katalog, "Q")} m³/s`;

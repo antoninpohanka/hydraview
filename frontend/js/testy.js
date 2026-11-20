@@ -24,7 +24,7 @@ function test(nazev, telo) {
 }
 function rovno(skutecne, ocekavane, popis = "") {
   const a = JSON.stringify(skutecne), b = JSON.stringify(ocekavane);
-  if (a !== b) throw new Error(`${popis} čekal jsem ${b}, je ${a}`);
+  if (a !== b) throw new Error(`${popis} očekáváno ${b}, je ${a}`);
 }
 
 const praha = Intl.DateTimeFormat().resolvedOptions().timeZone === "Europe/Prague";

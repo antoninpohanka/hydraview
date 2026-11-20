@@ -360,7 +360,7 @@ export class Analyza {
   }
 
   // Mapa bez podkladu: obrys povodí a stanice; zeměpisná délka se zkrátí kosinem šířky,
-  // jinak by bylo území na šířku roztažené (stupeň délky je u nás asi 0,65 stupně šířky).
+  // jinak by bylo území na šířku roztažené (stupeň délky je v Česku asi 0,65 stupně šířky).
   #svgPovodi(p) {
     const body = p.stanice.filter((s) => s.lat !== null && s.lon !== null);
     const obrysy = (this.obrys?.features ?? []).flatMap((prvek) => {

@@ -1,6 +1,6 @@
 # Čtení z databáze pro webové API: stanice s aktuálním stavem, detail stanice,
 # časové řady a předpovědi. Jen čte. Na FastAPI nezávisí (HTTP řeší api.py),
-# takže jde použít i z testů nebo z notebooku.
+# takže jde použít i z testů.
 
 import math
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from backend import db
 
-# Povodí II. řádu zájmového území (vymezení, kapitola 2.2 práce).
+# Povodí II. řádu zájmového území (vymezení povodí, vymez_povodi.py).
 POVODI = {
     "2-01": "Odra po Opavu",
     "2-02": "Opava a Odra od Opavy po Ostravici",
@@ -27,7 +27,7 @@ PROVOZNI = {"H": "H", "Q": "Q", "T": "TH"}       # veličina -> ukazatel z now a
 KROKY = ("puvodni", "hodina", "den", "mesic")     # od nejjemnějšího
 
 # Řady měření, ze kterých se skládá graf: ukazatel -> (veličina, vlastní krok, ověřeno).
-# Data z now a recent nejsou validovaná, data z historical ano (kvalita-dat A4, A10).
+# Data z now a recent nejsou validovaná, data z historical ano (dokumentace ČHMÚ).
 RADY = {
     "H": ("H", "puvodni", False),
     "HH": ("H", "hodina", True),
@@ -110,7 +110,7 @@ class ChybaParametru(ValueError):
 
 def otevri_pro_cteni(cesta: str) -> sqlite3.Connection:
     if not os.path.isfile(cesta):
-        raise DatabazeNedostupna(f"databáze {cesta} neexistuje (vytvoří ji stahování, navod-stahovani.md)")
+        raise DatabazeNedostupna(f"databáze {cesta} neexistuje (vytvoří ji stahování: python -m backend.pipeline.run)")
 
     # mode=ro: API databázi nezmění ani omylem. isolation_level=None: transakci řídí jen
     # BEGIN níž, Python sám žádnou nezačíná. check_same_thread: FastAPI smí spojení otevřít
@@ -186,10 +186,10 @@ def precti_cas(text: str, parametr: str, konec_dne: bool = False) -> datetime:
 # Stav stanice
 # ---------------------------------------------------------------------------
 
-# Stupeň povodňové aktivity podle veličiny ze SPA_TYP (C10): stupeň je dosažený, když
-# hodnota dosáhne limitu. Extrémní povodeň je část 3. SPA od úrovně Q50 (HPPS, C11),
+# Stupeň povodňové aktivity podle veličiny ze SPA_TYP: stupeň je dosažený, když
+# hodnota dosáhne limitu. Extrémní povodeň je část 3. SPA od úrovně Q50 (HPPS),
 # proto musí být splněno obojí. Sucho: průtok pod Q355 (vysvětlivky ČHMÚ); bez průtoku
-# vodní stav nejvýš DRYH, nejvyšší stav, při kterém je průtok pod Q355 (C19).
+# vodní stav nejvýš DRYH, nejvyšší stav, při kterém je průtok pod Q355.
 def urci_stav(spa_typ, limity: dict, h, q) -> str:
     if h is None and q is None:
         return "bez_dat"
@@ -199,7 +199,7 @@ def urci_stav(spa_typ, limity: dict, h, q) -> str:
     ma_spa = any(limit is not None for limit in stupne)
 
     if ma_spa and hodnota is not None:
-        # nejvyšší dosažený stupeň; limity nemusí být seřazené (C14)
+        # nejvyšší dosažený stupeň; limity nemusí být seřazené
         stupen = max((i for i, limit in enumerate(stupne, start=1)
                       if limit is not None and hodnota >= limit), default=0)
         if stupen == 3 and lim.get("q50") is not None and hodnota >= lim["q50"]:
@@ -216,7 +216,7 @@ def urci_stav(spa_typ, limity: dict, h, q) -> str:
         return "sucho"
 
     if not ma_spa:
-        return "bez_limitu"          # povodňový stupeň nejde určit (C9, C16)
+        return "bez_limitu"          # povodňový stupeň nejde určit
     if hodnota is None:
         return "bez_dat"             # chybí veličina, podle které se SPA vyhlašují
     return "normalni"
@@ -341,7 +341,7 @@ def _limity(spojeni, stanice_id: str | None = None) -> dict:
             "spa1": spa1,
             "spa2": spa2,
             "spa3": spa3,
-            "q50": q50,                 # úroveň padesátiletého průtoku (C11), není to 4. stupeň
+            "q50": q50,                 # úroveň padesátiletého průtoku, není to 4. stupeň
             "katalog": source_created,
         }
     return vysledek
@@ -610,7 +610,7 @@ def _nacti_body(spojeni, stanice_id, velicina, krok, zacatek, konec, max_bodu) -
 
 def _hlidej_pocet(pocet: int, max_bodu: int) -> None:
     if pocet > max_bodu:
-        raise ChybaParametru(f"bodů by bylo víc než {max_bodu}; zvol delší krok nebo kratší období")
+        raise ChybaParametru(f"bodů by bylo víc než {max_bodu}; zvolte delší krok nebo kratší období")
 
 
 def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None,
@@ -714,7 +714,7 @@ def _ukazatel(spojeni, kod: str) -> tuple:
 
 
 # Nejvyšší hodnota běhu a stav, kterého by podle ní stanice dosáhla. Stav jen u veličiny,
-# podle které se vyhlašují SPA (C10); druhou veličinu není s čím porovnat.
+# podle které se vyhlašují SPA; druhou veličinu není s čím porovnat.
 def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | None:
     s_hodnotou = [b for b in body if b["hodnota"] is not None]
     if not s_hodnotou:

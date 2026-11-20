@@ -1,5 +1,5 @@
 // Dotazy na API platformy (backend/api.py). Adresy jsou relativní, stránka i API běží
-// na stejném serveru (python -m backend.api). Popis adres: navod-api.md a /docs.
+// na stejném serveru (python -m backend.api). Popis adres: /docs.
 
 import { t } from "./jazyk.js";
 

@@ -5,8 +5,8 @@ Spuštění ze složky projektu, spolu s ostatními testy:
     python -m unittest -v
 
 Každý test pustí kolo proti napodobenému serveru ČHMÚ (tests/server_chmu.py)
-do dočasné složky, která hraje roli složky data. Na serveru jsou dvě naše
-stanice (Bohumín a Budišov nad Budišovkou, jako v souboru s vymezením)
+do dočasné složky, která hraje roli složky data. Na serveru jsou dvě stanice
+z vymezení (Bohumín a Budišov nad Budišovkou, jako v souboru s vymezením)
 a pár cizích. Testy kontrolují, co se stáhlo, co je v databázi a co se
 stane při poruchách. Čas kola („teď“) si nastavují samy, aby výsledek
 nezávisel na tom, kdy se testy pouštějí.
@@ -246,7 +246,7 @@ class TestBeznyProvoz(TestKola):
         self.assertTrue(self.existuje("metadata", "meta1-20261009.json"))
         self.assertTrue(self.existuje("metadata", "meta2-20261009.json"))
         self.assertFalse(self.existuje("metadata", "meta1-20261008.json"))
-        # vymezení se načetlo samo, stahují se jen naše dvě stanice
+        # vymezení se načetlo samo, stahují se jen dvě stanice z vymezení
         self.assertEqual(self.dotaz("SELECT station_id, chp_2 FROM station WHERE chp_2 IS NOT NULL ORDER BY 1"),
                          [(BUDISOV, "2-01"), (BOHUMIN, "2-03")])
         self.assertTrue(self.existuje("raw", "now", f"{BOHUMIN}.json"))
@@ -350,7 +350,7 @@ class TestBeznyProvoz(TestKola):
         self.server.odeber(f"recent/data/20261008_{BOHUMIN}.json")   # 8. 10. nemá nikdo, 9. 10. ano
         self.assertEqual(self.kolo(), 0)
         self.assertEqual(self.stav(), "2026-10-09")
-        self.assertIn("UPOZORNĚNÍ: recent 2026-10-08: na serveru není soubor ani jedné naší stanice, den chybí",
+        self.assertIn("UPOZORNĚNÍ: recent 2026-10-08: na serveru není soubor ani jedné stanice z vymezení, den chybí",
                       self.zpravy())
         # Den se hlásí jednou, ne v každém dalším kole (ani když přibude další den).
         self.vymaz_zpravy()
@@ -415,7 +415,7 @@ class TestBeznyProvoz(TestKola):
         self.addCleanup(ctenar.close)
         ctenar.execute("BEGIN")
         kurzor = ctenar.execute("SELECT * FROM observation")
-        kurzor.fetchone()                                         # rozečtený výsledek, jako v notebooku
+        kurzor.fetchone()                                         # rozečtený výsledek, jako v jiném programu
         self.server.pridej(f"now/data/{BUDISOV}.json", soubor_now(BUDISOV, den="2026-10-11"),
                            cas=datetime(2026, 10, 11, 0, 40, tzinfo=UTC))
         zacatek = time.monotonic()
@@ -424,7 +424,7 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE ts LIKE '2026-10-11%'"), [(6,)])
 
     def test_konec_kola_ulozi_do_hlavniho_souboru(self):
-        # Databázi má otevřenou jiný program (třeba notebook), proto se soubor
+        # Databázi má otevřenou jiný program (třeba API), proto se soubor
         # -wal při zavření nepřenese sám. Hlavní soubor má být i tak úplný.
         self.kolo()
         cesta = os.path.join(self.koren, "hydro.sqlite")
@@ -445,7 +445,7 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(pocet, (6,))
 
     def test_log_do_souboru(self):
-        with redirect_stdout(io.StringIO()):                      # výpis do terminálu tu nechceme vidět
+        with redirect_stdout(io.StringIO()):                      # výpis do terminálu tu není potřeba
             vystupy = run.nastav_log(os.path.join(self.koren, "logs"))
         try:
             self.kolo()
@@ -874,7 +874,7 @@ class TestPoruchy(TestKola):
         self.kolo(zkouska=True, recent_od=None)
         os.remove(os.path.join(self.koren, "hydro.sqlite"))
         self.assertEqual(self.kolo(zkouska=True, recent_od=None), 2)
-        self.assertIn(f"Smaž celou zkušební složku {self.koren}", self.zpravy())
+        self.assertIn(f"Smažte celou zkušební složku {self.koren}", self.zpravy())
         self.assertNotIn("backend.pipeline.load", self.zpravy())
 
     def test_smazana_databaze_se_stazenymi_metadaty(self):
@@ -925,7 +925,7 @@ class TestHistorieAZkouska(TestKola):
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE tscon_id IN ('QM', 'TM')"), [(24,)])
 
     def test_databaze_jde_postavit_znovu_ze_souboru(self):
-        # Návod radí databázi postavit znovu ze složky dat (python -m backend.pipeline.load):
+        # README radí databázi postavit znovu ze složky dat (python -m backend.pipeline.load):
         # musí to projít bez chyby a vyjít stejně (stav, log ani zámek tomu nevadí).
         self.kolo(historie=True)
         self.server.pridej(f"now/data/{BOHUMIN}.json", soubor_now(BOHUMIN, predpoved_od="2026-10-10T11:00:00Z"),
@@ -946,7 +946,7 @@ class TestHistorieAZkouska(TestKola):
         self.server.dotazy.clear()
         self.assertEqual(self.kolo(historie=True, recent_od=None), 0)
         self.assertFalse([c for c, _ in self.server.dotazy if c.startswith("historical/data/daily/H_")])
-        self.assertIn("historical daily: souborů našich stanic na serveru: 3; už staženo: 3", self.zpravy())
+        self.assertIn("historical daily: souborů stanic z vymezení na serveru: 3; už staženo: 3", self.zpravy())
         # ČHMÚ soubor za rok 2025 přegeneruje: změní se čas i obsah
         novy = denni_historicky(BOHUMIN, 2025)
         novy["tsList"][0]["tsData"]["data"]["values"][0][1] = 999
@@ -999,9 +999,9 @@ class TestCharakteristiky(TestKola):
         self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic WHERE station_id = ?", BOHUMIN), [(58,)])
         self.assertEqual(self.dotaz("SELECT COUNT(*), MIN(curve_id) FROM rating_curve"), [(10, "65")])
-        self.assertIn("charakteristiky hydrological_characteristic: souborů našich stanic na serveru: 3; nový: 3",
+        self.assertIn("charakteristiky hydrological_characteristic: souborů stanic z vymezení na serveru: 3; nový: 3",
                       self.zpravy())
-        self.assertIn("charakteristiky discharge_rating_curve: souborů našich stanic na serveru: 1; nový: 1",
+        self.assertIn("charakteristiky discharge_rating_curve: souborů stanic z vymezení na serveru: 1; nový: 1",
                       self.zpravy())
 
     def test_bez_noveho_katalogu_se_nekontroluji(self):
@@ -1015,9 +1015,9 @@ class TestCharakteristiky(TestKola):
         ted = self.novy_den()                                       # křivka se stejným obsahem
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
         self.assertEqual(self.dotazy_charakteristik(), [CHARAKTERISTIKY, KRIVKY, f"{KRIVKY}RC_{BOHUMIN}.json"])
-        self.assertIn("charakteristiky hydrological_characteristic: souborů našich stanic na serveru: 3; "
+        self.assertIn("charakteristiky hydrological_characteristic: souborů stanic z vymezení na serveru: 3; "
                       "už staženo: 3", self.zpravy())
-        self.assertIn("charakteristiky discharge_rating_curve: souborů našich stanic na serveru: 1; "
+        self.assertIn("charakteristiky discharge_rating_curve: souborů stanic z vymezení na serveru: 1; "
                       "beze změny: 1", self.zpravy())
         # křivka má čas nového souboru, další kontrola ji tedy nestáhne znovu
         self.server.dotazy.clear()
@@ -1076,7 +1076,7 @@ class TestCharakteristiky(TestKola):
         self.assertTrue(self.existuje("raw", "historical", "hourly", f"H_{BOHUMIN}_HQ_2025.json"))
         self.assertEqual(self.dotaz("SELECT tscon_id, COUNT(*) FROM observation WHERE tscon_id IN ('HH', 'QH') "
                                     "GROUP BY tscon_id ORDER BY tscon_id"), [("HH", 2), ("QH", 2)])
-        self.assertIn("historical hourly: souborů našich stanic na serveru: 1; nový: 1", self.zpravy())
+        self.assertIn("historical hourly: souborů stanic z vymezení na serveru: 1; nový: 1", self.zpravy())
 
     def test_zkouska_hodinova_data_nestahuje(self):
         # příkazová řádka tu kombinaci nepustí, kolo() ji ale musí zvládnout samo
@@ -1304,7 +1304,7 @@ class TestNoveStanice(TestKola):
         ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 13))   # dny 10.–12. 10. nejsou
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
         self.assertIn("krok recent se v tomhle kole vynechá", self.zpravy())
-        self.assertIn(f"recent: letošní data nových stanic ({NOVA}) se nedostahovala; dostahuj je: "
+        self.assertIn(f"recent: letošní data nových stanic ({NOVA}) se nedostahovala; dostahujte je: "
                       "python -m backend.pipeline.run --od 2026-01-01", self.zpravy())
         self.assertNotIn(f"recent/data/20260101_{NOVA}.json", self.dotazy_recent())
 
@@ -1318,7 +1318,7 @@ class TestNoveStanice(TestKola):
         ted = self.novy_katalog(umely_radek_katalogu(NOVA))
         with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 2):
             self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
-        self.assertIn(f"dostahování nové stanice {NOVA} se přerušilo u dne 2026-01-02; zbytek dostahuj: "
+        self.assertIn(f"dostahování nové stanice {NOVA} se přerušilo u dne 2026-01-02; zbytek dostahujte: "
                       "python -m backend.pipeline.run --od 2026-01-02", self.zpravy())
         self.assertEqual(sorted(self.k_doplneni()), [f"20260101_{NOVA}.json", f"20260102_{NOVA}.json"])
         self.assertEqual(self.chp_2(NOVA), "2-03")                 # stanice ve vymezení zůstala

@@ -376,7 +376,7 @@ class TestStaniceALimity(TestSDatabaziVPameti):
         self.assertEqual(self.limit("0-203-1-317000", "H")[:5], (None,) * 5)  # Stráž nad Nisou limity nemá
 
     def test_limity_podle_kterych_se_vyhlasuje_spa(self):
-        # Ukázka dotazu pro mapu: u každé stanice limity té veličiny, podle které se vyhlašují SPA (C10)
+        # Ukázka dotazu pro mapu: u každé stanice limity té veličiny, podle které se vyhlašují SPA
         radky = self.spojeni.execute("""
             SELECT s.station_id, l.quantity, l.spa1
             FROM station AS s
@@ -428,7 +428,7 @@ class TestStaniceALimity(TestSDatabaziVPameti):
         self.assertEqual(vysledek, (1, 1))                                      # VD Hracholusky ano, Slapany ne
         self.assertEqual(self.stanice("0-203-1-176100", "area_km2, hlgp4"), (1608.25, "1-10-01-1740"))
         self.assertIsNone(self.stanice("0-203-1-206200"))                        # Slapany se nezaložily
-        # jméno, souřadnice a limity zůstaly z denního katalogu, ne z historických metadat (C18)
+        # jméno, souřadnice a limity zůstaly z denního katalogu, ne z historických metadat
         self.assertEqual(self.stanice("0-203-1-176100", "lat, source_created"), (49.7890843, "2026-09-17T23:00:04Z"))
         self.assertEqual(self.limit("0-203-1-176100", "H")[0], 56.0)
 
@@ -680,7 +680,7 @@ class TestStavbaDatabaze(unittest.TestCase):
         with self.assertRaises(db.StaraDatabaze) as zachycena:
             db.pripoj(self.databaze)
         self.assertIn("má stavbu verze 0, program čeká verzi 3", str(zachycena.exception))
-        self.assertIn("Smaž ten soubor", str(zachycena.exception))
+        self.assertIn("Smažte ten soubor", str(zachycena.exception))
 
         kontrola = sqlite3.connect(self.databaze)                 # na starý soubor se nesáhlo
         self.addCleanup(kontrola.close)
@@ -889,14 +889,14 @@ class TestPrikazovaRadka(unittest.TestCase):
         stara.close()
         kod, text = self.spust([self.uloz_json("mesicni.json", vzorek_mesicni())])
         self.assertEqual(kod, 1)
-        self.assertIn("Smaž ten soubor", text)
+        self.assertIn("Smažte ten soubor", text)
 
     def test_prehled_prazdne_databaze(self):
         vystup = io.StringIO()
         with redirect_stdout(vystup):
             kod = db.main(self.databaze)
         self.assertEqual(kod, 0)
-        self.assertIn("stanice (tabulka station), stanic: 0 (načti katalog stanic)", vystup.getvalue())
+        self.assertIn("stanice (tabulka station), stanic: 0 (načtěte katalog stanic)", vystup.getvalue())
         self.assertIn("měření (tabulka observation), řádků: 0", vystup.getvalue())
 
     def test_prehled_z_prikazove_radky(self):

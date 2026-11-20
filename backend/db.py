@@ -138,10 +138,10 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
         if pocet_tabulek > 0 and verze != VERZE_STAVBY and verze not in PREVODITELNE:
             raise StaraDatabaze(
                 f"{cesta}: databáze má stavbu verze {verze}, program čeká verzi {VERZE_STAVBY}. "
-                "Smaž ten soubor a naplň databázi znovu ze stažených souborů.")
+                "Smažte ten soubor a naplňte databázi znovu ze stažených souborů.")
 
         if cesta != ":memory:":
-            # WAL: čtení (notebook, API) a zápis (stahování) se navzájem neblokují.
+            # WAL: čtení (API) a zápis (stahování) se navzájem neblokují.
             # Režim si databáze pamatuje; za běhu vedle ní leží hydro.sqlite-wal a -shm.
             spojeni.execute("PRAGMA journal_mode = WAL")
         spojeni.executescript(SCHEMA)
@@ -277,14 +277,14 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
     print(cesta)
     print(f"číselník ukazatelů (tabulka indicator), ukazatelů: {pocet['indicator']}")
     if stanic == 0:
-        print("stanice (tabulka station), stanic: 0 (načti katalog stanic)")
+        print("stanice (tabulka station), stanic: 0 (načtěte katalog stanic)")
     else:
         print(f"stanice (tabulka station), stanic: {stanic}, nejnovější katalog: {nejnovejsi}")
     if povodi:
         rozpis = ", ".join(f"{chp}: {n}" for chp, n in povodi)
         print(f"  povodí II. řádu: {rozpis} (celkem {sum(n for _, n in povodi)})")
     else:
-        print("  povodí II. řádu: zatím neurčeno (načti vymezení povodí)")
+        print("  povodí II. řádu: zatím neurčeno (načtěte vymezení povodí)")
     print(f"limity (tabulka station_limit), řádků: {pocet['station_limit']}")
     print(f"měření (tabulka observation), řádků: {pocet['observation']}")
     for stanice, ukazatel, n, chybi, od, do, nejmene, nejvice in mereni:

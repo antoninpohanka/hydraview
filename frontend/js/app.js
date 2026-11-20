@@ -91,7 +91,7 @@ function popisMotivu() {
   const motiv = MOTIVY.find((m) => m.kod === (document.documentElement.dataset.motiv ?? null)) ?? MOTIVY[0];
   const popis = t(motiv.cs, motiv.en);
   prvky.motiv.innerHTML = ikona(motiv.ikona, popis);
-  prvky.motiv.title = `${popis} (${t("klikni pro změnu", "click to change")})`;
+  prvky.motiv.title = `${popis} (${t("kliknutím změníte", "click to change")})`;
 }
 
 prvky.motiv.addEventListener("click", () => {
@@ -582,8 +582,8 @@ async function obnovData() {
     else if (stav.zalozka === "analyza") await analyza.obnov();
     await detail.obnov();
   } catch {
-    zprava(t("Data se nepodařilo obnovit. Zkusím to znovu za pět minut.",
-      "The data could not be refreshed. I will try again in five minutes."));
+    zprava(t("Data se nepodařilo obnovit. Další pokus proběhne za pět minut.",
+      "The data could not be refreshed. The next attempt will be in five minutes."));
   } finally {
     prvky.prubeh.classList.remove("aktivni");
   }

@@ -3,7 +3,7 @@
 // anglickou podobu v atributech data-en… (prelozStranku). Volbu z přepínače si prohlížeč
 // pamatuje (localStorage "jazyk"); odkaz s ?lang=en otevře stránku anglicky, nic neukládá.
 
-const JAZYKY = { cs: "cs-CZ", en: "en-GB" };   // en-GB: den před měsícem a 24hodinový čas jako u nás
+const JAZYKY = { cs: "cs-CZ", en: "en-GB" };   // en-GB: den před měsícem a 24hodinový čas jako v češtině
 const KLIC = "jazyk";
 const ATRIBUTY = ["title", "placeholder", "aria-label", "content"];
 

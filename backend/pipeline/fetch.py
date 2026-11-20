@@ -231,7 +231,7 @@ def vypis_slozky(url: str) -> dict:
     for odkaz, zbytek_radku in VZOR_ODKAZU.findall(text):
         if odkaz.endswith("/") or odkaz.startswith("?"):
             continue                     # podsložka, "../" nebo řazení výpisu
-        # odkaz může mít %xx nebo &amp; i cestu, bereme jen jméno souboru
+        # odkaz může mít %xx nebo &amp; i cestu, použije se jen jméno souboru
         jmeno = html.unescape(urllib.parse.unquote(odkaz)).rsplit("/", 1)[-1]
         polozky[jmeno] = _cas_ve_vypisu(zbytek_radku)
     return polozky

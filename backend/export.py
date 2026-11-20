@@ -109,7 +109,7 @@ def _csv(vysledek: dict, praha, texty: dict) -> bytes:
     return vystup.getvalue().encode("utf-8")
 
 
-# Excel s českým nastavením čte v CSV desetinnou tečku jako datum (kvalita-dat D4),
+# Excel s českým nastavením čte v CSV desetinnou tečku jako datum,
 # proto je pro něj zvlášť XLSX: čísla jsou čísla a časy skutečná data.
 def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
     try:

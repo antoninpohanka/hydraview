@@ -4,7 +4,8 @@ Webová platforma pro zpracování a vizualizaci hydrologických dat české č�
 Semestrální práce, VUT FEKT, 2026 (Antonín Pohanka; vedoucí Ing. Matěj Ištvánek, Ph.D.).
 
 Program stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro stanice povodí
-(83 podle vymezení ze 17. 9. 2026; stanici, která v povodí přibude, přidá sám), ukládá je do
+(83 podle vymezení ze 17. 9. 2026; stanici, která v povodí přibude později, připíše sám do
+seznamu `data/stanice_povodi_odry.csv`), ukládá je do
 databáze SQLite a ukazuje je na webové stránce ve třech záložkách. Mapa: stanice obarvené podle
 stavu, grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ, dlouhodobé charakteristiky,
 měrné křivky a export do CSV a Excelu. Přehled: stav celého povodí na jedné obrazovce. Analýza:
@@ -18,7 +19,8 @@ Data: ČHMÚ, [opendata.chmi.cz](https://opendata.chmi.cz/hydrology/), licence C
 
 ## Co je potřeba
 
-- **Python 3.10 nebo novější** (vyzkoušeno 3.10 až 3.14), z [python.org](https://www.python.org/downloads/).
+- **Python 3.10 nebo novější** (vyzkoušeno 3.10 až 3.14; přesné verze knihoven
+  z `requirements-lock.txt` potřebují 3.12 nebo novější), z [python.org](https://www.python.org/downloads/).
 - **Git**, kvůli stažení repozitáře.
 - Prohlížeč (Firefox, Chrome, Edge).
 - Internet: stahování z ČHMÚ a podklad mapy (OpenStreetMap).
@@ -50,7 +52,7 @@ python -m pip install -r requirements.txt
 ```
 
 - Když PowerShell hlásí, že spouštění skriptů je zakázané (*running scripts is disabled*),
-  povol skripty pro svůj účet a zkus to znovu: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+  povolte skripty pro svůj účet a zkuste to znovu: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 - Prostředí se zapíná v každém novém terminálu znovu. Bez zapnutí jde psát rovnou
   `.venv\Scripts\python.exe` místo `python`.
 - Linux a macOS: `python3 -m venv .venv` a `source .venv/bin/activate`.
@@ -60,8 +62,12 @@ ne *jaké verze*; nainstalují se nejnovější. Přesný seznam verzí, které 
 počítači, kde program běží:
 
 ```powershell
-python -m pip freeze > requirements-lock.txt
+python -m pip freeze | Set-Content -Encoding ascii requirements-lock.txt
 ```
+
+Přesměrování `>` by ve Windows PowerShellu uložilo soubor v kódování UTF-16, se kterým git
+zachází jako s binárním souborem. `pip freeze` vypíše všechno, co je v `.venv` nainstalované,
+i knihovny přidané jen na zkoušku; ty je lepší předtím odinstalovat.
 
 Soubor patří do gitu. Na novém počítači se pak místo `requirements.txt` instaluje
 `python -m pip install -r requirements-lock.txt`.
@@ -81,8 +87,8 @@ Složka `data` v gitu není: databáze a stažené soubory mají dohromady stovk
 kdykoli stáhnout znovu. Dvě možnosti:
 
 **A. Přenést data z původního počítače** (rychlejší, zachová i ranní běhy předpovědí, které
-už na serveru ČHMÚ nejsou). Na původním počítači zastav stahování a API (Plánovač úloh:
-`schtasks /Change /TN "Odra stahovani" /DISABLE`, API: Ctrl+C) a zkopíruj celou složku `data`
+už na serveru ČHMÚ nejsou). Na původním počítači zastavte stahování a API (Plánovač úloh:
+`schtasks /Change /TN "Odra stahovani" /DISABLE`, API: Ctrl+C) a zkopírujte celou složku `data`
 do nového projektu. Když nic neběží, databáze je celá v souboru `data\hydro.sqlite`.
 
 **B. Stáhnout data znovu** ze serveru ČHMÚ:
@@ -95,9 +101,8 @@ python -m backend.pipeline.run --historie           # historická data
 
 Pro tuhle cestu musí být ve složce `data` výsledek vymezení povodí `stanice_povodi_odry.csv`.
 `.gitignore` ho spolu s vrstvou rozvodnic `data\rozvodnice.geojson` do gitu pouští, takže po
-stažení repozitáře na místě je, pokud byl commitnutý. Jinak ho zkopíruj z původního počítače,
-nebo ho vytvoř znovu: `python vymez_povodi.py` (potřebuje `data-input\meta1.json` a vrstvu
-rozvodnic z opendat ČHMÚ). Ranní běhy předpovědí z minulých dní se znovu stáhnout nedají.
+stažení repozitáře na místě jsou. Kdyby seznam chyběl, jde ho vytvořit znovu:
+`python vymez_povodi.py` (potřebuje `data-input\meta1.json` a vrstvu rozvodnic). Ranní běhy předpovědí z minulých dní se znovu stáhnout nedají.
 
 Obě kola stahování trvají dlouho (historie trvala 16. 10. 2026 na původním počítači 32 minut).
 Přerušit je jde kdykoli klávesami Ctrl+C a stejným příkazem pak navázat; co je staženo,
@@ -109,7 +114,7 @@ se znovu nestahuje.
 python -m backend.api
 ```
 
-V prohlížeči pak otevři **http://127.0.0.1:8000/**. Dokumentace API je na
+V prohlížeči pak otevřete **http://127.0.0.1:8000/**. Dokumentace API je na
 http://127.0.0.1:8000/docs. Server se ukončí klávesami Ctrl+C. Stahování a stránka můžou běžet
 zároveň.
 
@@ -124,6 +129,9 @@ znovu, s cestami k novému umístění projektu (cesta s mezerami musí být v u
 ```powershell
 schtasks /Create /TN "Odra stahovani" /SC HOURLY /ST 00:35 /TR "<cesta k projektu>\.venv\Scripts\pythonw.exe <cesta k projektu>\stahovani.pyw" /F
 ```
+
+Takto založenou úlohu Windows spouští jen při napájení ze sítě. Na notebooku, který má stahovat
+i na baterii, se to vypíná ve vlastnostech úlohy na kartě Podmínky.
 
 ## Struktura
 
@@ -146,6 +154,7 @@ data-input/meta1.json katalog stanic ze 17. 9. 2026, ze kterého vzniklo vymezen
 vymez_povodi.py       vymezení povodí (spouští se ručně, jednou; nové stanice pak přidává kolo stahování)
 obrys_povodi.py       zjednodušený obrys povodí pro mapu (frontend/data/povodi.geojson)
 stahovani.pyw         spouštěč stahování pro Plánovač úloh
+analysis/overeni_kap_7.py  ověření čísel z kapitoly 7 textu práce (python analysis\overeni_kap_7.py)
 ```
 
 ## Knihovny a podklady

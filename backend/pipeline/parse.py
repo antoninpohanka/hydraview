@@ -52,7 +52,7 @@ TVAR_DATA_KRIVKY = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 
 # Číslo povodí II. řádu má tvar číslice, pomlčka, dvě číslice: 2-01.
 # Kontrola zachytí soubor, který otevřel a uložil Excel: z 2-01 udělá
-# datum 02.01.2026 (nález D4).
+# datum 02.01.2026.
 TVAR_CHP_2 = re.compile(r"[0-9]-[0-9]{2}")
 
 
@@ -60,7 +60,7 @@ class ChybaFormatu(ValueError):
     """
     Soubor nemá stavbu, kterou parser zná.
 
-    Vlastní druh chyby: kdo parser volá (load.py, později run.py), ji
+    Vlastní druh chyby: kdo parser volá (load.py a run.py), ji
     může odchytit zvlášť od ostatních chyb, vypsat a pokračovat dalším
     souborem. Hláška vždy říká, kde přesně se problém našel.
     """
@@ -157,7 +157,7 @@ def rozeber(data, zdroj: str = "vstup") -> list[dict]:
                     "station_id": station_id,     # identifikátor stanice (WIGOS)
                     "tscon_id": tscon_id,         # kód ukazatele ČHMÚ
                     "unit": unit,                 # jednotka, jak ji píše ČHMÚ (CM, M3_S, 0C …)
-                    "ts": cas,                    # čas beze změny (nález A9)
+                    "ts": cas,                    # čas beze změny
                     "value": hodnota,             # None = hodnota chybí (nula to není)
                 })
 
@@ -189,7 +189,7 @@ def rozeber_metadata(data, zdroj: str = "vstup") -> dict:
 
 def precti_vymezeni(cesta: str) -> list[dict]:
     prirazeni = []
-    videne = {}                                # objID -> číslo řádku, kde jsme stanici viděli
+    videne = {}                                # objID -> číslo řádku, kde stanice poprvé byla
     try:
         # newline="" chce modul csv: konce řádků si hlídá sám
         with open(cesta, encoding="utf-8-sig", newline="") as soubor:
@@ -200,7 +200,7 @@ def precti_vymezeni(cesta: str) -> list[dict]:
                     raise ChybaFormatu(
                         f"{cesta}: v hlavičce chybí sloupec {nutny} (hlavička: {sloupce}). "
                         "Je to výstup skriptu vymez_povodi.py? Pokud soubor uložil Excel, "
-                        "mohl změnit oddělovače i hodnoty (nález D4).")
+                        "mohl změnit oddělovače i hodnoty.")
 
             for radek in ctenar:
                 kde = f"{cesta}, řádek č. {ctenar.line_num}"     # line_num = číslo řádku v souboru
@@ -215,7 +215,7 @@ def precti_vymezeni(cesta: str) -> list[dict]:
                 if not TVAR_CHP_2.fullmatch(chp_2):              # fullmatch: celý text musí odpovídat vzoru
                     raise ChybaFormatu(
                         f"{kde}: chp_2 '{chp_2}' nemá tvar číslice-pomlčka-dvě číslice (např. 2-01). "
-                        "Neotevřel a neuložil soubor Excel? (nález D4)")
+                        "Neotevřel a neuložil soubor Excel?")
                 _hlidej_opakovani(videne, station_id, ctenar.line_num, cesta, "stanice")
                 prirazeni.append({"station_id": station_id, "chp_2": chp_2})
     except UnicodeDecodeError as chyba:
@@ -320,7 +320,7 @@ def rozeber_mernou_krivku(data, zdroj: str = "vstup") -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Pomocné funkce pro data. Podtržítko na začátku jména říká: zvenku je nevolej.
+# Pomocné funkce pro data. Podtržítko na začátku jména: vnitřní funkce, zvenku se nevolá.
 # ---------------------------------------------------------------------------
 
 def _najdi_stanice(data, zdroj: str) -> list:
@@ -372,9 +372,9 @@ def _precti_hodnoty(ts_data, kde: str) -> list[tuple]:
 
 
 def _zkontroluj_opakovane_casy(dvojice: list[tuple], kde: str) -> None:
-    videne = set()            # množina: rychle odpoví, jestli jsme čas už viděli
+    videne = set()            # množina: rychle odpoví, jestli čas v řadě už byl
     opakovane = []
-    for cas, _ in dvojice:    # "_" = hodnotu tady nepotřebujeme
+    for cas, _ in dvojice:    # "_" = hodnota se tu nepoužije
         if cas in videne:
             opakovane.append(cas)
         videne.add(cas)
@@ -420,13 +420,13 @@ def _katalog(radky: list[dict], zdroj: str) -> tuple[list[dict], list[dict]]:
         _hlidej_opakovani(videne, station_id, cislo, zdroj, "stanice")
 
         stanice.append({
-            "station_id": station_id,                                        # identifikátor WIGOS (C13)
-            "dbc": _text(radek["DBC"], kde, "DBC"),                          # číslo stanice ČHMÚ, text (C18)
+            "station_id": station_id,                                        # identifikátor WIGOS
+            "dbc": _text(radek["DBC"], kde, "DBC"),                          # číslo stanice ČHMÚ, text
             "name": _text(radek["STATION_NAME"], kde, "STATION_NAME"),
-            "stream": _volitelny_text(radek["STREAM_NAME"], kde, "STREAM_NAME"),   # tok může chybět (C1)
-            "lat": _cislo(radek["GEOGR1"], kde, "GEOGR1"),                   # GEOGR1 = zeměpisná šířka (C8)
+            "stream": _volitelny_text(radek["STREAM_NAME"], kde, "STREAM_NAME"),   # tok může chybět
+            "lat": _cislo(radek["GEOGR1"], kde, "GEOGR1"),                   # GEOGR1 = zeměpisná šířka
             "lon": _cislo(radek["GEOGR2"], kde, "GEOGR2"),                   # GEOGR2 = zeměpisná délka
-            "spa_typ": _volitelny_text(radek["SPA_TYP"], kde, "SPA_TYP"),    # SPA se vyhlašují podle H, nebo Q (C10)
+            "spa_typ": _volitelny_text(radek["SPA_TYP"], kde, "SPA_TYP"),    # SPA se vyhlašují podle H, nebo Q
             "has_forecast": _priznak(radek["ISFORECAST"], kde, "ISFORECAST"),
         })
 
@@ -439,7 +439,7 @@ def _katalog(radky: list[dict], zdroj: str) -> tuple[list[dict], list[dict]]:
                 "spa1": _cislo(radek[f"SPA1{velicina}"], kde, f"SPA1{velicina}"),
                 "spa2": _cislo(radek[f"SPA2{velicina}"], kde, f"SPA2{velicina}"),
                 "spa3": _cislo(radek[f"SPA3{velicina}"], kde, f"SPA3{velicina}"),
-                # SPA4 není 4. stupeň, ale úroveň padesátiletého průtoku (C11)
+                # SPA4 není 4. stupeň, ale úroveň padesátiletého průtoku
                 "q50": _cislo(radek[f"SPA4{velicina}"], kde, f"SPA4{velicina}"),
             })
     return stanice, limity
@@ -565,7 +565,7 @@ def _tabulka(obsah, kde: str) -> tuple[list[str], list[dict]]:
 
     slovniky = []
     for cislo, radek in enumerate(radky, start=1):
-        # zip by u kratšího nebo delšího řádku potichu něco zahodil, proto délku hlídáme sami
+        # zip by u kratšího nebo delšího řádku potichu něco zahodil, proto se délka hlídá zvlášť
         if not isinstance(radek, list) or len(radek) != len(sloupce):
             raise ChybaFormatu(f"{kde}, řádek č. {cislo}: nesedí na hlavičku {sloupce} (řádek: {radek})")
         slovniky.append(dict(zip(sloupce, radek)))   # ["2025-01-01…", 37.7] -> {"DT": "2025-01-01…", "VAL": 37.7}
@@ -574,7 +574,7 @@ def _tabulka(obsah, kde: str) -> tuple[list[str], list[dict]]:
 
 def _vezmi(slovnik, klic: str, kde: str, typ=None):
     if not isinstance(slovnik, dict):
-        raise ChybaFormatu(f"{kde}: čekal jsem objekt s klíčem '{klic}', je to {type(slovnik).__name__}")
+        raise ChybaFormatu(f"{kde}: má být objekt s klíčem '{klic}', je to {type(slovnik).__name__}")
     if klic not in slovnik:
         raise ChybaFormatu(f"{kde}: chybí klíč '{klic}'")
     hodnota = slovnik[klic]
@@ -594,30 +594,30 @@ def _zkontroluj_cas(cas, kde: str) -> str:
     except ValueError as chyba:
         raise ChybaFormatu(f"{kde}: čas '{cas}' nemá tvar RRRR-MM-DDTHH:MM:SSZ nebo neexistuje") from chyba
     # fromisoformat je benevolentní (projde mu třeba mezera místo T),
-    # proto datum převedeme zpátky na text. Musí vyjít přesně původní řetězec.
+    # proto se datum převede zpátky na text. Musí vyjít přesně původní řetězec.
     if prevedeny.isoformat() + "Z" != cas:
         raise ChybaFormatu(f"{kde}: čas '{cas}' nemá tvar RRRR-MM-DDTHH:MM:SSZ")
-    return cas                                # vracíme původní text, ne převedené datum
+    return cas                                # vrací se původní text, ne převedené datum
 
 
 def _zkontroluj_hodnotu(hodnota, kde: str):
     if hodnota is None:                       # null v JSON = hodnota chybí, to je v pořádku
         return None
-    # bool je v Pythonu podtyp int (True == 1), proto ho vylučujeme zvlášť.
+    # bool je v Pythonu podtyp int (True == 1), proto se vylučuje zvlášť.
     # !r vypíše hodnotu i s uvozovkami, takže je vidět, že jde o text.
     if isinstance(hodnota, bool) or not isinstance(hodnota, (int, float)):
-        log.warning(f"{kde}: hodnota {hodnota!r} není číslo, ukládám ji jako chybějící")
+        log.warning(f"{kde}: hodnota {hodnota!r} není číslo, uloží se jako chybějící")
         return None
     # json.load propustí NaN, Infinity i 1e999 (to se změní v nekonečno).
-    # Celá čísla jsou vždy konečná, proto kontrolujeme jen desetinná.
+    # Celá čísla jsou vždy konečná, proto se kontrolují jen desetinná.
     if isinstance(hodnota, float) and not math.isfinite(hodnota):
-        log.warning(f"{kde}: hodnota {hodnota} není konečné číslo, ukládám ji jako chybějící")
+        log.warning(f"{kde}: hodnota {hodnota} není konečné číslo, uloží se jako chybějící")
         return None
     # SQLite uloží celé číslo jen do 64 bitů (zhruba do 9 trilionů). Větší číslo,
     # třeba 10**30, by při zápisu shodilo celý soubor; v hydrologických datech
     # stejně nedává smysl.
     if isinstance(hodnota, int) and not -2**63 <= hodnota < 2**63:
-        log.warning(f"{kde}: hodnota {hodnota} je mimo rozsah, který databáze uloží, ukládám ji jako chybějící")
+        log.warning(f"{kde}: hodnota {hodnota} je mimo rozsah, který databáze uloží, uloží se jako chybějící")
         return None
     return hodnota
 
@@ -681,7 +681,7 @@ def main(argumenty: list[str]) -> int:
         except OSError as chyba:              # soubor neexistuje, je to složka, chybí práva …
             print(f"  CHYBA: soubor nejde otevřít ({chyba})")
             nepodarilo += 1
-            continue                          # pokračuj dalším souborem
+            continue                          # další soubor
         except ChybaFormatu as chyba:
             print(f"  CHYBA: {chyba}")
             nepodarilo += 1

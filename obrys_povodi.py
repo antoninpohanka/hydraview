@@ -1,3 +1,8 @@
+# Zjednodušený obrys čtyř povodí II. řádu pro mapu na stránce (frontend/data/povodi.geojson):
+# vrstva rozvodnic převedená do zeměpisných souřadnic, polygony sloučené podle čísla povodí
+# a zjednodušené, aby měl soubor desítky kB místo jednotek MB. Spouští se ručně, jen když se
+# změní vrstva rozvodnic: python obrys_povodi.py
+
 import json
 import sys
 from pathlib import Path

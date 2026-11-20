@@ -29,11 +29,11 @@ export class Mapa {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.mapa);
     this.mapa.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se náš text
+    // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se vlastní text
     // přidává znovu na konec, takže pořadí zůstane stejné jako po načtení
     this.mapa.whenReady(() => this.#atribuce());
     // Na telefonu je atribuce pruh u spodní hrany a lišta záložek nad ním (aplikace.css). Výšku
-    // pruhu (jeden nebo dva řádky podle šířky a jazyka) předáme CSS; 0 = mapa je skrytá, nechat.
+    // pruhu (jeden nebo dva řádky podle šířky a jazyka) dostane CSS; 0 = mapa je skrytá, nechat.
     const pruh = this.mapa.attributionControl.getContainer();
     new ResizeObserver(() => {
       const vyska = pruh.offsetHeight;

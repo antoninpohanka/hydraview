@@ -8,7 +8,7 @@ from collections import Counter   # počítadlo: kolikrát se která hodnota vys
 from backend import db               # připojení k databázi
 from backend.pipeline import parse   # čtení souborů
 
-PRIPONA_PREDPOVEDI = "_F"   # kódy H_F a Q_F jsou modelové předpovědi (číselník ČHMÚ, nález B7)
+PRIPONA_PREDPOVEDI = "_F"   # kódy H_F a Q_F jsou modelové předpovědi (číselník ČHMÚ)
 PRIPONY = (".json", ".csv")  # soubory, které program hledá ve složkách
 
 # V jakém pořadí se druhy souborů zapisují. Co je v seznamu dřív, jde dřív.
@@ -157,7 +157,7 @@ def zapis_vymezeni(spojeni: sqlite3.Connection, prirazeni: list[dict]) -> dict:
     if chybi:
         raise NesouladSDatabazi(
             f"vymezení se nezapsalo, stanic, které nejsou v tabulce stanic: {len(chybi)} "
-            f"(první: {chybi[0]}). Načti nejdřív katalog stanic, ze kterého vymezení vzniklo.")
+            f"(první: {chybi[0]}). Načtěte nejdřív katalog stanic, ze kterého vymezení vzniklo.")
     with spojeni:
         spojeni.execute("UPDATE station SET chp_2 = NULL")    # staré vymezení pryč
         spojeni.executemany(SQL_POVODI, prirazeni)
@@ -224,7 +224,7 @@ def _zkontroluj_proti_databazi(spojeni: sqlite3.Connection, zaznamy: list[dict])
                             "(není v žádném načteném denním katalogu stanic meta1)")
     for tscon_id, unit in sorted({(z["tscon_id"], z["unit"]) for z in zaznamy}):
         if tscon_id not in jednotky:
-            problemy.append(f"ukazatel {tscon_id} není v číselníku ukazatelů (načti číselník meta2)")
+            problemy.append(f"ukazatel {tscon_id} není v číselníku ukazatelů (načtěte číselník meta2)")
         elif unit != jednotky[tscon_id]:
             problemy.append(f"řada {tscon_id} má jednotku {unit}, číselník uvádí {jednotky[tscon_id]}")
     if problemy:
@@ -240,7 +240,7 @@ def _dopln_pocatek(predpovedi: list[dict]) -> list[dict]:
 
     doplnene = []
     for z in predpovedi:
-        novy = dict(z)                                               # kopie záznamu, ať neměníme vstup
+        novy = dict(z)                                               # kopie záznamu, vstup zůstane beze změny
         novy["origin_ts"] = pocatky[(z["station_id"], z["tscon_id"])]
         doplnene.append(novy)
     return doplnene
@@ -273,7 +273,7 @@ def rozbal_cesty(argumenty: list[str]) -> list[str]:
         else:
             soubory.append(argument)
 
-    # Opakování poznáme podle úplné cesty: abspath doplní složku, ve které
+    # Opakování se pozná podle úplné cesty: abspath doplní složku, ve které
     # program běží, a zruší ".\", normcase na Windows srovná velká a malá písmena.
     jedinecne = []
     videne = set()

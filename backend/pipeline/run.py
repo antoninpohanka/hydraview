@@ -23,7 +23,7 @@
 # není a příští kolo to zkusí znovu.
 #
 # Kopie souborů now s každým během předpovědi jdou do raw/now/predpovedi: ranní běh v pracovní
-# den je jen v now, recent ho nemá (nález B6), a databáze musí jít kdykoli postavit znovu ze souborů.
+# den je jen v now, recent ho nemá, a databáze musí jít kdykoli postavit znovu ze souborů.
 #
 # Složka dat:
 #   metadata/meta1-RRRRMMDD.json, meta2-RRRRMMDD.json    denní katalog a číselník
@@ -66,7 +66,7 @@ ROZVODNICE = "rozvodnice.geojson"      # vrstva rozvodnic (stejná jako pro vyme
 PRIDAVAT_NOVE_STANICE = True           # False = nové stanice v povodí jen hlásit v logu, nepřidávat
 NEJVIC_NOVYCH_STANIC = 5               # víc stanic najednou kolo samo nepřidá (změněná vrstva, chyba v katalogu)
 
-# Sady ze sekce historical pro --historie. Na statistiku v semestrálce stačí denní a měsíční.
+# Sady ze sekce historical pro --historie. Na statistickou analýzu stačí denní a měsíční.
 # Hodinová (HH, QH) jen s --hodinova: soubor stanice za celý rok má kolem 0,5 MB a 17 500 hodnot.
 # Další (stačí dopsat): "monthly_max" (QK), "natural" (QNEX, QNEY),
 # "flowmeter" (QC), "measured_water_level", "measured_temperature" (HC, TO),
@@ -196,16 +196,16 @@ def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
         for _, _, jmena in os.walk(slozka):
             if any(jmeno.endswith(".json") for jmeno in jmena):
                 if zkouska:      # load.py zapisuje do ostré databáze, zkušební složku je lepší smazat
-                    rada = f"Smaž celou zkušební složku {s['koren']} a zkoušku spusť znovu."
+                    rada = f"Smažte celou zkušební složku {s['koren']} a spusťte zkoušku znovu."
                 else:
-                    rada = ("Nejdřív databázi naplň ze stažených souborů: "
+                    rada = ("Nejdřív naplňte databázi ze stažených souborů: "
                             f"python -m backend.pipeline.load data-input {s['koren']}")
                 raise KoloNemuzeZacit(f"databáze {s['databaze']} neexistuje, ale ve složce {slozka} "
                                       f"už jsou stažená data. {rada}")
 
 
 # Ve WAL jdou nové řádky do hydro.sqlite-wal. Když databázi drží otevřenou jiný program
-# (notebook, API), samy se do hlavního souboru při zavření nepřenesou, proto checkpoint.
+# (třeba API), samy se do hlavního souboru při zavření nepřenesou, proto checkpoint.
 # PASSIVE nečeká na ostatní; co právě čtou, se přenese příště.
 def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
     try:
@@ -289,7 +289,7 @@ def stanice_z_databaze(prubeh) -> list[str]:
     if prubeh.spojeni.execute("SELECT 1 FROM station LIMIT 1").fetchone() is None:
         raise KoloNemuzeZacit(
             "tabulka stanic je prázdná: katalog stanic se nestáhl nebo nezapsal (chyba je výš). "
-            "Když katalog na disku je, zapiš ho: python -m backend.pipeline.load data-input " + s["koren"])
+            "Když katalog na disku je, zapište ho: python -m backend.pipeline.load data-input " + s["koren"])
     if not os.path.exists(soubor):
         raise KoloNemuzeZacit(
             f"v databázi nejsou stanice s povodím II. řádu a soubor s vymezením {soubor} chybí. "
@@ -300,7 +300,7 @@ def stanice_z_databaze(prubeh) -> list[str]:
     except (OSError, parse.ChybaFormatu, load.NesouladSDatabazi, sqlite3.Error) as chyba:
         raise KoloNemuzeZacit(
             f"vymezení povodí ze souboru {soubor} se nepodařilo zapsat: {chyba}. Když v tabulce stanic "
-            "chybí stanice, zapiš nejdřív katalog, ze kterého vymezení vzniklo: "
+            "chybí stanice, zapište nejdřív katalog, ze kterého vymezení vzniklo: "
             "python -m backend.pipeline.load data-input") from None
     return [radek[0] for radek in prubeh.spojeni.execute(dotaz)]
 
@@ -335,8 +335,8 @@ def pridej_nove_stanice(prubeh) -> list[str]:
     if len(pridat) > NEJVIC_NOVYCH_STANIC:
         prubeh.chyba(f"kontrola nových stanic: v povodí Odry by přibylo stanic: {len(pridat)} (první: "
                      f"{pridat[0]['station_id']}). Tolik najednou je podezřelé (jiná vrstva rozvodnic?), nic se "
-                     "nepřidalo. Když jsou opravdu nové, vymez povodí znovu (vymez_povodi.py s novým katalogem), "
-                     "nebo zvyš NEJVIC_NOVYCH_STANIC v run.py.")
+                     "nepřidalo. Když jsou opravdu nové, vymezte povodí znovu (vymez_povodi.py s novým katalogem), "
+                     "nebo zvyšte NEJVIC_NOVYCH_STANIC v run.py.")
         return []
     soubor = os.path.join(prubeh.s["koren"], VYMEZENI)
     try:
@@ -366,7 +366,7 @@ def _v_povodi(prubeh, kandidati: list[dict], nove: list[dict]) -> dict | None:
     except FileNotFoundError as chyba:
         log.warning("kontrola nových stanic se vynechala: %s", chyba)
     except ImportError as chyba:
-        log.warning("kontrola nových stanic se vynechala: chybí knihovna geopandas (%s); nainstaluj ji: "
+        log.warning("kontrola nových stanic se vynechala: chybí knihovna geopandas (%s); nainstalujte ji: "
                     "python -m pip install -r requirements.txt", chyba)
     except Exception:
         # chyba ve vrstvě nebo v programu; s výpisem, kde nastala
@@ -451,7 +451,7 @@ def krok_recent(prubeh, ted: datetime, recent_od: date | None, zkouska: bool, st
             _dostahuj_nove(prubeh, nove_stanice, date(ted.year, 1, 1), od - timedelta(days=1), stav, ted.date())
     finally:
         if nove_stanice and not zacato:                      # výpadek nebo přerušení v krocích 2 až 4
-            log.warning("recent: letošní data nových stanic (%s) se nedostahovala; dostahuj je: "
+            log.warning("recent: letošní data nových stanic (%s) se nedostahovala; dostahujte je: "
                         "python -m backend.pipeline.run --od %s", ", ".join(nove_stanice), date(ted.year, 1, 1))
         # i po přerušení (pojistka, Ctrl+C): nepovedené soubory už jsou k doplnění,
         # další kolo je zkusí až na konci
@@ -553,7 +553,7 @@ def _dostahuj_nove(prubeh, stanice: list[str], od: date, do: date, stav: dict, d
                 pocty[_zkus_recent(prubeh, den, objid, stav["k_doplneni"], dnes)] += 1
                 den += timedelta(days=1)
         except (KoloPreruseno, KeyboardInterrupt):
-            log.warning("recent: dostahování nové stanice %s se přerušilo u dne %s; zbytek dostahuj: "
+            log.warning("recent: dostahování nové stanice %s se přerušilo u dne %s; zbytek dostahujte: "
                         "python -m backend.pipeline.run --od %s", objid, den.isoformat(), den.isoformat())
             raise
         log.info("recent, nová stanice %s, %s až %s: %s", objid, od.isoformat(), do.isoformat(), _rozpis(pocty))
@@ -567,7 +567,7 @@ def _posun_recent_do(stav: dict, dny: dict) -> None:
         return
     for d, pocty in dny.items():
         if stav["recent_do"] < d < posledni and set(pocty) == {fetch.CHYBI}:
-            log.warning("recent %s: na serveru není soubor ani jedné naší stanice, den chybí", d.isoformat())
+            log.warning("recent %s: na serveru není soubor ani jedné stanice z vymezení, den chybí", d.isoformat())
     stav["recent_do"] = posledni
 
 
@@ -609,7 +609,7 @@ def _nepovedeny(prubeh, k_doplneni: dict, jmeno: str, vysledek: str, dnes: date)
     if zaznam["dni"] >= CEKAT_NA_OPRAVU:
         del k_doplneni[jmeno]
         prubeh.chyba(f"recent: soubor {jmeno} se nepovedl ani v {CEKAT_NA_OPRAVU} různých dnech (poslední "
-                     f"chyba výš), dál se nezkouší. Až bude příčina pryč, dostahuj ho: "
+                     f"chyba výš), dál se nezkouší. Až bude příčina pryč, dostahujte ho: "
                      f"python -m backend.pipeline.run --od {_rozloz_jmeno_recent(jmeno)[0]}")
 
 
@@ -633,7 +633,7 @@ def _cesta_recent(s: dict, den: date, objid: str) -> str:
     return os.path.join(s["recent"], f"{den:%Y-%m}", _jmeno_recent(den, objid))
 
 
-# Soubory našich stanic z jedné sady historical (daily, monthly …). Co na serveru je a kdy se
+# Soubory stanic z vymezení z jedné sady historical (daily, monthly …). Co na serveru je a kdy se
 # to změnilo, je ve výpisu složky; stahuje se jen chybějící a změněné.
 # jen_posledni_rok: u každé stanice jen nejnovější rok (zkouška).
 def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None:
@@ -661,10 +661,10 @@ def stahni_historical(prubeh, sada: str, jen_posledni_rok: bool = False) -> None
             pocty[stav] += 1
         if poradi % 500 == 0:                          # průběžná zpráva u dlouhého stahování
             log.info("historical %s: zatím %d z %d (%s)", sada, poradi, len(soubory), _rozpis(pocty))
-    log.info("historical %s: souborů našich stanic na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
+    log.info("historical %s: souborů stanic z vymezení na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
 
 
-# Charakteristiky a měrné křivky našich stanic ze sekce characteristic, stejně jako historical:
+# Charakteristiky a měrné křivky stanic z vymezení ze sekce characteristic, stejně jako historical:
 # podle výpisu složky jen chybějící a změněné. Křivky mají ve výpisu každý den nový čas, stáhnou
 # se tedy znovu, ale do databáze se zapíše jen ta, jejíž obsah se změnil (fetch.BEZE_ZMENY).
 def stahni_charakteristiky(prubeh) -> None:
@@ -687,7 +687,7 @@ def stahni_charakteristiky(prubeh) -> None:
                 pocty[stav] += 1
                 if stav == fetch.ZMENENY:              # třeba nová měrná křivka
                     log.info("charakteristiky: %s", prubeh.posledni_hlaseni)
-        log.info("charakteristiky %s: souborů našich stanic na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
+        log.info("charakteristiky %s: souborů stanic z vymezení na serveru: %d; %s", sada, len(soubory), _rozpis(pocty))
 
 
 # Prázdná složka některé sady: první kolo, nebo se výpis složky minule nepovedl.
@@ -879,7 +879,7 @@ def _nacti_stav(s: dict) -> dict | None:
         return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as chyba:
         raise KoloNemuzeZacit(
-            f"soubor stavu {s['stav']} nejde přečíst ({chyba!r}). Oprav ho, nebo ho smaž; recent se pak "
+            f"soubor stavu {s['stav']} nejde přečíst ({chyba!r}). Opravte ho, nebo ho smažte; recent se pak "
             "projde jako v prvním kole (od 1. 1., nebo ode dne zadaného volbou --od).") from None
     return {"recent_do": recent_do, "k_doplneni": k_doplneni}
 

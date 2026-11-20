@@ -9,7 +9,7 @@
   <title>Hydrologická data povodí Odry</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='20' fill='%23275fa7'/%3E%3Cpath d='M32 12c9 10 16 18 16 27a16 16 0 0 1-32 0c0-9 7-17 16-27z' fill='%239fc2ff'/%3E%3C/svg%3E">
 
-  <!-- Pořadí vrstev stylů: náš základ má nejnižší přednost (viz css/komponenty.css) -->
+  <!-- Pořadí vrstev stylů: vlastní základ má nejnižší přednost (viz css/komponenty.css) -->
   <style>@layer zaklad;</style>
   <!-- Tokeny a součástky Material 3 (Google, Apache 2.0), pak vlastní styly -->
   <link rel="stylesheet" href="vendor/material/md-color-tokens.css">
@@ -122,7 +122,7 @@
           <li>Bez aktuálních dat: poslední měření je o víc než 6 hodin starší než nejnovější měření v území.</li>
           <li>Tendence: změna vodního stavu za 3 hodiny (meze jako na stránkách HPPS ČHMÚ).</li>
         </ul>
-        <p>Barvy stavů jsou naše volba. Časy jsou v místním čase prohlížeče.</p>
+        <p>Barvy stavů zvolil autor platformy. Časy jsou v místním čase prohlížeče.</p>
         <h3>Použité knihovny a podklady</h3>
         <ul>
           <li>Mapa: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), podklad ©
@@ -152,7 +152,7 @@
           <li>No current data: the last measurement is more than 6 hours older than the newest measurement in the area.</li>
           <li>Trend: change in water level over 3 hours (thresholds as on the CHMI flood forecasting service pages, HPPS).</li>
         </ul>
-        <p>The status colours are our own choice. Times are in your browser's local time.</p>
+        <p>The status colours were chosen by the author of the platform. Times are in your browser's local time.</p>
         <h3>Libraries and base data</h3>
         <ul>
           <li>Map: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), base map ©

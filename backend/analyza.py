@@ -22,7 +22,7 @@ MIN_LET_V_OKNE = 7            # klouzavý průměr jen z aspoň tolika úplných
 NEJ = 10                      # kolik let v tabulkách největších a nejmenších hodnot
 MIN_LET_PRO_PERCENTILY = 10   # s méně roky je pásmo od nejmenší po největší hodnotu
 MAX_DNU = 400 * 366           # pojistka pro dotazy._nacti_body, víc dní žádná stanice nemá
-MIN_POKRYTI_CHMU = 0.9        # srovnání s průměrem ČHMÚ, jen když máme 90 % dní jeho období
+MIN_POKRYTI_CHMU = 0.9        # srovnání s průměrem ČHMÚ, jen když data pokrývají 90 % dní jeho období
 
 DNI_POVODI = 30
 MIN_DNU_POVODI = 20
@@ -153,7 +153,7 @@ def _zakladni(rada) -> dict:
     }
 
 
-# Dlouhodobý průměrný průtok Qa podle ČHMÚ proti průměru z našich denních dat za stejné
+# Dlouhodobý průměrný průtok Qa podle ČHMÚ proti průměru ze stažených denních dat za stejné
 # referenční období (třeba 1991 - 2020). Kontrola, že data i výpočet sedí.
 def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
     radek = spojeni.execute("SELECT value, period FROM characteristic WHERE station_id = ? AND char_type = 'QA'",
