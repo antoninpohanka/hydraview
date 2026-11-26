@@ -1,16 +1,7 @@
-"""
-test_povodi.py -- automatické testy určení povodí (backend/pipeline/povodi.py).
+"""Testy prostorového určení povodí (backend/pipeline/povodi.py).
 
-Spuštění ze složky projektu, spolu s ostatními testy:
-    python -m unittest -v
-
-Testy potřebují knihovnu geopandas (je v requirements.txt). Když chybí, unittest
-je přeskočí (ve výpisu „skipped“) a ostatní testy běží dál.
-
-Místo skutečné vrstvy rozvodnic si testy vyrobí malou: obdélníky kolem stanic
-ze vzorku katalogu, s čísly povodí II. řádu 2-01, 2-03, 2-04 (Odra) a 1-10
-(Labe, Berounka). Vrstvu uloží v souřadnicích EPSG:3035 (metry), aby se
-vyzkoušel i převod souřadnic stanic, které jsou ve stupních.
+Používají malou syntetickou vrstvu rozvodnic v EPSG:3035 (aby se ověřil i převod CRS).
+Bez nainstalovaného geopandas se testy přeskočí.
 """
 
 import importlib.util
@@ -33,7 +24,7 @@ STRAZ = "0-203-1-317000"
 SUMPERK = "0-203-1-351000"
 HRACHOLUSKY = "0-203-1-176100"
 
-# (chp_2, název, a_km2, obdélník: délka od–do, šířka od–do)
+# (chp_2, název, a_km2, obdélník: lon od-do, lat od-do)
 POLYGONY = [
     ("2-01", "Odra po Opavu", 1619.62072754, (17.4, 17.9, 49.6, 50.0)),
     ("2-03", "Ostravice a Odra od Ostravice po Olši a Olše", 2087.2011718800004, (18.1, 18.6, 49.4, 50.0)),
@@ -65,8 +56,8 @@ class TestPovodi(unittest.TestCase):
 
     def test_stanice_uvnitr_a_mimo(self):
         vysledek = povodi.v_povodi([stanice(BOHUMIN, 49.9211635, 18.3281217),
-                                    stanice(SUMPERK, 49.9630025, 16.9961709),       # povodí Moravy
-                                    stanice(HRACHOLUSKY, 49.7890843, 13.1764887),   # v polygonu 1-10, to není Odra
+                                    stanice(SUMPERK, 49.9630025, 16.9961709),  # Morava
+                                    stanice(HRACHOLUSKY, 49.7890843, 13.1764887),  # 1-10, ne Odra
                                     stanice("bez souřadnic", None, None)], self.vrstva)
         self.assertEqual(list(vysledek), [BOHUMIN])
         self.assertEqual(vysledek[BOHUMIN], {"index_right": 1, "OBJECTID": 16, "chp_2": "2-03",
@@ -79,11 +70,10 @@ class TestPovodi(unittest.TestCase):
                          {"index_right": int, "OBJECTID": int, "chp_2": str, "naz_pov": str, "a_km2": type(None)})
 
     def test_prohozena_sirka_a_delka_nic_nenajde(self):
-        # Bohumín s prohozenými souřadnicemi je u Somálska: výsledek je prázdný, ne chyba
         self.assertEqual(povodi.v_povodi([stanice(BOHUMIN, 18.3281217, 49.9211635)], self.vrstva), {})
 
     def test_varovani_knihovny_jde_do_logu(self):
-        # pod pythonw by varování skončilo v souboru chyb spouštěče, proto do logu stahování
+        # pod pythonw by warnings jinak padaly do stderr spouštěče
         import geopandas as gpd
 
         puvodni = gpd.read_file
@@ -113,7 +103,7 @@ class TestPovodi(unittest.TestCase):
         spojeni = db.pripoj(databaze)
         try:
             load.zapis_katalogu(spojeni, rozeber_metadata(vzorek_katalog()))
-            # Hracholusky jsou ve vymezení schválně omylem: kontrola je má ukázat
+            # Hracholusky schválně ve špatném povodí, kontrola je má nahlásit
             load.zapis_vymezeni(spojeni, [{"station_id": BOHUMIN, "chp_2": "2-03"},
                                           {"station_id": HRACHOLUSKY, "chp_2": "2-02"}])
         finally:

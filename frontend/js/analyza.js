@@ -1,3 +1,6 @@
+// Záložka Analýza: dlouhodobá data stanice (úplnost, měsíce, roky, extrémy,
+// SPA/sucho, srovnání) a přehled aktuálního průtoku v povodí.
+
 import { api, ChybaApi } from "./api.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, grafDnu, grafMesicu, grafRoku, grafSrovnani, grafUplnosti } from "./graf.js";
@@ -5,10 +8,10 @@ import { ikona } from "./ikony.js";
 import { anglicky, locale, t } from "./jazyk.js";
 
 export const VYCHOZI_ANALYZY = { velicina: null, vyvoj: "prumer", srovnani: null, obdobi: "12m", km2: false };
-const ZAVER = "294000";                       // Bohumín, když stanice v adrese není
+const ZAVER = "294000"; // Bohumín, výchozí když v adrese nic není
 const VELICINY = ["Q", "H", "T"];
 
-// Třídy průtoku proti dlouhodobému průměru (100 % = obvyklý průtok)
+// Třídy průtoku proti dlouhodobému průměru (100 % = obvyklý)
 const TRIDY = [[50, "velmi-malo"], [80, "malo"], [120, "obvykle"], [200, "vice"], [Infinity, "mnohem-vice"]];
 export function tridaProcent(procent) {
   if (procent === null || procent === undefined) return "bez-dat";
@@ -25,23 +28,21 @@ const popisTridy = (trida) => ({
 
 const nazevMesice = (mesic, padOd = false) => {
   if (anglicky()) return MESICE_EN[mesic - 1];
-  // „v lednu“: 6. pád pro větu „nejvíc vody bývá v …“
+  // 6. pád pro věty typu "v lednu"
   return padOd ? ["lednu", "únoru", "březnu", "dubnu", "květnu", "červnu", "červenci", "srpnu", "září", "říjnu",
     "listopadu", "prosinci"][mesic - 1] : MESICE[mesic - 1];
 };
 
-// Úseky let jako text: [[1945, 1947], [1960, 1960]] -> „1945–1947, 1960“
+// [[1945, 1947], [1960, 1960]] -> "1945–1947, 1960"
 export function useky(seznam) {
   return seznam.map(([od, doRoku]) => (od === doRoku ? String(od) : `${od}–${doRoku}`)).join(", ");
 }
 
-// Procenta celým číslem: „131 %“, anglicky „131%“
 export function procento(cislo) {
   const n = f.cislo(Math.round(cislo), null);
   return t(`${n} %`, `${n}%`);
 }
 
-// Medián čísel (pro větu o povodí)
 export function median(hodnoty) {
   const s = [...hodnoty].sort((a, b) => a - b);
   if (!s.length) return null;
@@ -59,10 +60,10 @@ export class Analyza {
     this.info = null;
     this.id = null;
     this.nastaveni = { ...VYCHOZI_ANALYZY };
-    this.data = null;                         // odpověď /analyza; null = načítá se, Error = chyba
-    this.povodi = null;                       // odpověď /analyza/povodi
-    this.obrys = null;                        // data/povodi.geojson
-    this.srovnani = null;                     // {klic, serie} nebo Error
+    this.data = null; // odpověď /analyza (null = načítá se, Error = chyba)
+    this.povodi = null;
+    this.obrys = null;
+    this.srovnani = null; // { klic, serie } nebo { klic, chyba }
     this.grafy = [];
     this.grafSrovnani = null;
 
@@ -104,14 +105,13 @@ export class Analyza {
     if (this.id) this.#vykresli();
   }
 
-  // Automatická obnova dat (5 minut): povodí se mění s každým měřením, dlouhé řady jen
-  // o poslední den, ty se načtou znovu až při dalším otevření.
+  // Při periodické obnově stačí přenačíst povodí, dlouhé řady se mění jen po dnech.
   async obnov() {
     if (!this.id) return;
     await this.#nactiPovodi();
   }
 
-  // --- Načítání ----------------------------------------------------------------------------
+  // Načítání
 
   async #nactiPovodi() {
     try {
@@ -174,7 +174,7 @@ export class Analyza {
     return { od: zacatek.toISOString().slice(0, 10), do: this.data.do };
   }
 
-  // --- Ovládání ----------------------------------------------------------------------------
+  // Ovládání
 
   #klik(u) {
     const cil = u.target;
@@ -223,7 +223,7 @@ export class Analyza {
     }
   }
 
-  // --- Vykreslení --------------------------------------------------------------------------
+  // Vykreslení
 
   #znic() {
     for (const graf of this.grafy) graf.znic();
@@ -303,7 +303,7 @@ export class Analyza {
     return `${f.cislo(cislo, this.data.velicina)} ${this.#jednotka}`;
   }
 
-  // --- Povodí ------------------------------------------------------------------------------
+  // Povodí
 
   #vyplnPovodi() {
     const misto = this.prvek.querySelector(".karta-povodi .obsah");
@@ -359,8 +359,7 @@ export class Analyza {
     if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
-  // Mapa bez podkladu: obrys povodí a stanice; zeměpisná délka se zkrátí kosinem šířky,
-  // jinak by bylo území na šířku roztažené (stupeň délky je v Česku asi 0,65 stupně šířky).
+  // Zjednodušená SVG mapa bez podkladu; délku krátíme cos(šířky), jinak by bylo území roztažené.
   #svgPovodi(p) {
     const body = p.stanice.filter((s) => s.lat !== null && s.lon !== null);
     const obrysy = (this.obrys?.features ?? []).flatMap((prvek) => {
@@ -377,7 +376,7 @@ export class Analyza {
     const vyska = Math.round((sever - jih) * meritko + 2 * okraj);
     const xy = ([x, y]) => `${((x - zapad) * kos * meritko + okraj).toFixed(1)},${((sever - y) * meritko + okraj).toFixed(1)}`;
     const cesty = obrysy.map((polygon) => polygon.map((kruh) => `M${kruh.map(xy).join("L")}Z`).join("")).join("");
-    const poradi = [...body].sort((a, b) => (a.procent === null) - (b.procent === null));   // bez dat dospod
+    const poradi = [...body].sort((a, b) => (a.procent === null) - (b.procent === null)); // bez dat dospod
     const body_svg = poradi.reverse().map((s) => {
       const [x, y] = xy([s.lon, s.lat]).split(",");
       const trida = tridaProcent(s.procent);
@@ -391,7 +390,7 @@ export class Analyza {
       ${cesty ? `<path class="obrys" fill-rule="evenodd" d="${cesty}"/>` : ""}${body_svg}</svg>`;
   }
 
-  // --- Karty stanice -----------------------------------------------------------------------
+  // Karty stanice
 
   #kartaUplnosti() {
     const u = this.data.uplnost;
@@ -700,7 +699,7 @@ export class Analyza {
       at least ${p.min_dnu_roku} days. Data source: Czech Hydrometeorological Institute (CHMI), licence CC BY 4.0.`)}</p>`;
   }
 
-  // --- Grafy ---------------------------------------------------------------------------------
+  // Grafy
 
   #napojGrafy() {
     const d = this.data;
@@ -741,12 +740,11 @@ export class Analyza {
   }
 }
 
-// Obrys povodí pro mapu v kartě (stejný soubor jako podklad hlavní mapy)
 async function nactiObrys() {
   try {
     const odpoved = await fetch("data/povodi.geojson");
     return odpoved.ok ? await odpoved.json() : null;
   } catch {
-    return null;                              // mapa jde nakreslit i bez obrysu, jen se stanicemi
+    return null; // mapa funguje i bez obrysu, jen se stanicemi
   }
 }

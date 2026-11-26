@@ -1,13 +1,7 @@
-// Časová osa grafů v jazyce stránky. Chart.js sám data neumí, potřebuje „adaptér“, který čas
-// zapíše, posune a zaokrouhlí na hodiny, dny nebo měsíce. Hotové adaptéry táhnou celou
-// knihovnu pro data (date-fns) a češtinu by bylo třeba doplnit zvlášť; tenhle používá
-// Intl.DateTimeFormat prohlížeče a místní čas (Date), takže přechod na letní čas řeší
-// prohlížeč. Rozhraní adaptéru: chart.js, src/core/core.adapters.ts.
+// Vlastní časový adaptér pro Chart.js nad Intl.DateTimeFormat (bez závislosti na date-fns).
 
 import { locale, t } from "./jazyk.js";
 
-// Česky měsíc číslem („18. 10.“), anglicky zkratkou („18 Oct“). Graf si formáty převezme při
-// založení, po změně jazyka se proto grafy zakládají znovu (graf.js, prekresliVse).
 function formaty() {
   const mesic = t("numeric", "short");
   return {
@@ -21,7 +15,7 @@ function formaty() {
     month: { month: "short", year: "numeric" },
     quarter: { month: "short", year: "numeric" },
     year: { year: "numeric" },
-    // pro popisky v bublině grafu
+    // tooltip grafu
     denACas: { weekday: "short", day: "numeric", month: mesic, year: "numeric", hour: "2-digit", minute: "2-digit" },
     den: { weekday: "short", day: "numeric", month: mesic, year: "numeric" },
     mesic: { month: "long", year: "numeric" },
@@ -38,7 +32,7 @@ function zapisovac(format) {
 const MS = { millisecond: 1, second: 1e3, minute: 6e4, hour: 36e5 };
 
 function pridej(cas, kolik, jednotka) {
-  if (jednotka in MS) return cas + kolik * MS[jednotka];     // hodina je vždy 60 minut, i v den změny času
+  if (jednotka in MS) return cas + kolik * MS[jednotka];
   const d = new Date(cas);
   if (jednotka === "day") d.setDate(d.getDate() + kolik);
   else if (jednotka === "week" || jednotka === "isoWeek") d.setDate(d.getDate() + 7 * kolik);
@@ -50,7 +44,7 @@ function pridej(cas, kolik, jednotka) {
 
 const msOdPulnoci = (d) => ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
 
-// Celé jednotky mezi dvěma časy (jako date-fns: neúplný den nebo měsíc se nepočítá).
+// rozdíl v celých jednotkách (neúplný den/měsíc se nezapočítává)
 function rozdil(vetsi, mensi, jednotka) {
   if (jednotka in MS) return Math.trunc((vetsi - mensi) / MS[jednotka]);
   const a = new Date(vetsi), b = new Date(mensi);
@@ -78,8 +72,7 @@ function zacatek(cas, jednotka, denTydne) {
     case "day": d.setHours(0, 0, 0, 0); break;
     case "week":
     case "isoWeek": {
-      // týden začíná v pondělí (u isoWeek dnem, který zvolí Chart.js: 1 = pondělí)
-      const prvni = jednotka === "isoWeek" ? Number(denTydne) || 1 : 1;
+      const prvni = jednotka === "isoWeek" ? Number(denTydne) || 1 : 1;   // pondělí
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() - ((d.getDay() - prvni + 7) % 7));
       break;
@@ -113,5 +106,4 @@ export function formatCasu(cas, format) {
   return zapisovac(format).format(cas);
 }
 
-// pro testy v prohlížeči (frontend/testy.html)
 export const _vnitrek = { pridej, rozdil, zacatek };

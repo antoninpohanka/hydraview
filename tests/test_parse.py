@@ -1,41 +1,21 @@
-"""
-test_parse.py -- automatické testy parseru (backend/pipeline/parse.py).
+"""Testy parseru (backend/pipeline/parse.py) nad zkrácenými vzorky souborů ČHMÚ."""
 
-Spuštění ze složky projektu (private-oder-hydrology):
-    python -m unittest -v
-
-Testy nepotřebují internet ani stažené soubory. Vzorky jsou přímo
-tady, jako zkrácené výňatky ze skutečných souborů ČHMÚ (data stanice
-Bohumín, katalog stanic, číselníky ukazatelů) a z výstupu vymezení
-povodí. Po změně parseru testy ukážou, jestli se chová pořád stejně.
-
-Jak unittest funguje: každý test je metoda, jejíž jméno začíná "test_".
-unittest je najde sám, spustí jednu po druhé a na konci vypíše, které
-prošly (ok) a které ne (FAIL, ERROR). Uvnitř testu "assert…" metody
-porovnávají, co parser vrátil, s tím, co vrátit měl.
-"""
-
-import copy                               # copy.deepcopy: úplná kopie vnořených dat
-import io                                 # io.StringIO: "soubor" v paměti, do kterého jde psát text
+import copy
+import io
 import json
-import os                                 # os.path.join: skládání cest k souborům
-import tempfile                           # dočasná složka, která se po testu sama smaže
+import os
+import tempfile
 import unittest
-from contextlib import redirect_stdout    # zachytí, co program vypíše přes print()
+from contextlib import redirect_stdout
 
 from backend.pipeline import parse
 from backend.pipeline.parse import (ChybaFormatu, druh_souboru, precti, precti_soubor,
                                     precti_vymezeni, rozeber, rozeber_metadata, urci_druh)
 
 
-# ---------------------------------------------------------------------------
-# Vzorky dat: zkrácené výňatky ze skutečných souborů ČHMÚ
-# Každý vzorek je funkce, aby každý test dostal vlastní čerstvou kopii
-# a nemohl ji změnit ostatním.
-# ---------------------------------------------------------------------------
+# Vzorky dat (funkce vracejí čerstvou kopii pro každý test)
 
 def vzorek_recent():
-    """recent/data/20260929_0-203-1-294000.json, z každé řady jen pár hodnot."""
     return {"objList": [{"objID": "0-203-1-294000", "tsList": [
         {"tsConID": "H", "unit": "CM", "tsData": [
             {"dt": "2026-09-29T00:00:00Z", "value": 147},
@@ -50,7 +30,6 @@ def vzorek_recent():
 
 
 def vzorek_now():
-    """now/data/0-203-1-294000.json z 1. 10. 2026, první dvě hodnoty."""
     return {"objList": [{"objID": "0-203-1-294000", "tsList": [
         {"tsConID": "H", "unit": "CM", "tsData": [
             {"dt": "2026-10-01T00:00:00Z", "value": 145},
@@ -59,9 +38,7 @@ def vzorek_now():
 
 
 def vzorek_mesicni():
-    """historical/data/monthly/H_0-203-1-294000_MQ_2025.json, celý soubor."""
     def rada(kod, jednotka, hodnoty):
-        # Pomocná funkce: z 12 hodnot složí řadu ve tvaru DataCollection.
         radky = [[f"2025-{mesic:02d}-01T00:00:00Z", h] for mesic, h in enumerate(hodnoty, start=1)]
         return {"tsConID": kod, "unit": jednotka, "tsData": {
             "type": "DataCollection", "data": {"header": "DT,VAL", "values": radky}}}
@@ -75,7 +52,6 @@ def vzorek_mesicni():
 
 
 def vzorek_denni():
-    """historical/data/daily/H_0-203-1-294000_DQ_2025.json, z řad HD a PD první tři řádky."""
     return {"objID": "0-203-1-294000", "tsList": [
         {"tsConID": "HD", "unit": "CM", "tsData": {"type": "DataCollection", "data": {
             "header": "DT,VAL", "values": [
@@ -84,28 +60,22 @@ def vzorek_denni():
                 ["2025-01-03T00:00:00Z", 180]]}}},
         {"tsConID": "PD", "unit": "G_M3", "tsData": {"type": "DataCollection", "data": {
             "header": "DT,VAL", "values": [
-                ["2025-01-01T18:00:00Z", 4.2],      # plaveniny mají u části dní čas 18:00
+                ["2025-01-01T18:00:00Z", 4.2],  # plaveniny mají u části dní 18:00
                 ["2025-01-02T00:00:00Z", 5],
                 ["2025-01-03T00:00:00Z", 5.6]]}}},
     ]}
 
 
 def jedna_rada_historical(header, values):
-    """Soubor historical s jednou řadou QM a zadanou hlavičkou a řádky."""
     return {"objID": "X", "tsList": [{"tsConID": "QM", "unit": "M3_S", "tsData": {
         "type": "DataCollection", "data": {"header": header, "values": values}}}]}
 
 
 def jedna_rada_recent(body):
-    """Soubor recent s jednou řadou H a zadanými body."""
     return {"objList": [{"objID": "X", "tsList": [{"tsConID": "H", "unit": "CM", "tsData": body}]}]}
 
 
-# ---------------------------------------------------------------------------
-# Vzorky metadat: číselníky ukazatelů (meta2), katalog stanic a historická
-# metadata stanic (meta1). Všechna metadata mají stejný obal, liší se
-# hlavičkou a řádky.
-# ---------------------------------------------------------------------------
+# Vzorky metadat, charakteristik, křivky a vymezení
 
 HLAVICKA_KATALOGU = ("objID,DBC,STATION_NAME,STREAM_NAME,GEOGR1,GEOGR2,SPA_TYP,SPAH_DS,SPAH_UNIT,"
                      "DRYH,SPA1H,SPA2H,SPA3H,SPA4H,SPAQ_DS,SPAQ_UNIT,DRYQ,SPA1Q,SPA2Q,SPA3Q,SPA4Q,ISFORECAST")
@@ -116,14 +86,12 @@ HLAVICKA_METADAT_STANIC = ("objID,DBC,STATION_NAME,STREAM_NAME,GEOGR1,GEOGR2,SPA
 
 
 def obal_metadat(header, values, vytvoreno="2026-09-17T23:00:04Z"):
-    """Obal metadat ČHMÚ kolem tabulky se zadanou hlavičkou a řádky."""
     return {"zaznamID": "5BB6BE6C88F00FB5E064020820C987EB", "datovyZdrojID": "hydrologie",
             "datovyTokID": "Open.Data.Metadata", "datumVytvoreni": vytvoreno, "verzeDat": "1.0",
             "data": {"type": "DataCollection", "data": {"header": header, "values": values}}}
 
 
 def vzorek_ciselnik():
-    """recent/metadata/meta2-20261009.json, celý soubor (pět ukazatelů sekcí now a recent)."""
     return obal_metadat("TSCON_ID,TSCON_DS,UNIT_ID,UNIT_DS", [
         ["H", "Vodní stav", "CM", "cm"],
         ["H_F", "Modelová předpověď vodního stavu", "CM", "cm"],
@@ -134,10 +102,6 @@ def vzorek_ciselnik():
 
 
 def vzorek_ciselnik_historical():
-    """
-    historical/metadata/meta2.json (vytvořen 13. 2. 2025), ukazatele
-    ze vzorků dat v tomto souboru. Celý soubor jich má 16.
-    """
     return obal_metadat("TSCON_ID,TSCON_DS,UNIT_ID,UNIT_DS", [
         ["HD", "Průměrné denní vodní stavy", "CM", "cm"],
         ["HH", "Průměrné hodinové vodní stavy", "CM", "cm"],
@@ -149,11 +113,7 @@ def vzorek_ciselnik_historical():
 
 
 def vzorek_katalog(vytvoreno="2026-09-17T23:00:04Z"):
-    """
-    recent/metadata/meta1 ze 17. 9. 2026, pět stanic: Bohumín (má
-    předpověď), Šance pod nádrží (SPA podle průtoku), Stráž nad Nisou
-    (bez limitů), Šumperk náhon (bez názvu toku) a VD Hracholusky.
-    """
+    # 5 stanic: Bohumín (předpověď), Šance (SPA podle Q), Stráž (bez limitů), Šumperk (bez toku), VD Hracholusky
     return obal_metadat(HLAVICKA_KATALOGU, [
         ["0-203-1-294000", "294000", "Bohumín", "Odra", 49.9211635, 18.3281217, "H", "vodní stav", "CM",
          144, 400, 500, 600, 686, "průtok", "M3_S", 8.36, 288, 510, 896, 1450, 1],
@@ -169,17 +129,12 @@ def vzorek_katalog(vytvoreno="2026-09-17T23:00:04Z"):
 
 
 def umely_radek_katalogu(objid, nazev="Umělá stanice", dryh=None):
-    """Řádek katalogu pro stanici, kterou si testy vymyslely (X, Y …). Limity jsou prázdné."""
     return [objid, objid, nazev, "Umělý tok", 50.0, 15.0, "H", "vodní stav", "CM",
             dryh, None, None, None, None, "průtok", "M3_S", None, None, None, None, None, 0]
 
 
 def vzorek_metadata_stanic():
-    """
-    historical/metadata/meta1.json (vytvořen 6. 2. 2026), dvě stanice.
-    Slapany v denním katalogu nejsou (dnes neměří), VD Hracholusky ano.
-    Souřadnice a limity se od denního katalogu trochu liší.
-    """
+    # Slapany v denním katalogu nejsou, VD Hracholusky ano
     return obal_metadat(HLAVICKA_METADAT_STANIC, [
         ["0-203-1-206200", "206200", "Slapany", "Odrava", 50.0285906, 12.3757759, "H", "vodní stav", "CM",
          30, None, None, None, 221, "průtok", "M3_S", 0.53, None, None, None, 88.3, 266.89, "1-13-01-0570"],
@@ -189,13 +144,11 @@ def vzorek_metadata_stanic():
 
 
 def charakteristika(char_type, header, values, **navic):
-    """Jedna položka charList ve tvaru sekce characteristic."""
     return dict(charType=char_type, **navic,
                 charData={"type": "DataCollection", "data": {"header": header, "values": values}})
 
 
 def vzorek_mdq():
-    """characteristic/data/hydrological_characteristic/CHAR_MDQ_0-203-1-294000.json (stažen 28. 10. 2026), celý."""
     return {"objID": "0-203-1-294000", "charList": [charakteristika(
         "QM", "m,Q", [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [180, 26.8], [210, 23.1],
                       [240, 19.6], [270, 16.8], [300, 14.2], [330, 11.3], [355, 8.36], [364, 6.55]],
@@ -203,7 +156,6 @@ def vzorek_mdq():
 
 
 def vzorek_monq():
-    """CHAR_MONQ_0-203-1-294000.json (stažen 28. 10. 2026), celý."""
     return {"objID": "0-203-1-294000", "charList": [
         charakteristika("QM_AVG", "M,Q", [[1, 35.6], [2, 43], [3, 65], [4, 60.7], [5, 50.2], [6, 40], [7, 45.1],
                                           [8, 25.9], [9, 35], [10, 33.7], [11, 29.1], [12, 29]],
@@ -218,27 +170,20 @@ def vzorek_monq():
 
 
 def vzorek_ny():
-    """NY_0-203-1-294000.json (stažen 28. 10. 2026), celý. Místo referencePeriod má evalYear."""
     return {"objID": "0-203-1-294000", "charList": [charakteristika(
         "QN", "n,Q", [[1, 336], [2, 493], [5, 738], [10, 950], [20, 1180], [50, 1520], [100, 1810]],
         evalYear=2014)]}
 
 
 def vzorek_krivka():
-    """
-    characteristic/data/discharge_rating_curve/RC_0-203-1-294000.json (28. 10. 2026),
-    výňatek: soubor má 651 bodů po 1 cm od 100 do 750 cm. Body 400, 500, 600 a 686 cm
-    dávají přesně průtoky limitů SPA a Q50 z katalogu stanic.
-    """
+    # Body 400, 500, 600 a 686 cm přesně odpovídají limitům SPA a Q50 Bohumína.
     return {"objID": "0-203-1-294000", "curveID": "65", "dtFrom": "28.07.2025", "curveData": {
         "type": "DataCollection", "data": {"header": "H,Q", "values": [
             [100, 2.75], [101, 2.8], [102, 2.86], [144, 8.17], [145, 8.58], [400, 288], [500, 510],
             [600, 896], [686, 1450], [750, 2550]]}}}
 
 
-# Výňatek z data/stanice_povodi_odry.csv: hlavička je celá, řádky dva
-# (Budišov nad Budišovkou a Bohumín). Soubor zapsal pandas na Windows:
-# na začátku je značka BOM (\ufeff) a řádky končí \r\n.
+# Výňatek z data/stanice_povodi_odry.csv (UTF-8 BOM + CRLF jako z pandas na Windows)
 VYMEZENI_CSV = (
     "\ufeffobjID,DBC,STATION_NAME,STREAM_NAME,GEOGR1,GEOGR2,SPA_TYP,SPAH_DS,SPAH_UNIT,DRYH,SPA1H,SPA2H,"
     "SPA3H,SPA4H,SPAQ_DS,SPAQ_UNIT,DRYQ,SPA1Q,SPA2Q,SPA3Q,SPA4Q,ISFORECAST,index_right,globalid,"
@@ -252,9 +197,7 @@ VYMEZENI_CSV = (
 )
 
 
-# ---------------------------------------------------------------------------
-# 1. Správné soubory: oba tvary dají stejné záznamy
-# ---------------------------------------------------------------------------
+# Základní tvary dat
 
 class TestTvary(unittest.TestCase):
 
@@ -263,7 +206,6 @@ class TestTvary(unittest.TestCase):
         self.assertEqual(len(zaznamy), 6)
         self.assertEqual(zaznamy[0], {"station_id": "0-203-1-294000", "tscon_id": "H", "unit": "CM",
                                       "ts": "2026-09-29T00:00:00Z", "value": 147})
-        # pořadí záznamů je stejné jako v souboru
         self.assertEqual([z["tscon_id"] for z in zaznamy], ["H", "H", "H", "H_F", "H_F", "Q"])
 
     def test_now_ma_stejny_tvar_jako_recent(self):
@@ -273,7 +215,7 @@ class TestTvary(unittest.TestCase):
 
     def test_historical_mesicni(self):
         zaznamy = rozeber(vzorek_mesicni())
-        self.assertEqual(len(zaznamy), 24)                      # 2 řady × 12 měsíců
+        self.assertEqual(len(zaznamy), 24)
         self.assertEqual(zaznamy[0], {"station_id": "0-203-1-294000", "tscon_id": "QM", "unit": "M3_S",
                                       "ts": "2025-01-01T00:00:00Z", "value": 37.7581})
         self.assertEqual(zaznamy[-1]["tscon_id"], "TM")
@@ -283,7 +225,7 @@ class TestTvary(unittest.TestCase):
         zaznamy = rozeber(vzorek_denni())
         self.assertEqual(len(zaznamy), 6)
         prvni_pd = [z for z in zaznamy if z["tscon_id"] == "PD"][0]
-        self.assertEqual(prvni_pd["ts"], "2025-01-01T18:00:00Z")   # 18:00 se nepřepisuje na půlnoc
+        self.assertEqual(prvni_pd["ts"], "2025-01-01T18:00:00Z")
 
     def test_oba_tvary_daji_stejne_zaznamy(self):
         recent = jedna_rada_recent([{"dt": "2025-01-01T00:00:00Z", "value": 1.5}])
@@ -302,7 +244,6 @@ class TestTvary(unittest.TestCase):
         self.assertIsNone(zaznamy[0]["value"])
 
     def test_zaporny_vodni_stav_projde(self):
-        # vodní stav se měří od nuly vodočtu, může být záporný
         zaznamy = rozeber(jedna_rada_recent([{"dt": "2025-01-01T00:00:00Z", "value": -3}]))
         self.assertEqual(zaznamy[0]["value"], -3)
 
@@ -318,18 +259,15 @@ class TestTvary(unittest.TestCase):
 
     def test_vice_stanic_v_objlist(self):
         data = vzorek_recent()
-        data["objList"].append(vzorek_now()["objList"][0])     # druhá stanice ve stejném souboru
+        data["objList"].append(vzorek_now()["objList"][0])
         self.assertEqual(len(rozeber(data)), 8)
 
 
-# ---------------------------------------------------------------------------
-# 2. Chyby ve stavbě souboru: parser musí skončit ChybaFormatu s přesným místem
-# ---------------------------------------------------------------------------
+# Chyby ve stavbě souboru
 
 class TestChybyStavby(unittest.TestCase):
 
     def overit_chybu(self, data, cast_hlasky):
-        """Pomocná metoda: rozeber(data) musí skončit ChybaFormatu, v hlášce musí být cast_hlasky."""
         with self.assertRaises(ChybaFormatu) as zachycena:
             rozeber(data, zdroj="test.json")
         self.assertIn(cast_hlasky, str(zachycena.exception))
@@ -385,7 +323,7 @@ class TestChybyStavby(unittest.TestCase):
                           "nesedí na hlavičku")
 
     def test_radek_neni_seznam(self):
-        for radek in ("2025-01-01T00:00:00Z,1", 5, None):   # text, číslo a null místo seznamu
+        for radek in ("2025-01-01T00:00:00Z,1", 5, None):
             with self.subTest(radek=radek):
                 self.overit_chybu(jedna_rada_historical("DT,VAL", [radek]), "řádek č. 1: nesedí na hlavičku")
 
@@ -395,35 +333,32 @@ class TestChybyStavby(unittest.TestCase):
 
     def test_casy_ve_spatnem_tvaru(self):
         spatne = [
-            "2025-01-01T00:00:00",           # chybí Z
-            "2025-01-01T00:00:00+01:00",     # časové pásmo místo Z
-            "2025-1-1T0:0:0Z",               # chybějící nuly
-            "2025-13-01T00:00:00Z",          # 13. měsíc
-            "2025-04-31T00:00:00Z",          # 31. duben neexistuje
-            "2025-01-01 00:00:00Z",          # mezera místo T
-            "2025-01-01T24:00:00Z",          # 24. hodina
-            "2025-01-01T23:59:60Z",          # 60. sekunda
-            "2025-01-01t00:00:00z",          # malá písmena
-            "2025-01-01X00:00:00Z",          # jiné písmeno místo T (fromisoformat by ho jinak propustil)
-            " 2025-01-01T00:00:00Z",         # mezera na začátku
-            "2025-01-01T00:00:00.5Z",        # zlomky sekundy
+            "2025-01-01T00:00:00",
+            "2025-01-01T00:00:00+01:00",
+            "2025-1-1T0:0:0Z",
+            "2025-13-01T00:00:00Z",
+            "2025-04-31T00:00:00Z",
+            "2025-01-01 00:00:00Z",
+            "2025-01-01T24:00:00Z",
+            "2025-01-01T23:59:60Z",
+            "2025-01-01t00:00:00z",
+            "2025-01-01X00:00:00Z",  # fromisoformat by jiný oddělovač než T propustil
+            " 2025-01-01T00:00:00Z",
+            "2025-01-01T00:00:00.5Z",
         ]
         for cas in spatne:
-            with self.subTest(cas=cas):      # subTest: u selhání vypíše, který čas to byl
+            with self.subTest(cas=cas):
                 self.overit_chybu(jedna_rada_recent([{"dt": cas, "value": 1}]), "nemá tvar")
 
     def test_cas_neni_text(self):
         self.overit_chybu(jedna_rada_recent([{"dt": 1735689600, "value": 1}]), "čas má být text")
 
 
-# ---------------------------------------------------------------------------
-# 3. Podezřelý obsah: data jdou dál, ale v logu je upozornění
-# ---------------------------------------------------------------------------
+# Upozornění na podezřelý obsah
 
 class TestUpozorneni(unittest.TestCase):
 
     def overit_upozorneni(self, data, cast_hlasky):
-        """Pomocná metoda: rozeber(data) musí zapsat upozornění obsahující cast_hlasky. Vrátí záznamy."""
         with self.assertLogs(parse.log, level="WARNING") as log:
             zaznamy = rozeber(data)
         self.assertTrue(any(cast_hlasky in radek for radek in log.output), log.output)
@@ -440,7 +375,7 @@ class TestUpozorneni(unittest.TestCase):
         self.assertIsNone(zaznamy[0]["value"])
 
     def test_nan_a_nekonecno(self):
-        # json.loads propustí NaN, Infinity i 1e999 (z toho je nekonečno)
+        # json.loads propustí NaN, Infinity i 1e999
         for text in ("NaN", "Infinity", "-Infinity", "1e999"):
             with self.subTest(text=text):
                 data = json.loads('{"objID": "X", "tsList": [{"tsConID": "H", "unit": "CM", "tsData": '
@@ -452,16 +387,15 @@ class TestUpozorneni(unittest.TestCase):
     def test_opakovany_cas(self):
         body = [{"dt": "2025-01-01T00:00:00Z", "value": 1}, {"dt": "2025-01-01T00:00:00Z", "value": 2}]
         zaznamy = self.overit_upozorneni(jedna_rada_recent(body), "opakovaných časů v řadě: 1")
-        self.assertEqual(len(zaznamy), 2)                  # data zůstanou beze změny, jen upozornění
+        self.assertEqual(len(zaznamy), 2)
 
     def test_cislo_mimo_rozsah_databaze(self):
-        # SQLite uloží celé číslo jen do 64 bitů; větší by shodilo zápis celého souboru
+        # SQLite bere celá čísla jen do 64 bitů
         for hodnota in (2 ** 63, -2 ** 63 - 1, 10 ** 30):
             with self.subTest(hodnota=hodnota):
                 zaznamy = self.overit_upozorneni(
                     jedna_rada_recent([{"dt": "2025-01-01T00:00:00Z", "value": hodnota}]), "mimo rozsah")
                 self.assertIsNone(zaznamy[0]["value"])
-        # hraniční hodnoty, které databáze ještě uloží, projdou beze změny
         for hodnota in (2 ** 63 - 1, -2 ** 63):
             zaznamy = rozeber(jedna_rada_recent([{"dt": "2025-01-01T00:00:00Z", "value": hodnota}]))
             self.assertEqual(zaznamy[0]["value"], hodnota)
@@ -476,21 +410,17 @@ class TestUpozorneni(unittest.TestCase):
         self.assertEqual(zaznamy, [])
 
 
-# ---------------------------------------------------------------------------
-# 4. Čtení ze souboru na disku
-# ---------------------------------------------------------------------------
+# Čtení ze souboru na disku
 
 class TestCteniSouboru(unittest.TestCase):
 
     def setUp(self):
-        # setUp se spustí před každým testem: založí prázdnou dočasnou složku
         self.slozka = tempfile.TemporaryDirectory()
-        self.addCleanup(self.slozka.cleanup)               # po testu se složka sama smaže
+        self.addCleanup(self.slozka.cleanup)
 
     def uloz(self, nazev, obsah: bytes) -> str:
-        """Uloží bajty do dočasného souboru a vrátí jeho cestu."""
         cesta = os.path.join(self.slozka.name, nazev)
-        with open(cesta, "wb") as soubor:                  # "wb" = zápis bajtů, přesně jak jsou
+        with open(cesta, "wb") as soubor:
             soubor.write(obsah)
         return cesta
 
@@ -508,10 +438,9 @@ class TestCteniSouboru(unittest.TestCase):
         with self.assertRaises(ChybaFormatu) as zachycena:
             precti_soubor(cesta)
         self.assertIn("není platný JSON", str(zachycena.exception))
-        self.assertIn("useknuty.json", str(zachycena.exception))   # hláška říká, který soubor
+        self.assertIn("useknuty.json", str(zachycena.exception))
 
     def test_html_misto_json(self):
-        # tohle se stane, když se místo dat uloží chybová stránka serveru
         cesta = self.uloz("chyba.json", b"<html><body>404 Not Found</body></html>")
         with self.assertRaises(ChybaFormatu):
             precti_soubor(cesta)
@@ -521,20 +450,19 @@ class TestCteniSouboru(unittest.TestCase):
             precti_soubor(self.uloz("prazdny.json", b""))
 
     def test_soubor_v_jinem_kodovani(self):
-        # "č" v kódování cp1250 je bajt 0xE8, který v UTF-8 není platný
         cesta = self.uloz("cp1250.json", '{"objID": "č"}'.encode("cp1250"))
         with self.assertRaises(ChybaFormatu):
             precti_soubor(cesta)
 
     def test_obri_cislo_v_souboru(self):
-        # číslo o pěti tisících číslicích Python odmítne převést (ValueError)
+        # 5000 číslic překročí limit převodu int v Pythonu (ValueError)
         cesta = self.uloz("obri.json", b'{"objID": "X", "tsList": [], "n": ' + b"1" * 5000 + b"}")
         with self.assertRaises(ChybaFormatu) as zachycena:
             precti_soubor(cesta)
         self.assertIn("není platný JSON", str(zachycena.exception))
 
     def test_prilis_hluboke_vnoreni(self):
-        # sto tisíc vnořených závorek: json.load skončí RecursionError
+        # 100 000 vnořených závorek -> RecursionError v json.load
         cesta = self.uloz("hluboky.json", b"[" * 100000 + b"]" * 100000)
         with self.assertRaises(ChybaFormatu):
             precti_soubor(cesta)
@@ -550,16 +478,13 @@ class TestCteniSouboru(unittest.TestCase):
         self.assertIn("bez_unit.json, stanice X, řada H", str(zachycena.exception))
 
 
-# ---------------------------------------------------------------------------
-# 5. Spuštění z příkazové řádky
-# ---------------------------------------------------------------------------
+# Příkazová řádka
 
 class TestPrikazovaRadka(unittest.TestCase):
 
     def spust(self, argumenty):
-        """Spustí parse.main() a vrátí (návratový kód, vypsaný text)."""
         vystup = io.StringIO()
-        with redirect_stdout(vystup):                      # print() půjde do vystup místo terminálu
+        with redirect_stdout(vystup):
             kod = parse.main(argumenty)
         return kod, vystup.getvalue()
 
@@ -569,7 +494,7 @@ class TestPrikazovaRadka(unittest.TestCase):
         self.assertIn("Použití", text)
 
     def test_jeden_dobry_a_dva_spatne_soubory(self):
-        with tempfile.TemporaryDirectory() as slozka:      # with: složka se po bloku sama smaže
+        with tempfile.TemporaryDirectory() as slozka:
             dobry = os.path.join(slozka, "dobry.json")
             spatny = os.path.join(slozka, "spatny.json")
             with open(dobry, "w", encoding="utf-8") as soubor:
@@ -578,17 +503,15 @@ class TestPrikazovaRadka(unittest.TestCase):
                 soubor.write("{nesmysl")
             kod, text = self.spust([spatny, os.path.join(slozka, "neni.json"), dobry])
 
-        self.assertEqual(kod, 1)                           # některý soubor se nepovedl
+        self.assertEqual(kod, 1)
         self.assertIn("není platný JSON", text)
         self.assertIn("soubor nejde otevřít", text)
-        self.assertIn("celkem záznamů: 24", text)          # dobrý soubor se zpracoval i po chybách
+        self.assertIn("celkem záznamů: 24", text)
         self.assertIn("QM [M3_S]: hodnot: 12, chybějících: 0, od 2025-01-01T00:00:00Z do 2025-12-01T00:00:00Z",
                       text)
 
 
-# ---------------------------------------------------------------------------
-# 6. Metadata: číselník ukazatelů, katalog stanic, metadata stanic
-# ---------------------------------------------------------------------------
+# Metadata
 
 class TestMetadata(unittest.TestCase):
 
@@ -618,21 +541,19 @@ class TestMetadata(unittest.TestCase):
             "lat": 49.9211635, "lon": 18.3281217, "spa_typ": "H", "has_forecast": 1})
 
     def test_prazdny_nazev_toku_je_none(self):
-        # Šumperk náhon má v katalogu místo názvu toku prázdný text
         sumperk = rozeber_metadata(vzorek_katalog())["stanice"][3]
         self.assertEqual(sumperk["name"], "Šumperk náhon")
         self.assertIsNone(sumperk["stream"])
 
     def test_katalog_limity(self):
         limity = rozeber_metadata(vzorek_katalog())["limity"]
-        self.assertEqual(len(limity), 10)                     # dva řádky na každou z pěti stanic
+        self.assertEqual(len(limity), 10)
         self.assertEqual(limity[0], {"station_id": "0-203-1-294000", "quantity": "H", "unit_id": "CM",
                                      "dry": 144, "spa1": 400, "spa2": 500, "spa3": 600, "q50": 686})
         self.assertEqual(limity[1], {"station_id": "0-203-1-294000", "quantity": "Q", "unit_id": "M3_S",
                                      "dry": 8.36, "spa1": 288, "spa2": 510, "spa3": 896, "q50": 1450})
 
     def test_stanice_bez_limitu_ma_prazdne_radky(self):
-        # Stráž nad Nisou nemá v katalogu žádný limit, řádky limitů přesto vzniknou
         straz = [l for l in rozeber_metadata(vzorek_katalog())["limity"] if l["station_id"] == "0-203-1-317000"]
         self.assertEqual([l["quantity"] for l in straz], ["H", "Q"])
         for limit in straz:
@@ -648,7 +569,6 @@ class TestMetadata(unittest.TestCase):
         ])
 
     def test_poradi_sloupcu_nehraje_roli(self):
-        # sloupce se přehodí v hlavičce i ve všech řádcích stejně; výsledek musí být stejný
         data = vzorek_ciselnik()
         tabulka = data["data"]["data"]
         tabulka["header"] = "UNIT_DS,TSCON_ID,UNIT_ID,TSCON_DS"
@@ -659,13 +579,11 @@ class TestMetadata(unittest.TestCase):
 class TestChybyMetadat(unittest.TestCase):
 
     def overit_chybu(self, data, cast_hlasky):
-        """rozeber_metadata(data) musí skončit ChybaFormatu, v hlášce musí být cast_hlasky."""
         with self.assertRaises(ChybaFormatu) as zachycena:
             rozeber_metadata(data, zdroj="meta.json")
         self.assertIn(cast_hlasky, str(zachycena.exception))
 
     def test_metadata_meteorologie(self):
-        # stejný obal, ale jiné sloupce: tyhle soubory program nezná a nesmí je zapsat
         data = obal_metadat("OBS_TYPE,WSI,EG_EL_ABBREVIATION,NAME,UN_DESCRIPTION,HEIGHT,SCHEDULE",
                             [["1H", "0-20000-0-11406", "SRA1H", "Srážka-1H", "mm", 1.02, "1H"]])
         self.overit_chybu(data, "neznámý druh metadat")
@@ -680,13 +598,13 @@ class TestChybyMetadat(unittest.TestCase):
         tabulka = data["data"]["data"]
         sloupce = tabulka["header"].split(",")
         i = sloupce.index("SPA1H")
-        tabulka["header"] = ",".join(sloupce[:i] + sloupce[i + 1:])             # sloupec SPA1H pryč
-        tabulka["values"] = [r[:i] + r[i + 1:] for r in tabulka["values"]]      # i ze všech řádků
+        tabulka["header"] = ",".join(sloupce[:i] + sloupce[i + 1:])
+        tabulka["values"] = [r[:i] + r[i + 1:] for r in tabulka["values"]]
         self.overit_chybu(data, "v hlavičce chybí sloupec SPA1H")
 
     def test_stanice_dvakrat(self):
         data = vzorek_katalog()
-        data["data"]["data"]["values"].append(list(data["data"]["data"]["values"][0]))   # Bohumín podruhé
+        data["data"]["data"]["values"].append(list(data["data"]["data"]["values"][0]))
         self.overit_chybu(data, "stanice 0-203-1-294000 je v souboru dvakrát (řádky č. 1 a 6)")
 
     def test_ukazatel_dvakrat(self):
@@ -704,7 +622,7 @@ class TestChybyMetadat(unittest.TestCase):
         self.overit_chybu(data, "stanice 0-203-1-294000: sloupec STATION_NAME má být neprázdný text")
 
     def test_cislo_stanice_jako_cislo(self):
-        # DBC musí zůstat textem, jinak by se ztratily nuly na začátku
+        # DBC musí zůstat textem kvůli úvodním nulám
         data = vzorek_katalog()
         data["data"]["data"]["values"][0][1] = 294000
         self.overit_chybu(data, "sloupec DBC má být neprázdný text")
@@ -721,7 +639,7 @@ class TestUpozorneniMetadat(unittest.TestCase):
 
     def test_limit_neni_cislo(self):
         data = vzorek_katalog()
-        data["data"]["data"]["values"][0][10] = "neuvedeno"                     # SPA1H Bohumína
+        data["data"]["data"]["values"][0][10] = "neuvedeno"
         with self.assertLogs(parse.log, level="WARNING") as log:
             limity = rozeber_metadata(data)["limity"]
         self.assertIn("stanice 0-203-1-294000, sloupec SPA1H", log.output[0])
@@ -731,16 +649,14 @@ class TestUpozorneniMetadat(unittest.TestCase):
         for hodnota in (2, True, "1"):
             with self.subTest(hodnota=hodnota):
                 data = vzorek_katalog()
-                data["data"]["data"]["values"][0][21] = hodnota                 # ISFORECAST Bohumína
+                data["data"]["data"]["values"][0][21] = hodnota
                 with self.assertLogs(parse.log, level="WARNING") as log:
                     stanice = rozeber_metadata(data)["stanice"]
                 self.assertIn("ISFORECAST má být 0 nebo 1", log.output[0])
                 self.assertIsNone(stanice[0]["has_forecast"])
 
 
-# ---------------------------------------------------------------------------
-# 7. Vymezení povodí (CSV ze skriptu vymez_povodi.py)
-# ---------------------------------------------------------------------------
+# Vymezení povodí (CSV z vymez_povodi.py)
 
 class TestVymezeni(unittest.TestCase):
 
@@ -749,9 +665,8 @@ class TestVymezeni(unittest.TestCase):
         self.addCleanup(self.slozka.cleanup)
 
     def uloz(self, text, kodovani="utf-8"):
-        """Uloží text do dočasného souboru vymezeni.csv a vrátí jeho cestu."""
         cesta = os.path.join(self.slozka.name, "vymezeni.csv")
-        with open(cesta, "w", encoding=kodovani, newline="") as soubor:   # newline="": \r\n zůstane, jak je
+        with open(cesta, "w", encoding=kodovani, newline="") as soubor:
             soubor.write(text)
         return cesta
 
@@ -793,14 +708,11 @@ class TestVymezeni(unittest.TestCase):
         self.overit_chybu(self.uloz(""), "v hlavičce chybí sloupec objID")
 
     def test_jen_hlavicka(self):
-        # zápis by podle takového souboru smazal povodí všem stanicím
         hlavicka = VYMEZENI_CSV.split("\r\n")[0] + "\r\n"
         self.overit_chybu(self.uloz(hlavicka), "neobsahuje žádnou stanici")
 
 
-# ---------------------------------------------------------------------------
-# 8. Čtení souboru libovolného druhu a příkazová řádka s metadaty
-# ---------------------------------------------------------------------------
+# Čtení libovolného souboru
 
 class TestCteniLibovolnehoSouboru(unittest.TestCase):
 
@@ -811,7 +723,7 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
     def uloz_json(self, nazev, data):
         cesta = os.path.join(self.slozka.name, nazev)
         with open(cesta, "w", encoding="utf-8") as soubor:
-            json.dump(data, soubor, ensure_ascii=False)   # ensure_ascii=False: diakritika jako v originále
+            json.dump(data, soubor, ensure_ascii=False)
         return cesta
 
     def uloz_csv(self):
@@ -842,7 +754,6 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
                          rozeber_metadata(vzorek_katalog()))
 
     def test_precti_soubor_cte_jen_data(self):
-        # funkce pro data metadata odmítne, místo aby vrátila prázdný seznam
         with self.assertRaises(ChybaFormatu) as zachycena:
             precti_soubor(self.uloz_json("meta2.json", vzorek_ciselnik()))
         self.assertIn("neznámý tvar souboru", str(zachycena.exception))
@@ -867,20 +778,17 @@ class TestCteniLibovolnehoSouboru(unittest.TestCase):
         self.assertIn("měrná křivka stanice 0-203-1-294000 č. 65, platná od 2025-07-28: bodů: 10, "
                       "vodní stav od 100 do 750 cm", text)
 
-# ---------------------------------------------------------------------------
-# 9. Charakteristiky a měrné křivky (sekce characteristic)
-# ---------------------------------------------------------------------------
+
+# Charakteristiky a měrné křivky
 
 class TestCharakteristiky(unittest.TestCase):
 
     def overit_chybu(self, data, cast_hlasky):
-        """rozeber_charakteristiky(data) musí skončit ChybaFormatu, v hlášce musí být cast_hlasky."""
         with self.assertRaises(ChybaFormatu) as zachycena:
             parse.rozeber_charakteristiky(data, zdroj="CHAR.json")
         self.assertIn(cast_hlasky, str(zachycena.exception))
 
     def test_druh_souboru_podle_obsahu(self):
-        # mají objID jako data, poznají se podle charList a curveData
         for data in (vzorek_mdq(), vzorek_monq(), vzorek_ny()):
             self.assertEqual(urci_druh(data), "charakteristiky")
         self.assertEqual(urci_druh(vzorek_krivka()), "merna_krivka")
@@ -893,7 +801,6 @@ class TestCharakteristiky(unittest.TestCase):
         self.assertEqual(len(obsah["radky"]), 13 + 2)
         self.assertEqual(obsah["radky"][0], {"station_id": "0-203-1-294000", "char_type": "QM", "param": 30,
                                              "value": 88.6, "period": "1991 - 2020"})
-        # Q355 je limit sucha z katalogu stanic (8,36 m3/s)
         self.assertIn({"station_id": "0-203-1-294000", "char_type": "QM", "param": 355, "value": 8.36,
                        "period": "1991 - 2020"}, obsah["radky"])
         self.assertEqual(obsah["radky"][-2:], [
@@ -905,7 +812,7 @@ class TestCharakteristiky(unittest.TestCase):
         self.assertEqual(obsah["typy"], ["QM_AVG", "QM_MAX", "QM_MIN"])
         self.assertEqual(len(obsah["radky"]), 36)
         cervenec = [r["value"] for r in obsah["radky"] if r["param"] == 7]
-        self.assertEqual(cervenec, [45.1, 1830, 6.44])                  # průměr, maximum, minimum
+        self.assertEqual(cervenec, [45.1, 1830, 6.44])
 
     def test_n_lete_prutoky_maji_rok_vyhodnoceni(self):
         obsah = parse.rozeber_charakteristiky(vzorek_ny())
@@ -915,7 +822,7 @@ class TestCharakteristiky(unittest.TestCase):
         self.assertEqual({r["period"] for r in obsah["radky"]}, {"2014"})
 
     def test_bez_qa_a_pa_typy_zustanou(self):
-        # zápis pak smaže i staré QA a PA, které už soubor nenese
+        # zápis podle typy pak smaže i staré QA/PA, které v novém souboru nejsou
         data = vzorek_mdq()
         del data["charList"][0]["Pa"], data["charList"][0]["Qa"]
         obsah = parse.rozeber_charakteristiky(data)
@@ -1031,7 +938,7 @@ class TestMernaKrivka(unittest.TestCase):
 
     def test_prutok_neni_cislo(self):
         data = vzorek_krivka()
-        data["curveData"]["data"]["values"][0][1] = None                   # chybějící průtok bez upozornění
+        data["curveData"]["data"]["values"][0][1] = None
         data["curveData"]["data"]["values"][1][1] = "x"
         with self.assertLogs(parse.log, level="WARNING") as log:
             obsah = parse.rozeber_mernou_krivku(data)
@@ -1058,6 +965,5 @@ class TestMernaKrivka(unittest.TestCase):
                 self.overit_chybu(data, hlaska)
 
     def test_precti_soubor_krivku_neprecte(self):
-        # funkce jen pro data: soubor křivky není soubor dat
         with self.assertRaises(ChybaFormatu):
             rozeber(vzorek_krivka())

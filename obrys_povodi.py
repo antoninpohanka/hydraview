@@ -1,7 +1,5 @@
-# Zjednodušený obrys čtyř povodí II. řádu pro mapu na stránce (frontend/data/povodi.geojson):
-# vrstva rozvodnic převedená do zeměpisných souřadnic, polygony sloučené podle čísla povodí
-# a zjednodušené, aby měl soubor desítky kB místo jednotek MB. Spouští se ručně, jen když se
-# změní vrstva rozvodnic: python obrys_povodi.py
+# Vygeneruje zjednodušený GeoJSON obrysů čtyř povodí II. řádu pro mapu (frontend/data/povodi.geojson).
+# Spouští se ručně při změně vrstvy rozvodnic: python obrys_povodi.py
 
 import json
 import sys
@@ -9,13 +7,11 @@ from pathlib import Path
 
 import geopandas as gpd
 
-ROZVODNICE = Path("data/rozvodnice.geojson")      # stejná vrstva jako ve vymez_povodi.py
+ROZVODNICE = Path("data/rozvodnice.geojson")
 VYSTUP = Path("frontend/data/povodi.geojson")
 
-# Tolerance zjednodušení ve stupních: 0,002° je asi 140–220 m, na mapě celého povodí to není
-# vidět. Souřadnice na 5 desetinných míst (asi 1 m) zkrátí soubor na zlomek.
-TOLERANCE = 0.002
-DESETINNYCH_MIST = 5
+TOLERANCE = 0.002       # ve stupních (~150-220 m), na mapě povodí není znát
+DESETINNYCH_MIST = 5    # ~1 m
 
 
 def _zaokrouhli(souradnice):
@@ -32,9 +28,7 @@ def main() -> int:
     if povodi.crs is None:
         print("CHYBA: vrstva nemá souřadnicový systém, nejde převést na zeměpisné souřadnice")
         return 1
-    povodi = povodi.to_crs("EPSG:4326")             # Leaflet čeká zeměpisnou šířku a délku (WGS 84)
-    # Hranice spojí jen polygony se stejným číslem povodí; preserve_topology hlídá, aby
-    # zjednodušení nevyrobilo překřížené hrany.
+    povodi = povodi.to_crs("EPSG:4326")
     povodi = povodi.dissolve(by="chp_2", as_index=False)
     povodi["geometry"] = povodi.geometry.simplify(TOLERANCE, preserve_topology=True)
 

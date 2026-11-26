@@ -1,8 +1,5 @@
-# Webové API platformy: posílá prohlížeči data z databáze (mapa, grafy, export).
-# Databázi jen čte, plní ji stahování (backend/pipeline/run.py).
-#
-# Spuštění ze složky projektu:  python -m backend.api
-# Dokumentace, ve které jde všechno vyzkoušet: http://127.0.0.1:8000/docs
+# Webové API nad SQLite databází (jen čte, data plní backend/pipeline/run.py).
+# Spuštění: python -m backend.api  (dokumentace běží na /docs)
 
 import argparse
 import mimetypes
@@ -26,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from backend import analyza, db, dotazy, export
 
 VERZE = "1.2"
-MAX_RADKU_EXPORTU = 1_000_000        # list Excelu unese 1 048 576 řádků
+MAX_RADKU_EXPORTU = 1_000_000        # limit listu v Excelu je 1 048 576
 
 POPIS_API = """
 Data o vodních stavech, průtocích a teplotě vody na stanicích české části povodí Odry.
@@ -46,8 +43,6 @@ Povodi = Literal["2-01", "2-02", "2-03", "2-04"]
 router = APIRouter(prefix="/api")
 
 
-# Spojení s databází pro jeden požadavek. FastAPI funkci zavolá před funkcí adresy
-# (Depends níž), předá jí spojení a po odeslání odpovědi ho tady zavře.
 def spojeni_s_databazi(request: Request):
     spojeni = dotazy.otevri_pro_cteni(request.app.state.databaze)
     try:
@@ -58,7 +53,6 @@ def spojeni_s_databazi(request: Request):
 
 Spojeni = Annotated[sqlite3.Connection, Depends(spojeni_s_databazi)]
 
-# Parametry, které se opakují u více adres.
 OznaceniStanice = Annotated[str, Path(
     description="identifikátor WIGOS (0-203-1-294000) nebo číslo stanice ČHMÚ (294000)")]
 ParametrOd = Annotated[str | None, Query(
@@ -84,9 +78,7 @@ def _stanice_nebo_404(spojeni, oznaceni: str) -> dict:
     return stanice
 
 
-# ---------------------------------------------------------------------------
-# Adresy
-# ---------------------------------------------------------------------------
+# Endpointy API
 
 @router.get("/info", tags=["přehled"], summary="Stav dat a číselníky pro web")
 def info(spojeni: Spojeni):
@@ -112,7 +104,7 @@ def stanice(spojeni: Spojeni,
     for s in dotazy.seznam_stanic(spojeni, povodi):
         vlastnosti = {k: v for k, v in s.items() if k not in ("lat", "lon", "aktualni")}
         vlastnosti.update(s["aktualni"])
-        # GeoJSON píše souřadnice v pořadí délka, šířka (RFC 7946)
+        # GeoJSON bere souřadnice v pořadí [lon, lat]
         geometrie = None
         if s["lat"] is not None and s["lon"] is not None:
             geometrie = {"type": "Point", "coordinates": [s["lon"], s["lat"]]}
@@ -217,7 +209,7 @@ def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
     try:
         uloha = _proces_exportu().submit(export.vytvor, request.app.state.databaze, s, velicina, od, do,
                                          krok, format_souboru, MAX_RADKU_EXPORTU, jazyk)
-        obsah, typ, jmeno = uloha.result()      # vlákno čeká, procesor pracuje v druhém procesu
+        obsah, typ, jmeno = uloha.result()
     except BrokenProcessPool:
         _zrus_proces_exportu()
         raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
@@ -226,19 +218,14 @@ def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
                     headers={"Content-Disposition": f'attachment; filename="{jmeno}"'})
 
 
-# ---------------------------------------------------------------------------
-# Proces pro export
-# ---------------------------------------------------------------------------
-
-# Jeden pracovní proces stačí, víc exportů naráz čeká ve frontě. Vzniká až s prvním
-# exportem a skončí s programem. „spawn“ = nový čistý Python (jinak to na Windows ani nejde).
+# Worker pro exporty (vznikne až při prvním exportu, aby se zbytečně nespouštěl při startu)
 _proces = None
 _zamek_procesu = threading.Lock()
 
 
 def _proces_exportu() -> ProcessPoolExecutor:
     global _proces
-    with _zamek_procesu:                       # dva první exporty naráz nesmí založit dva procesy
+    with _zamek_procesu:
         if _proces is None:
             _proces = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
                                           initializer=_bez_ctrl_c)
@@ -253,15 +240,12 @@ def _zrus_proces_exportu() -> None:
             _proces = None
 
 
-# Ctrl+C v terminálu dostane i pracovní proces. Ukončení řídí server, proces jen
-# počká, až ho server zavře (jinak by vypsal zbytečnou chybu KeyboardInterrupt).
+# worker ignoruje Ctrl+C, ukončení řídí hlavní server
 def _bez_ctrl_c() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-# ---------------------------------------------------------------------------
-# Aplikace
-# ---------------------------------------------------------------------------
+# Sestavení FastAPI aplikace
 
 def _chyba_parametru(request: Request, chyba: Exception) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": str(chyba)})
@@ -279,9 +263,7 @@ def _na_dokumentaci():
     return RedirectResponse("/docs")
 
 
-# Soubory stránky s hlavičkou Cache-Control: no-cache: prohlížeč se před každým použitím zeptá,
-# jestli se soubor nezměnil (nezměněný = krátká odpověď 304). Bez ní by po nahrání nové verze
-# mohl ještě den používat staré skripty z mezipaměti, třeba napůl staré a napůl nové.
+# no-cache u statických souborů, ať prohlížeč po změně kódu nenačítá staré JS/CSS
 class SouboryStranky(StaticFiles):
     def file_response(self, *args, **kwargs) -> Response:
         odpoved = super().file_response(*args, **kwargs)
@@ -289,14 +271,11 @@ class SouboryStranky(StaticFiles):
         return odpoved
 
 
-# Aplikace jako funkce: testy si vytvoří vlastní s pokusnou databází.
 def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = "frontend") -> FastAPI:
     app = FastAPI(title="Hydrologická data povodí Odry", version=VERZE, description=POPIS_API)
     app.state.databaze = databaze
 
-    app.add_middleware(GZipMiddleware, minimum_size=1000)     # větší odpovědi komprimovat
-    # Stránka spuštěná odjinud (jiný port, soubor z disku) smí API číst. Data jsou veřejná
-    # a API jen čte, proto stačí povolit GET z libovolného původu.
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"],
                        expose_headers=["Content-Disposition"])
     app.add_exception_handler(dotazy.ChybaParametru, _chyba_parametru)
@@ -304,11 +283,9 @@ def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = 
     app.add_exception_handler(export.ChybaExportu, _chyba_exportu)
     app.include_router(router)
 
-    # Stránka (složka frontend) běží na stejné adrese jako API. Musí být až za adresami API,
-    # jinak by „/“ zachytilo i je.
+    # frontend až za API routerem, jinak by "/" sežralo i /api/...
     if frontend and os.path.isfile(os.path.join(frontend, "index.html")):
-        # Windows bere typy souborů z registru, kde u .js bývá text/plain; moduly JavaScriptu
-        # s takovým typem prohlížeč odmítne spustit. Proto typy souborů stránky napevno.
+        # Windows registry občas vrací pro .js text/plain a ES moduly pak v prohlížeči nejdou
         for typ, pripona in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2"),
                              ("application/geo+json", ".geojson")):
             mimetypes.add_type(typ, pripona)
@@ -318,7 +295,7 @@ def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = 
     return app
 
 
-app = vytvor_aplikaci()        # pro spuštění přes „uvicorn backend.api:app“
+app = vytvor_aplikaci()
 
 
 def main(argumenty: list[str] | None = None) -> int:
@@ -329,7 +306,7 @@ def main(argumenty: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8000)
     volby = parser.parse_args(argumenty)
 
-    import uvicorn                                 # server; testy ho nepotřebují
+    import uvicorn
 
     if not os.path.isfile(volby.databaze):
         print(f"UPOZORNĚNÍ: databáze {volby.databaze} neexistuje, API bude odpovídat chybou 503.")

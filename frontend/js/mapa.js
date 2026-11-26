@@ -1,5 +1,4 @@
-// Mapa (Leaflet 1.9): podklad OpenStreetMap, obrys povodí a stanice obarvené podle stavu.
-// Značky se při obnově dat jen upraví, nevznikají znovu: mapa tak při obnově neblikne.
+// Interaktivní mapa stanic nad Leafletem (podklad OSM, obrys povodí a značky podle stavu).
 
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
@@ -9,19 +8,18 @@ import { barva } from "./graf.js";
 
 const L = window.L;
 
-// Celé zájmové území včetně Liberecka, než přijdou stanice (pak se mapa přizpůsobí jim).
+// výchozí pohled na celé povodí před načtením stanic
 const UZEMI = [[49.4, 14.7], [51.05, 18.9]];
 
 export class Mapa {
-  // priVyberu(id): klik na stanici; priVyberuPovodi(kod): klik na obrys povodí; odsazeni(): {x, y} kolik pixelů zakrývá panel
   constructor(prvek, { priVyberu, priVyberuPovodi, odsazeni }) {
     this.priVyberu = priVyberu;
     this.priVyberuPovodi = priVyberuPovodi;
     this.odsazeni = odsazeni;
-    this.znacky = new Map();                 // id stanice -> L.marker
-    this.vlastnosti = new Map();             // id stanice -> poslední vlastnosti z API
+    this.znacky = new Map();
+    this.vlastnosti = new Map();
     this.vybrana = null;
-    this.viditelne = null;                   // null = všechny, jinak Set id
+    this.viditelne = null;
 
     this.mapa = L.map(prvek, { zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17 });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -29,17 +27,13 @@ export class Mapa {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.mapa);
     this.mapa.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    // až po podkladu (ten svou atribuci přidá, až má mapa výřez): po změně jazyka se vlastní text
-    // přidává znovu na konec, takže pořadí zůstane stejné jako po načtení
     this.mapa.whenReady(() => this.#atribuce());
-    // Na telefonu je atribuce pruh u spodní hrany a lišta záložek nad ním (aplikace.css). Výšku
-    // pruhu (jeden nebo dva řádky podle šířky a jazyka) dostane CSS; 0 = mapa je skrytá, nechat.
+    // na mobilu potřebuje CSS skutečnou výšku pruhu atribuce kvůli posunu spodní navigace
     const pruh = this.mapa.attributionControl.getContainer();
     new ResizeObserver(() => {
       const vyska = pruh.offsetHeight;
       if (vyska) document.documentElement.style.setProperty("--vyska-atribuce", vyska + "px");
     }).observe(pruh);
-    // při malém přiblížení (celé povodí na telefonu) menší značky, viz aplikace.css
     const podleZoomu = () => prvek.classList.toggle("mapa-oddalena", this.mapa.getZoom() <= 7);
     this.mapa.on("zoomend", podleZoomu);
     this.mapa.fitBounds(UZEMI);
@@ -56,14 +50,13 @@ export class Mapa {
       if (!odpoved.ok) return;
       data = await odpoved.json();
     } catch {
-      return;                                // obrys je jen podklad, bez něj mapa funguje
+      return;
     }
     this.povodi = L.geoJSON(data, {
       style: () => this.#stylPovodi(false),
       interactive: true,
       onEachFeature: (prvek, vrstva) => {
-        // Leaflet jinak na SVG <path> pověsí posluchač focus, kvůli kterému Chrome při stisku myši
-        // prvek zaostří a přesune sticky popisek od kurzoru do středu polygonu povodí
+        // bez toho Chrome při kliku zaostří SVG path a sticky tooltip odskočí doprostřed polygonu
         vrstva._addFocusListeners = () => { };
         vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
         vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
@@ -83,13 +76,10 @@ export class Mapa {
     };
   }
 
-  // Barvy obrysu po přepnutí světlého a tmavého režimu (značky si poradí samy přes CSS).
   prebarvi() {
     this.povodi?.setStyle(() => this.#stylPovodi(false));
   }
 
-  // Po změně jazyka. Popisky stanic a povodí jsou funkce, při dalším najetí myší se
-  // napíšou v novém jazyce samy.
   preloz() {
     this.#atribuce();
     this.#popisyPriblizeni();
@@ -106,11 +96,10 @@ export class Mapa {
     atribuce.addAttribution(this.textAtribuce);
   }
 
-  // prvky: features z /api/stanice
   zobrazStanice(prvky) {
     const nove = new Set();
     for (const prvek of prvky) {
-      if (!prvek.geometry) continue;                   // stanice bez souřadnic na mapu nejde
+      if (!prvek.geometry) continue;
       const id = prvek.id;
       const v = prvek.properties;
       nove.add(id);
@@ -147,7 +136,6 @@ export class Mapa {
     const prvek = this.znacky.get(id)?.getElement();
     if (!prvek) return;
     prvek.classList.toggle("vybrana", id === this.vybrana);
-    // vybraná stanice se neztlumí, i když ji filtr seznamu zrovna skrývá
     prvek.classList.toggle("ztlumena", this.viditelne !== null && !this.viditelne.has(id) && id !== this.vybrana);
     prvek.setAttribute("aria-label", `${this.vlastnosti.get(id)?.nazev ?? ""}, ${stav(this.vlastnosti.get(id)?.stav).nazev}`);
   }
@@ -169,14 +157,11 @@ export class Mapa {
     if (!m) return;
     const zoom = Math.max(this.mapa.getZoom(), 10);
     const { x, y } = this.odsazeni();
-    // střed posunutý o polovinu panelu, aby stanice nebyla schovaná pod ním
+    // posun středu mimo boční panel
     const bod = this.mapa.project(m.getLatLng(), zoom).subtract([x / 2, -y / 2]);
     this.mapa.flyTo(this.mapa.unproject(bod, zoom), zoom, { duration: 0.6 });
   }
 
-  // Telefon: otevřený panel zakrývá skoro celou mapu, přiblížení by nebylo vidět a animace by
-  // běžela zároveň s vyjížděním panelu. Stanice mimo výřez mapy se jen přesune doprostřed, bez
-  // animace, aby byla vidět po zavření panelu; stanice ve výřezu (klik na mapě) se nechá být.
   ukazStanici(id) {
     const m = this.znacky.get(id);
     if (!m || this.mapa.getBounds().contains(m.getLatLng())) return;
@@ -197,9 +182,7 @@ export class Mapa {
     this.mapa.invalidateSize({ pan: false });
   }
 
-  // Jednoruční přiblížení na telefonu (jako Google Maps / Mapy.com): dvojité klepnutí s podržením
-  // druhého dotyku a tažením prstu dolů (přiblížit) nebo nahoru (oddálit). Prostý dvojklik
-  // bez tažení mapu nepřibližuje (doubleClickZoom je vypnuté).
+  // jednoruční zoom na mobilu (dvojklepnutí + podržení a tah prstem nahoru/dolů)
   #dvojdotykZoom(prvek) {
     const mapa = this.mapa;
     let prvniDotyk = null;
@@ -297,8 +280,6 @@ export class Mapa {
     prvek.addEventListener("touchcancel", konecDotyku, { passive: true });
   }
 
-  // Přiblížení a oddálení stejnými tlačítky jako legenda. Vestavěná tlačítka Leafletu mají
-  // vlastní rozměry (v dnešních prohlížečích 30 px) a vlastní vzhled neaktivního tlačítka.
   #priblizeni() {
     const Priblizeni = L.Control.extend({
       options: { position: "topright" },
@@ -318,11 +299,9 @@ export class Mapa {
         obal.addEventListener("click", (u) => {
           const tlacitko = u.target.closest("button");
           if (!tlacitko || tlacitko.getAttribute("aria-disabled") === "true") return;
-          const krok = mapa.options.zoomDelta * (u.shiftKey ? 3 : 1);     // se Shiftem o tři stupně, jako v Leafletu
+          const krok = mapa.options.zoomDelta * (u.shiftKey ? 3 : 1);
           if (tlacitko.dataset.smer === "1") mapa.zoomIn(krok); else mapa.zoomOut(krok);
         });
-        // na nejbližším a nejvzdálenějším stupni tlačítko zešedne; aria-disabled místo disabled,
-        // aby z něj nespadlo zaměření klávesnice
         const podleZoomu = () => {
           for (const tlacitko of tlacitka) {
             const naKraji = tlacitko.dataset.smer === "1" ? mapa.getZoom() >= mapa.getMaxZoom()
@@ -352,8 +331,6 @@ export class Mapa {
 
   #legenda() {
     const Legenda = L.Control.extend({
-      // vpravo nahoře pod tlačítky přiblížení: povodí se táhne od severozápadu k jihovýchodu,
-      // takže dole vpravo by legenda zakryla stanice na Ostravici a Olši
       options: { position: "topright" },
       onAdd: () => {
         const obal = L.DomUtil.create("div", "leaflet-control legenda-obal");
@@ -373,7 +350,6 @@ export class Mapa {
         const prepni = (otevrit) => obal.classList.toggle("otevrena", otevrit);
         obal.querySelector(".legenda-tlacitko").addEventListener("click", () => prepni(true));
         obal.querySelector(".legenda-hlava button").addEventListener("click", () => prepni(false));
-        // na širokém displeji je legenda hned vidět, na telefonu by zakryla mapu
         prepni(window.matchMedia("(min-width: 840px)").matches);
         return obal;
       },
@@ -408,7 +384,7 @@ function ikonaZnacky(kodStavu) {
   return L.divIcon({ className: "mapa-znacka", html: znacka(kodStavu), iconSize: [28, 28], iconAnchor: [14, 14] });
 }
 
-// Vážnější stav kreslit navrch: když se značky překrývají, vidět má být ta s povodní.
+// závažnější stavy kreslíme navrch
 function vyska(kodStavu) {
   return (PORADI.length - PORADI.indexOf(kodStavu)) * 100;
 }

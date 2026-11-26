@@ -1,15 +1,7 @@
-"""
-test_run.py -- automatické testy celého kola stahování (backend/pipeline/run.py).
+"""Testy celého kola stahování (backend/pipeline/run.py) proti lokálnímu mock serveru.
 
-Spuštění ze složky projektu, spolu s ostatními testy:
-    python -m unittest -v
-
-Každý test pustí kolo proti napodobenému serveru ČHMÚ (tests/server_chmu.py)
-do dočasné složky, která hraje roli složky data. Na serveru jsou dvě stanice
-z vymezení (Bohumín a Budišov nad Budišovkou, jako v souboru s vymezením)
-a pár cizích. Testy kontrolují, co se stáhlo, co je v databázi a co se
-stane při poruchách. Čas kola („teď“) si nastavují samy, aby výsledek
-nezávisel na tom, kdy se testy pouštějí.
+V dočasné složce simuluje vymezení se dvěma stanicemi (Bohumín, Budišov) a pevně
+nastavený čas TED, aby výsledky nezávisely na aktuálním datu.
 """
 
 import csv
@@ -39,17 +31,16 @@ from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, 
 
 BOHUMIN = "0-203-1-294000"
 BUDISOV = "0-203-1-247100"
-SANCE = "0-203-1-277000"           # Šance pod nádrží: v katalogu vzorku je, ve vymezení testů ne
-NOVA = "0-203-1-299000"            # umělá stanice, která přibude v katalogu z 10. 10.
-TED = datetime(2026, 10, 10, 12, 0, tzinfo=timezone.utc)   # „teď“ většiny testů: sobota 10. 10. 2026 v poledne UTC
+SANCE = "0-203-1-277000"  # v katalogu je, ve výchozím vymezení ne
+NOVA = "0-203-1-299000"   # přibude v novém katalogu z 10. 10.
+TED = datetime(2026, 10, 10, 12, 0, tzinfo=timezone.utc)
 UTC = timezone.utc
 CHARAKTERISTIKY = "characteristic/data/hydrological_characteristic/"
 KRIVKY = "characteristic/data/discharge_rating_curve/"
-CAS_KRIVKY = datetime(2026, 10, 10, 2, 17, 4, tzinfo=timezone.utc)   # křivky ČHMÚ přegeneruje každou noc
+CAS_KRIVKY = datetime(2026, 10, 10, 2, 17, 4, tzinfo=timezone.utc)
 
 
 def katalog_se_stanicemi(vytvoreno="2026-10-09T23:00:04Z"):
-    """Katalog stanic: pět stanic ze vzorku (mezi nimi Bohumín) a Budišov nad Budišovkou."""
     data = vzorek_katalog(vytvoreno=vytvoreno)
     data["data"]["data"]["values"].append(umely_radek_katalogu(BUDISOV, "Budišov nad Budišovkou"))
     return data
@@ -62,7 +53,6 @@ def ciselnik_recent(vytvoreno="2026-10-09T23:00:06Z"):
 
 
 def metadata_stanic_historical():
-    """historical/metadata/meta1.json: Bohumín (je v katalogu) a Slapany (v katalogu nejsou)."""
     return obal_metadat(HLAVICKA_METADAT_STANIC, [
         [BOHUMIN, "294000", "Bohumín", "Odra", 49.92, 18.33, "H", "vodní stav", "CM",
          144, 400, 500, 600, 686, "průtok", "M3_S", 8.36, 288, 510, 896, 1450, 4662.0, "2-03-02-0110"],
@@ -72,10 +62,6 @@ def metadata_stanic_historical():
 
 
 def soubor_now(objid, den="2026-10-10", predpoved_od=None, hodnota=145, tscon_id="H"):
-    """
-    Soubor now: šest desetiminutových hodnot od půlnoci a případně předpověď
-    (H_F, Q_F) se čtyřmi hodinovými hodnotami od času predpoved_od.
-    """
     rady = [{"tsConID": tscon_id, "unit": "CM", "tsData": [
         {"dt": f"{den}T00:{m:02d}:00Z", "value": hodnota} for m in range(0, 60, 10)]}]
     if predpoved_od:
@@ -87,7 +73,6 @@ def soubor_now(objid, den="2026-10-10", predpoved_od=None, hodnota=145, tscon_id
 
 
 def soubor_recent(objid, den):
-    """Soubor recent za den (RRRR-MM-DD): 144 desetiminutových hodnot H a jeden běh předpovědi."""
     hodnoty = [{"dt": f"{den}T{i // 6:02d}:{i % 6 * 10:02d}:00Z", "value": 140 + i % 3} for i in range(144)]
     predpoved = [{"dt": f"{den}T{11 + i:02d}:00:00Z", "value": 141} for i in range(4)]
     return {"objList": [{"objID": objid, "tsList": [
@@ -96,7 +81,6 @@ def soubor_recent(objid, den):
 
 
 def denni_historicky(objid, rok):
-    """Denní historický soubor: tři dny řady HD a PD (ze vzorku), přepsané na zadanou stanici a rok."""
     data = vzorek_denni()
     data["objID"] = objid
     for rada in data["tsList"]:
@@ -106,7 +90,6 @@ def denni_historicky(objid, rok):
 
 
 def hodinovy_historicky(objid, rok):
-    """Hodinový historický soubor (historical/data/hourly): dvě hodiny řad HH a QH."""
     def rada(kod, jednotka, hodnoty):
         return {"tsConID": kod, "unit": jednotka, "tsData": {"type": "DataCollection", "data": {
             "header": "DT,VAL", "values": [[f"{rok}-01-01T{i:02d}:00:00Z", h] for i, h in enumerate(hodnoty)]}}}
@@ -114,11 +97,6 @@ def hodinovy_historicky(objid, rok):
 
 
 class TestKola(unittest.TestCase):
-    """
-    Společný základ: napodobený server s metadaty a daty a dočasná složka
-    dat se souborem vymezení (Budišov a Bohumín). Pauzy a čekání mezi
-    pokusy jsou vypnuté. Testy mezi sebou nesdílejí nic.
-    """
 
     def setUp(self):
         self.server = ServerCHMU()
@@ -129,11 +107,10 @@ class TestKola(unittest.TestCase):
             zaplata = mock.patch.object(fetch, jmeno, hodnota)
             zaplata.start()
             self.addCleanup(zaplata.stop)
-        # Spojení na napodobený server nesmí jít přes proxy, i kdyby ji měl počítač
-        # nastavenou (na Windows ji urllib bere i z nastavení systému).
+        # Na Windows bere urllib systémovou proxy, pro lokální server ji vypneme.
         urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
         self.addCleanup(urllib.request.install_opener, None)
-        # ignore_cleanup_errors: na Windows může soubor chvíli držet antivirus
+        # na Windows může soubor chvíli držet antivirus
         slozka = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(slozka.cleanup)
         self.koren = os.path.join(slozka.name, "data")
@@ -141,7 +118,6 @@ class TestKola(unittest.TestCase):
         with open(os.path.join(self.koren, run.VYMEZENI), "w", encoding="utf-8", newline="") as soubor:
             soubor.write(VYMEZENI_CSV)
         self.naplnit_server()
-        # Zprávy kola (logging) se zachytí, aby šly kontrolovat a nepsaly se do terminálu.
         self.log = io.StringIO()
         vystup = logging.StreamHandler(self.log)
         vystup.setFormatter(run.CeskyFormat("%(oznaceni)s%(message)s"))
@@ -162,11 +138,11 @@ class TestKola(unittest.TestCase):
         s.pridej(f"now/data/{BOHUMIN}.json", soubor_now(BOHUMIN, predpoved_od="2026-10-10T05:00:00Z"),
                  cas=datetime(2026, 10, 10, 11, 40, 2, tzinfo=UTC))
         s.pridej(f"now/data/{BUDISOV}.json", soubor_now(BUDISOV), cas=datetime(2026, 10, 10, 11, 40, 2, tzinfo=UTC))
-        s.pridej("now/data/0-203-1-001000.json", soubor_now("0-203-1-001000"))          # cizí stanice
+        s.pridej("now/data/0-203-1-001000.json", soubor_now("0-203-1-001000"))
         for den in ("2026-10-07", "2026-10-08", "2026-10-09"):
             kratce = den.replace("-", "")
             s.pridej(f"recent/data/{kratce}_{BOHUMIN}.json", soubor_recent(BOHUMIN, den))
-            if den != "2026-10-08":                    # Budišov 8. 10. na serveru nemá
+            if den != "2026-10-08":  # Budišov 8. 10. chybí
                 s.pridej(f"recent/data/{kratce}_{BUDISOV}.json", soubor_recent(BUDISOV, den))
         cas_hist = datetime(2025, 7, 1, 12, 7, 33, tzinfo=UTC)
         s.pridej("historical/metadata/meta2.json", vzorek_ciselnik_historical(),
@@ -176,9 +152,8 @@ class TestKola(unittest.TestCase):
         for rok in (1920, 2024, 2025):
             s.pridej(f"historical/data/daily/H_{BOHUMIN}_DQ_{rok}.json", denni_historicky(BOHUMIN, rok), cas=cas_hist)
         s.pridej("historical/data/daily/H_0-203-1-001000_DQ_1919.json", denni_historicky("0-203-1-001000", 1919),
-                 cas=cas_hist)                          # cizí stanice
+                 cas=cas_hist)
         s.pridej(f"historical/data/monthly/H_{BOHUMIN}_MQ_2025.json", vzorek_mesicni(), cas=cas_hist)
-        # charakteristiky a křivka Bohumína; Budišov je nemá, cizí stanice ano
         cas_char = datetime(2026, 5, 13, 7, 51, 3, tzinfo=UTC)
         for jmeno, data in (("CHAR_MDQ", vzorek_mdq()), ("CHAR_MONQ", vzorek_monq()), ("NY", vzorek_ny())):
             s.pridej(f"{CHARAKTERISTIKY}{jmeno}_{BOHUMIN}.json", data, cas=cas_char)
@@ -187,7 +162,7 @@ class TestKola(unittest.TestCase):
         s.pridej(f"{CHARAKTERISTIKY}CHAR_MDQ_0-203-1-001000.json", cizi, cas=cas_char)
         s.pridej(f"{KRIVKY}RC_{BOHUMIN}.json", vzorek_krivka(), cas=CAS_KRIVKY)
 
-    # --- pomocné funkce --------------------------------------------------------
+    # Pomocné metody
 
     def kolo(self, **volby):
         volby.setdefault("ted", TED)
@@ -223,49 +198,40 @@ class TestKola(unittest.TestCase):
             return json.load(soubor)
 
     def stav(self):
-        """Do kterého dne je recent prošlý."""
         return self.cely_stav()["recent_do"]
 
     def k_doplneni(self):
-        """Soubory recent, které se nepovedly a zkusí se znovu."""
         return self.cely_stav()["k_doplneni"]
 
     def dotazy_recent(self):
         return [c for c, _ in self.server.dotazy if c.startswith("recent/data/")]
 
 
-# ---------------------------------------------------------------------------
-# 1. Běžný provoz
-# ---------------------------------------------------------------------------
+# Běžný provoz
 
 class TestBeznyProvoz(TestKola):
 
     def test_prvni_kolo(self):
         self.assertEqual(self.kolo(), 0)
-        # metadata: jen nejnovější katalog a číselník
         self.assertTrue(self.existuje("metadata", "meta1-20261009.json"))
         self.assertTrue(self.existuje("metadata", "meta2-20261009.json"))
         self.assertFalse(self.existuje("metadata", "meta1-20261008.json"))
-        # vymezení se načetlo samo, stahují se jen dvě stanice z vymezení
         self.assertEqual(self.dotaz("SELECT station_id, chp_2 FROM station WHERE chp_2 IS NOT NULL ORDER BY 1"),
                          [(BUDISOV, "2-01"), (BOHUMIN, "2-03")])
         self.assertTrue(self.existuje("raw", "now", f"{BOHUMIN}.json"))
         self.assertTrue(self.existuje("raw", "now", f"{BUDISOV}.json"))
         self.assertFalse(self.existuje("raw", "now", "0-203-1-001000.json"))
-        # recent: 7.–9. 10., Budišovu jeden den chybí
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BUDISOV}.json"))
         self.assertFalse(self.existuje("raw", "recent", "2026-10", f"20261008_{BUDISOV}.json"))
         self.assertEqual(len(os.listdir(os.path.join(self.koren, "raw", "recent", "2026-10"))), 5)
-        # databáze: now (2 x 6 hodnot) + recent (5 souborů po 144 hodnotách)
         self.assertEqual(self.pocty()["observation"], 2 * 6 + 5 * 144)
-        # předpovědi: běh z now (2 řady po 4 hodnotách) a z každého souboru recent jeden
         self.assertEqual(self.dotaz("SELECT COUNT(DISTINCT origin_ts) FROM forecast WHERE station_id = ?", BOHUMIN),
                          [(4,)])
         self.assertTrue(self.existuje("raw", "now", "predpovedi", f"20261010T0500Z_{BOHUMIN}.json"))
-        self.assertEqual(self.stav(), "2026-10-09")               # recent hotový do včerejška
+        self.assertEqual(self.stav(), "2026-10-09")
         self.assertIn("recent 2026-10-08: na serveru není: 1, nový: 1", self.zpravy())
         self.assertIn("now: nový: 2, nových běhů předpovědi: 1", self.zpravy())
-        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):   # zámek je zase volný
+        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):
             pass
 
     def test_druhe_kolo_nic_nepridá(self):
@@ -275,13 +241,10 @@ class TestBeznyProvoz(TestKola):
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(recent_od=None), 0)
         self.assertEqual(self.pocty(), pred)
-        # metadata jsou aktuální, výpis složky se nestahuje
         self.assertEqual(self.server.pocet_dotazu("recent/metadata/"), 0)
-        # now: server odpověděl „nezměněno“
         self.assertIn("now: beze změny: 2", self.zpravy())
-        # recent: od 7. 10. (stav 9. 10. minus dva dny); znovu se ptá jen na soubor, který chyběl
         self.assertEqual(self.dotazy_recent(), [f"recent/data/20261008_{BUDISOV}.json"])
-        self.assertNotIn("recent 2026-10-08", self.zpravy())     # chybějící soubor se hlásil už minule
+        self.assertNotIn("recent 2026-10-08", self.zpravy())
 
     def test_novy_beh_predpovedi(self):
         self.kolo()
@@ -292,7 +255,7 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(archiv, [f"20261010T0500Z_{BOHUMIN}.json", f"20261010T1100Z_{BOHUMIN}.json"])
         pocatky = self.dotaz("SELECT DISTINCT origin_ts FROM forecast WHERE station_id = ? AND origin_ts LIKE "
                              "'2026-10-10%' ORDER BY 1", BOHUMIN)
-        self.assertEqual(pocatky, [("2026-10-10T05:00:00Z",), ("2026-10-10T11:00:00Z",)])   # oba běhy zůstaly
+        self.assertEqual(pocatky, [("2026-10-10T05:00:00Z",), ("2026-10-10T11:00:00Z",)])
 
     def test_novejsi_metadata_dalsi_den(self):
         self.kolo()
@@ -300,20 +263,19 @@ class TestBeznyProvoz(TestKola):
         self.server.pridej("recent/metadata/meta1-20261010.json", katalog_se_stanicemi("2026-10-10T23:00:04Z"), cas=cas)
         self.server.pridej("recent/metadata/meta2-20261010.json", ciselnik_recent("2026-10-10T23:00:06Z"), cas=cas)
         self.server.dotazy.clear()
-        self.kolo(ted=datetime(2026, 10, 10, 23, 0, tzinfo=UTC))      # ve 23:00 se nový ještě nečeká
+        self.kolo(ted=datetime(2026, 10, 10, 23, 0, tzinfo=UTC))  # ve 23:00 se nový ještě nečeká
         self.assertEqual(self.server.pocet_dotazu("recent/metadata/"), 0)
-        self.kolo(ted=datetime(2026, 10, 10, 23, 10, tzinfo=UTC))     # ve 23:10 už ano
+        self.kolo(ted=datetime(2026, 10, 10, 23, 10, tzinfo=UTC))
         self.assertTrue(self.existuje("metadata", "meta1-20261010.json"))
         self.assertEqual(self.dotaz("SELECT MAX(source_created) FROM station"), [("2026-10-10T23:00:04Z",)])
 
     def test_prvni_kolo_od_zacatku_roku(self):
-        # Bez souboru stavu a bez --od se recent prochází od 1. 1. Je 3. 1. v 0:10 UTC:
-        # 1. 1. na serveru je, 2. 1. ještě ne (vychází ve 0:20).
+        # 3. 1. v 0:10 UTC: 1. 1. na serveru je, 2. 1. ještě ne (vychází po 0:20).
         self.server.pridej(f"recent/data/20260101_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-01-01"))
         noc = datetime(2026, 1, 3, 0, 10, tzinfo=UTC)
         self.assertEqual(self.kolo(ted=noc, recent_od=None), 0)
         self.assertEqual(self.dotazy_recent()[0], f"recent/data/20260101_{BUDISOV}.json")
-        self.assertEqual(len(self.dotazy_recent()), 4)            # 2 dny x 2 stanice, nic dvakrát
+        self.assertEqual(len(self.dotazy_recent()), 4)
         self.assertEqual(self.stav(), "2026-01-01")
         self.assertIn("recent: prošlé do 2026-01-01; z pozdějších dnů zatím na disku nic není", self.zpravy())
         self.server.pridej(f"recent/data/20260102_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-01-02"))
@@ -321,11 +283,9 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(self.stav(), "2026-01-02")
 
     def test_nepovedeny_soubor_se_doplni_v_dalsim_kole(self):
-        # Soubor se nepovede (server třikrát odpoví 500): kolo jde dál, soubor
-        # přibude mezi soubory k doplnění a další kolo ho stáhne.
         self.server.porucha(f"recent/data/20261007_{BUDISOV}.json", "500", "500", "500")
         self.assertEqual(self.kolo(), 1)
-        self.assertEqual(self.stav(), "2026-10-09")                # ostatní dny prošly
+        self.assertEqual(self.stav(), "2026-10-09")
         self.assertEqual(self.k_doplneni(), {f"20261007_{BUDISOV}.json":
                                              {"chyba": "chyba", "dni": 1, "naposledy": "2026-10-10"}})
         self.assertIn("recent: k doplnění zůstává souborů: 1", self.zpravy())
@@ -337,9 +297,9 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(self.stav(), "2026-10-09")
 
     def test_nezverejneny_den_posune_stav_jen_pred_nej(self):
-        for objid in (BOHUMIN, BUDISOV):                          # 9. 10. zatím na serveru není
+        for objid in (BOHUMIN, BUDISOV):
             self.server.odeber(f"recent/data/20261009_{objid}.json")
-        self.assertEqual(self.kolo(), 0)                          # nezveřejněný den není chyba
+        self.assertEqual(self.kolo(), 0)
         self.assertEqual(self.stav(), "2026-10-08")
         self.assertIn("recent: prošlé do 2026-10-08; z pozdějších dnů zatím na disku nic není", self.zpravy())
         self.server.pridej(f"recent/data/20261009_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-10-09"))
@@ -347,12 +307,12 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(self.stav(), "2026-10-09")
 
     def test_den_ktery_na_serveru_chybi_se_preskoci(self):
-        self.server.odeber(f"recent/data/20261008_{BOHUMIN}.json")   # 8. 10. nemá nikdo, 9. 10. ano
+        self.server.odeber(f"recent/data/20261008_{BOHUMIN}.json")
         self.assertEqual(self.kolo(), 0)
         self.assertEqual(self.stav(), "2026-10-09")
         self.assertIn("UPOZORNĚNÍ: recent 2026-10-08: na serveru není soubor ani jedné stanice z vymezení, den chybí",
                       self.zpravy())
-        # Den se hlásí jednou, ne v každém dalším kole (ani když přibude další den).
+        # chybějící den se hlásí jen jednou
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(recent_od=None), 0)
         self.server.pridej(f"recent/data/20261010_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-10-10"))
@@ -361,34 +321,30 @@ class TestBeznyProvoz(TestKola):
         self.assertNotIn("den chybí", self.zpravy())
 
     def test_od_neprekroci_ulozeny_stav(self):
-        self.kolo()                                                # stav 9. 10.
+        self.kolo()
         for den in ("2026-10-10", "2026-10-11", "2026-10-12"):
             self.server.pridej(f"recent/data/{den.replace('-', '')}_{BOHUMIN}.json", soubor_recent(BOHUMIN, den))
         self.server.dotazy.clear()
-        # --od pozdější než stav nesmí přeskočit dny mezi nimi
         self.assertEqual(self.kolo(ted=datetime(2026, 10, 13, 12, 0, tzinfo=UTC), recent_od=date(2026, 10, 12)), 0)
         self.assertIn(f"recent/data/20261010_{BOHUMIN}.json", self.dotazy_recent())
         self.assertIn(f"recent/data/20261011_{BOHUMIN}.json", self.dotazy_recent())
         self.assertEqual(self.stav(), "2026-10-12")
 
     def test_chyba_pri_doplnovani_se_doplni_pozdeji(self):
-        # Doplňování starších dní (--od): soubor, který se nepovede, se zkouší
-        # v dalších kolech sám, bez nového --od.
-        self.kolo()                                                # stav 9. 10.
+        self.kolo()
         self.server.pridej(f"recent/data/20261005_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-10-05"))
         self.server.porucha(f"recent/data/20261005_{BOHUMIN}.json", "500", "500", "500")
         self.assertEqual(self.kolo(recent_od=date(2026, 10, 5)), 1)
         self.assertEqual(self.stav(), "2026-10-09")
         self.assertEqual(list(self.k_doplneni()), [f"20261005_{BOHUMIN}.json"])
         self.vymaz_zpravy()
-        self.assertEqual(self.kolo(recent_od=None), 0)             # server už je v pořádku
+        self.assertEqual(self.kolo(recent_od=None), 0)
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261005_{BOHUMIN}.json"))
         self.assertIn(f"recent: doplněn soubor 20261005_{BOHUMIN}.json", self.zpravy())
         self.assertEqual(self.k_doplneni(), {})
 
     def test_prosly_den_se_nevraci(self):
-        # recent_do jde jen dopředu, i když soubory z disku zmizí (třeba je někdo smazal).
-        self.kolo()                                                # stav 9. 10.
+        self.kolo()
         for den in ("20261008", "20261009"):
             for objid in (BOHUMIN, BUDISOV):
                 self.server.odeber(f"recent/data/{den}_{objid}.json")
@@ -404,9 +360,9 @@ class TestBeznyProvoz(TestKola):
         self.assertFalse(self.existuje("stav-stahovani.txt"))
 
     def test_now_i_uprostred_dlouheho_kola(self):
-        with mock.patch.object(run, "NOW_ZNOVU_PO", 0):           # „dlouhé kolo“: now znovu před každým dnem
+        with mock.patch.object(run, "NOW_ZNOVU_PO", 0):
             self.assertEqual(self.kolo(), 0)
-        # krok now, pak před každým ze tří dnů recent a před každým ze čtyř souborů charakteristik
+        # krok now + před 3 dny recent + před 4 soubory charakteristik
         self.assertEqual(self.zpravy().count("now:"), 1 + 3 + 4)
 
     def test_cteni_neblokuje_zapis(self):
@@ -415,17 +371,16 @@ class TestBeznyProvoz(TestKola):
         self.addCleanup(ctenar.close)
         ctenar.execute("BEGIN")
         kurzor = ctenar.execute("SELECT * FROM observation")
-        kurzor.fetchone()                                         # rozečtený výsledek, jako v jiném programu
+        kurzor.fetchone()
         self.server.pridej(f"now/data/{BUDISOV}.json", soubor_now(BUDISOV, den="2026-10-11"),
                            cas=datetime(2026, 10, 11, 0, 40, tzinfo=UTC))
         zacatek = time.monotonic()
         self.assertEqual(self.kolo(ted=TED + timedelta(hours=13)), 0)
-        self.assertLess(time.monotonic() - zacatek, 10)           # nečekal na čtenáře
+        self.assertLess(time.monotonic() - zacatek, 10)
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE ts LIKE '2026-10-11%'"), [(6,)])
 
     def test_konec_kola_ulozi_do_hlavniho_souboru(self):
-        # Databázi má otevřenou jiný program (třeba API), proto se soubor
-        # -wal při zavření nepřenese sám. Hlavní soubor má být i tak úplný.
+        # Při otevřeném jiném čtenáři SQLite nepřenese -wal při close samo; ověříme checkpoint.
         self.kolo()
         cesta = os.path.join(self.koren, "hydro.sqlite")
         ctenar = sqlite3.connect(cesta)
@@ -434,7 +389,7 @@ class TestBeznyProvoz(TestKola):
         self.server.pridej(f"now/data/{BUDISOV}.json", soubor_now(BUDISOV, den="2026-10-11"),
                            cas=datetime(2026, 10, 11, 0, 40, tzinfo=UTC))
         self.assertEqual(self.kolo(ted=TED + timedelta(hours=13)), 0)
-        kopie = os.path.join(self.koren, "kopie.sqlite")            # jen hlavní soubor, bez -wal
+        kopie = os.path.join(self.koren, "kopie.sqlite")
         with open(cesta, "rb") as zdroj, open(kopie, "wb") as cil:
             cil.write(zdroj.read())
         spojeni = sqlite3.connect(kopie)
@@ -445,7 +400,7 @@ class TestBeznyProvoz(TestKola):
         self.assertEqual(pocet, (6,))
 
     def test_log_do_souboru(self):
-        with redirect_stdout(io.StringIO()):                      # výpis do terminálu tu není potřeba
+        with redirect_stdout(io.StringIO()):
             vystupy = run.nastav_log(os.path.join(self.koren, "logs"))
         try:
             self.kolo()
@@ -461,7 +416,7 @@ class TestBeznyProvoz(TestKola):
         self.assertIn("kolo skončilo za", obsah)
 
     def test_log_bez_terminalu(self):
-        with mock.patch.object(sys, "stdout", None):              # tak běží pythonw z Plánovače úloh
+        with mock.patch.object(sys, "stdout", None):  # simulace pythonw
             vystupy = run.nastav_log(os.path.join(self.koren, "logs"))
         try:
             self.assertEqual([type(v) for v in vystupy], [logging.FileHandler])
@@ -471,9 +426,7 @@ class TestBeznyProvoz(TestKola):
                 vystup.close()
 
 
-# ---------------------------------------------------------------------------
-# 2. Poruchy a chyby
-# ---------------------------------------------------------------------------
+# Poruchy a chyby
 
 class TestPoruchy(TestKola):
 
@@ -482,7 +435,6 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.kolo(), 1)
         self.assertFalse(self.existuje("raw", "recent", "2026-10", f"20261009_{BUDISOV}.json"))
         self.assertEqual(list(self.k_doplneni()), [f"20261009_{BUDISOV}.json"])
-        # příští kolo (server už je v pořádku) soubor dostahuje
         self.assertEqual(self.kolo(recent_od=None), 0)
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BUDISOV}.json"))
         self.assertEqual(self.k_doplneni(), {})
@@ -490,7 +442,7 @@ class TestPoruchy(TestKola):
 
     def test_vadny_soubor_se_neulozi_a_zkusi_se_znovu(self):
         vadny = soubor_recent(BOHUMIN, "2026-10-09")
-        del vadny["objList"][0]["tsList"][0]["tsData"]            # řadě chybí hodnoty
+        del vadny["objList"][0]["tsList"][0]["tsData"]
         self.server.pridej(f"recent/data/20261009_{BOHUMIN}.json", vadny)
         self.assertEqual(self.kolo(), 1)
         self.assertIn("soubor se stáhl, ale nezapsal", self.zpravy())
@@ -506,8 +458,6 @@ class TestPoruchy(TestKola):
         self.assertFalse(self.existuje("raw", "now", f"{BUDISOV}.json"))
 
     def test_nepovedena_kopie_predpovedi_po_sobe_uklidi(self):
-        # Kopii souboru now s předpovědí nejde přejmenovat (drží ji jiný program):
-        # po dočasném souboru nesmí nic zůstat a soubor now se příště stáhne znovu.
         puvodni = fetch.nahrad_soubor
 
         def nahrad(zdroj, cil):
@@ -525,41 +475,34 @@ class TestPoruchy(TestKola):
         self.assertTrue(self.existuje("raw", "now", "predpovedi", f"20261010T0500Z_{BOHUMIN}.json"))
 
     def test_server_nedostupny(self):
-        self.kolo()                                                 # databáze a metadata už jsou
+        self.kolo()
         vypadek = fetch.ChybaStahovani("server neodpovídá", sit=True)
         with mock.patch.object(fetch, "_dotaz", side_effect=vypadek) as dotaz:
             kod = self.kolo(ted=TED + timedelta(days=1), recent_od=None)
         self.assertEqual(kod, 1)
         self.assertIn(f"{run.NEPOVEDLO_ZA_SEBOU} souborů za sebou se nepodařilo", self.zpravy())
-        # Po pěti nepovedených souborech za sebou kolo skončilo, dál se na server neptá:
-        # výpis metadat, now dvou stanic a dva soubory recent.
         self.assertEqual(dotaz.call_count, run.NEPOVEDLO_ZA_SEBOU)
-        self.assertEqual(self.stav(), "2026-10-09")                # stav zůstal
+        self.assertEqual(self.stav(), "2026-10-09")
 
     def test_odmitnute_soubory_kolo_nezastavi(self):
-        # Server odpovídá, ale soubory odmítá (403). Je to odpověď, ne výpadek spojení:
-        # každý soubor je vadný a kolo jde dál (pojistka chyb za sebou se nespustí).
+        # 403 není výpadek spojení, takže se nepočítá do pojistky chyb za sebou.
         self.kolo()
         odmitnuto = fetch.ChybaStahovani("server odpověděl 403 Forbidden")
         with mock.patch.object(fetch, "_dotaz", side_effect=odmitnuto) as dotaz, \
-                mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 1):    # i jediná započítaná chyba by kolo ukončila
+                mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 1):
             self.assertEqual(self.kolo(ted=TED + timedelta(days=1), recent_od=None), 1)
         self.assertNotIn("za sebou se nepodařilo", self.zpravy())
         self.assertIn("now: vadný: 2", self.zpravy())
-        # výpis metadat, now dvou stanic, recent: Budišov 8. 10. a obě stanice 10. 10.
         self.assertEqual(dotaz.call_count, 6)
         self.assertEqual(self.stav(), "2026-10-09")
         self.assertEqual(sorted(self.k_doplneni()), [f"20261008_{BUDISOV}.json", f"20261010_{BUDISOV}.json",
                                                     f"20261010_{BOHUMIN}.json"])
-        # Server je zase v pořádku. Ty soubory na něm ale nejsou: ze seznamu se vyřadí.
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(ted=TED + timedelta(days=1, hours=1), recent_od=None), 0)
         self.assertEqual(self.k_doplneni(), {})
         self.assertIn(f"recent: soubor 20261008_{BUDISOV}.json už na serveru není", self.zpravy())
 
     def test_trvale_vadne_soubory_nezastavi_stahovani(self):
-        # Pět dní za sebou má Budišov na serveru soubor, který není JSON. Ostatní
-        # data se musí stahovat dál, i když jsou ty soubory v okně pořád za sebou.
         for den in ("20261003", "20261004", "20261005", "20261006", "20261007"):
             self.server.pridej(f"recent/data/{den}_{BUDISOV}.json", "<html>chyba exportu</html>")
         with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 2):
@@ -573,16 +516,15 @@ class TestPoruchy(TestKola):
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261010_{BOHUMIN}.json"))
 
     def test_vadny_soubor_se_po_case_vzda(self):
-        # Vadný soubor se zkouší v CEKAT_NA_OPRAVU různých dnech (víc kol v jednom dni
-        # se počítá jednou), pak to program vzdá a ohlásí to i s návodem.
+        # Počítají se různé dny pokusů (víc kol ve stejný den = 1 den).
         vadny = soubor_recent(BUDISOV, "2026-10-07")
         del vadny["objList"][0]["tsList"][0]["tsData"]
         self.server.pridej(f"recent/data/20261007_{BUDISOV}.json", vadny)
         jmeno = f"20261007_{BUDISOV}.json"
         self.assertEqual(self.kolo(), 1)
-        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 1)      # týž den
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 1)
         self.assertEqual(self.k_doplneni()[jmeno]["dni"], 1)
-        for posun in range(1, run.CEKAT_NA_OPRAVU):               # dalších šest dní, každý den nový soubor
+        for posun in range(1, run.CEKAT_NA_OPRAVU):
             den = (TED + timedelta(days=posun - 1)).date()
             self.server.pridej(f"recent/data/{den:%Y%m%d}_{BOHUMIN}.json", soubor_recent(BOHUMIN, den.isoformat()))
             self.vymaz_zpravy()
@@ -592,15 +534,13 @@ class TestPoruchy(TestKola):
         self.assertIn("python -m backend.pipeline.run --od 2026-10-07", self.zpravy())
         self.assertEqual(self.k_doplneni(), {})
         self.assertEqual(self.stav(), "2026-10-15")
-        # Další kolo už soubor nezkouší: bez chyb.
         self.vymaz_zpravy()
         self.server.dotazy.clear()
         self.assertEqual(self.kolo(ted=TED + timedelta(days=run.CEKAT_NA_OPRAVU), recent_od=None), 0)
         self.assertNotIn(f"recent/data/{jmeno}", self.dotazy_recent())
 
     def test_trvala_chyba_spojeni_nezdrzi_nove_dny(self):
-        # Pět souborů Budišova odpovídá pořád 500. Pojistka chyb za sebou může
-        # ukončit kolo, ale až po nových dnech: ty se stáhnou v každém kole.
+        # Nové dny se musí stáhnout dřív, než pojistku shodí staré soubory k doplnění.
         for den in ("20261003", "20261004", "20261005", "20261006", "20261007"):
             self.server.porucha(f"recent/data/{den}_{BUDISOV}.json", *["500"] * 300)
         self.assertEqual(self.kolo(recent_od=date(2026, 10, 3)), 1)
@@ -610,15 +550,14 @@ class TestPoruchy(TestKola):
             self.server.pridej(f"recent/data/{den:%Y%m%d}_{BOHUMIN}.json", soubor_recent(BOHUMIN, den.isoformat()))
             self.vymaz_zpravy()
             self.assertEqual(self.kolo(ted=TED + timedelta(days=posun), recent_od=None), 1)
-            self.assertIn("5 souborů za sebou se nepodařilo", self.zpravy())       # pojistka v kroku 4
+            self.assertIn("5 souborů za sebou se nepodařilo", self.zpravy())
             self.assertTrue(self.existuje("raw", "recent", "2026-10", f"{den:%Y%m%d}_{BOHUMIN}.json"))
             self.assertEqual(self.stav(), den.isoformat())
             self.assertEqual(self.k_doplneni()[f"20261007_{BUDISOV}.json"]["dni"], 1 + posun)
 
     def test_vadne_soubory_pri_vypadku_se_nezapocitaji(self):
-        # Všechny soubory posledních dnů jsou vadné (třeba stránka údržby místo dat):
-        # krok se vynechá a nepovedené soubory kontroly se mezi soubory k doplnění nezapíšou.
-        self.kolo()                                                # stav 9. 10.
+        # Když jsou vadné všechny dny kontroly (např. stránka údržby), nezapíšou se do k_doplneni.
+        self.kolo()
         for den in ("20261010", "20261011", "20261012"):
             for objid in (BOHUMIN, BUDISOV):
                 self.server.pridej(f"recent/data/{den}_{objid}.json", "<html>údržba</html>")
@@ -630,8 +569,7 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.stav(), "2026-10-09")
 
     def test_vypadek_v_prvnim_kole_s_od(self):
-        # První kolo s --od narazí na výpadek: stav se přesto uloží, takže další kolo
-        # (už bez --od) začne u zadaného dne, ne od 1. 1.
+        # I při výpadku v prvním kole s --od se uloží recent_do, aby další kolo nezačínalo od 1. 1.
         for cesta in [c for c in self.server.soubory if c.startswith("recent/data/")]:
             self.server.odeber(cesta)
         self.assertEqual(self.kolo(), 1)
@@ -641,8 +579,6 @@ class TestPoruchy(TestKola):
         self.assertFalse([c for c in self.dotazy_recent() if "/2026010" in c])
 
     def test_dny_bez_behu_pocitace_se_nepocitaji(self):
-        # Nepovedený soubor a pak dva týdny vypnutý počítač: po zapnutí se soubor
-        # zkusí znovu (počítají se dny, kdy se zkoušel, ne dny v kalendáři).
         self.server.porucha(f"recent/data/20261007_{BUDISOV}.json", "500", "500", "500")
         self.assertEqual(self.kolo(), 1)
         for den in (date(2026, 10, 10) + timedelta(days=i) for i in range(14)):
@@ -653,8 +589,7 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.stav(), "2026-10-23")
 
     def test_kontrola_serveru_zkousi_i_soubory_k_doplneni(self):
-        # Poslední dny jsou celé mezi soubory k doplnění (třeba vadný export, který
-        # ČHMÚ opravilo). Kontrola serveru je musí zkusit, jinak by recent stál navždy.
+        # Pokud jsou všechny poslední dny v k_doplneni, kontrola je musí zkusit (jinak by recent stál).
         vadne = {}
         for den in ("2026-10-08", "2026-10-09"):
             for objid in (BOHUMIN, BUDISOV):
@@ -666,7 +601,7 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.kolo(), 1)
         self.assertEqual(self.stav(), "2026-10-07")
         self.assertEqual(len(self.k_doplneni()), 4)
-        for cesta in vadne:                                        # ČHMÚ soubory opravilo
+        for cesta in vadne:
             jmeno = cesta.rsplit("/", 1)[1]
             objid = jmeno[9:-5]
             self.server.pridej(cesta, soubor_recent(objid, f"{jmeno[:4]}-{jmeno[4:6]}-{jmeno[6:8]}"))
@@ -675,9 +610,8 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.stav(), "2026-10-09")
 
     def test_kontrola_serveru_zkousi_soubory_k_doplneni_az_nakonec(self):
-        # Pět souborů posledních dnů odpovídá pořád 500. V prvním kole pojistka ukončí
-        # kolo už při kontrole serveru; soubory ale přibudou mezi soubory k doplnění
-        # (i ten poslední), takže druhé kolo zkusí nejdřív jiné a dny okna projde.
+        # 5 souborů z posledních dnů hází 500 -> pojistka zastaví 1. kolo a všechny uloží do k_doplneni,
+        # takže 2. kolo zkusí nejdřív zdravý 20261009_BOHUMIN.
         for den in ("20261007", "20261008", "20261009"):
             for objid in (BUDISOV, BOHUMIN):
                 if (den, objid) != ("20261009", BOHUMIN):
@@ -701,13 +635,11 @@ class TestPoruchy(TestKola):
             self.vymaz_zpravy()
             self.assertEqual(self.kolo(recent_od=None), 2)
             self.assertIn("nejde přečíst", self.zpravy())
-            self.assertEqual(self.server.dotazy, [])               # kolo vůbec nezačalo
+            self.assertEqual(self.server.dotazy, [])
 
     def test_vypadek_recent(self):
-        # Server běží, ale soubory recent nevydává (všude 404). Když nemá soubor
-        # ani za jeden ze tří posledních dnů, krok recent se vynechá a okno dní
-        # se nezvětšuje: každé kolo jen pár dotazů.
-        self.kolo()                                                # stav 9. 10.
+        # Všude 404 na recent: krok se přeskočí po 3 dnech kontroly a po obnově se dny dostahují.
+        self.kolo()
         for cesta in [c for c in self.server.soubory if c.startswith("recent/data/")]:
             self.server.odeber(cesta)
         for posun in (3, 4):
@@ -716,9 +648,8 @@ class TestPoruchy(TestKola):
             self.assertEqual(self.kolo(ted=TED + timedelta(days=posun), recent_od=None), 1)
             self.assertIn("nejde získat ani jeden použitelný soubor (na serveru není: 6)", self.zpravy())
             self.assertIn("krok recent se v tomhle kole vynechá", self.zpravy())
-            self.assertEqual(len(self.dotazy_recent()), 6)        # 3 dny kontroly x 2 stanice
+            self.assertEqual(len(self.dotazy_recent()), 6)
             self.assertEqual(self.stav(), "2026-10-09")
-        # Server je zase v pořádku: dny výpadku se dostahují.
         for den in ("2026-10-10", "2026-10-11", "2026-10-12", "2026-10-13"):
             self.server.pridej(f"recent/data/{den.replace('-', '')}_{BOHUMIN}.json", soubor_recent(BOHUMIN, den))
         self.assertEqual(self.kolo(ted=TED + timedelta(days=4), recent_od=None), 0)
@@ -726,8 +657,7 @@ class TestPoruchy(TestKola):
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261010_{BOHUMIN}.json"))
 
     def test_chybejici_den_pred_nezverejnenym_neni_vypadek(self):
-        # 8. 10. ČHMÚ nevydalo vůbec, 9. 10. ještě nevyšlo (kolo je 10. 10. ve 0:10 UTC).
-        # Kontrola serveru najde 7. 10., takže to výpadek není.
+        # 8. 10. chybí, 9. 10. v 0:10 UTC ještě nevyšlo, ale kontrola najde 7. 10.
         for objid in (BOHUMIN, BUDISOV):
             for den in ("20261008", "20261009"):
                 self.server.odeber(f"recent/data/{den}_{objid}.json")
@@ -736,8 +666,7 @@ class TestPoruchy(TestKola):
         self.assertEqual(self.stav(), "2026-10-07")
 
     def test_vadne_soubory_nejsou_vypadek(self):
-        # Soubory na serveru jsou, jen nejdou zapsat: to není výpadek, chyby se hlásí u souborů.
-        self.kolo()                                                # stav 9. 10.
+        self.kolo()
         for den in ("2026-10-10", "2026-10-11"):
             vadny = soubor_recent(BOHUMIN, den)
             del vadny["objList"][0]["tsList"][0]["tsData"]
@@ -749,18 +678,15 @@ class TestPoruchy(TestKola):
         self.assertEqual(len(self.k_doplneni()), 2)
 
     def test_obsahove_chyby_kolo_nezastavi(self):
-        # Soubory, které přišly, ale nejdou zapsat, se mezi chyby za sebou nepočítají.
         for objid in (BUDISOV, BOHUMIN):
             self.server.pridej(f"now/data/{objid}.json", soubor_now(objid, tscon_id="XX"))
         with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 2):
             self.assertEqual(self.kolo(), 1)
         self.assertNotIn("za sebou se nepodařilo", self.zpravy())
         self.assertIn("now: vadný: 2", self.zpravy())
-        self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))   # recent šel dál
+        self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))
 
     def test_neocekavana_chyba_souboru(self):
-        # Chyba v programu u souborů jedné stanice: ostatní stanice jdou dál. Výpis,
-        # kde v programu chyba nastala, je v logu jen jednou, další chyby jedním řádkem.
         puvodni = run.load.zapis
 
         def zapis(spojeni, obsah):
@@ -777,7 +703,6 @@ class TestPoruchy(TestKola):
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))
 
     def test_neocekavana_chyba_vsude(self):
-        # Chyba v programu u všech souborů dat: kolo projde, každý soubor je chyba v logu.
         puvodni = run.load.zapis
 
         def zapis(spojeni, obsah):
@@ -791,12 +716,11 @@ class TestPoruchy(TestKola):
         self.assertNotIn("za sebou se nepodařilo", self.zpravy())
         self.assertEqual(self.zpravy().count("Traceback"), 1)
         self.assertIn("now: vadný: 2", self.zpravy())
-        self.assertEqual(self.stav(), "2026-10-06")                # nic hotového, příště od 7. 10. znovu
+        self.assertEqual(self.stav(), "2026-10-06")
 
     def test_chyba_databaze_ukonci_kolo(self):
-        # Databáze, do které nejde psát (zamčená, poškozená), se týká všech souborů.
         self.kolo()
-        for objid in (BUDISOV, BOHUMIN):                           # na serveru jsou nové soubory now
+        for objid in (BUDISOV, BOHUMIN):
             self.server.pridej(f"now/data/{objid}.json", soubor_now(objid, den="2026-10-11"),
                                cas=datetime(2026, 10, 11, 0, 40, tzinfo=UTC))
         self.server.dotazy.clear()
@@ -806,10 +730,9 @@ class TestPoruchy(TestKola):
             self.assertEqual(self.kolo(ted=TED + timedelta(hours=13), recent_od=None), 1)
         self.assertIn("chyba při zápisu: database is locked", self.zpravy())
         self.assertIn("2 souborů za sebou se nepodařilo", self.zpravy())
-        self.assertEqual(self.dotazy_recent(), [])                 # skončilo už u now
+        self.assertEqual(self.dotazy_recent(), [])
 
     def test_ojedinele_chyby_kolo_nezastavi(self):
-        # Mezi dvěma nepovedenými soubory je povedený, takže se nesčítají.
         for den in ("20261007", "20261009"):
             self.server.porucha(f"recent/data/{den}_{BUDISOV}.json", "500", "500", "500")
         with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 2):
@@ -818,30 +741,29 @@ class TestPoruchy(TestKola):
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))
 
     def test_chyba_vypisu_metadat_nezastavi_data(self):
-        self.kolo()                                                 # databáze s vymezením už je
+        self.kolo()
         self.server.pridej(f"recent/data/20261010_{BOHUMIN}.json", soubor_recent(BOHUMIN, "2026-10-10"))
-        self.server.porucha("recent/metadata/", "403")              # výpis metadat nejde stáhnout
+        self.server.porucha("recent/metadata/", "403")
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(ted=datetime(2026, 10, 11, 6, 0, tzinfo=UTC), recent_od=None), 1)
         self.assertIn("recent/metadata/: server odpověděl 403", self.zpravy())
-        self.assertIn("now: beze změny: 2", self.zpravy())         # data se stahovala dál
+        self.assertIn("now: beze změny: 2", self.zpravy())
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261010_{BOHUMIN}.json"))
 
     def test_zamek_brani_druhemu_kolu(self):
-        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):   # jiné kolo právě běží
+        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):
             self.assertEqual(self.kolo(), 2)
         self.assertIn("UPOZORNĚNÍ: jiné kolo stahování právě běží", self.zpravy())
-        self.assertEqual(self.server.dotazy, [])                   # na server se neptal
+        self.assertEqual(self.server.dotazy, [])
 
     def test_zbyly_soubor_zamku_nevadi(self):
-        # Soubor po kole, které spadlo: systém zámek uvolnil, soubor zůstal.
         with open(os.path.join(self.koren, "stahovani.lock"), "w") as soubor:
             soubor.write("kolo, které spadlo\n")
         self.assertEqual(self.kolo(), 0)
 
     def test_stara_databaze(self):
         spojeni = sqlite3.connect(os.path.join(self.koren, "hydro.sqlite"))
-        spojeni.execute("CREATE TABLE observation (station_id TEXT, ts TEXT, value REAL)")   # stavba verze 0
+        spojeni.execute("CREATE TABLE observation (station_id TEXT, ts TEXT, value REAL)")
         spojeni.close()
         self.assertEqual(self.kolo(), 2)
         self.assertIn("program čeká verzi 3", self.zpravy())
@@ -855,22 +777,21 @@ class TestPoruchy(TestKola):
     def test_vymezeni_nejde_zapsat(self):
         with open(os.path.join(self.koren, run.VYMEZENI), "a", encoding="utf-8", newline="") as soubor:
             soubor.write(VYMEZENI_CSV.splitlines()[2].replace("0-203-1-294000", "0-203-1-999999") + "\r\n")
-        self.assertEqual(self.kolo(), 2)                             # stanice 999999 v katalogu není
+        self.assertEqual(self.kolo(), 2)
         self.assertIn("se nepodařilo zapsat", self.zpravy())
         self.assertIn("python -m backend.pipeline.load data-input", self.zpravy())
 
     def test_prazdna_databaze_se_stazenymi_soubory(self):
         self.kolo()
-        os.remove(os.path.join(self.koren, "hydro.sqlite"))       # databáze smazaná, soubory zůstaly
+        os.remove(os.path.join(self.koren, "hydro.sqlite"))
         self.server.dotazy.clear()
         self.assertEqual(self.kolo(ted=TED + timedelta(days=1), recent_od=None), 2)
         self.assertIn("neexistuje, ale ve složce", self.zpravy())
         self.assertIn(f"python -m backend.pipeline.load data-input {self.koren}", self.zpravy())
-        self.assertEqual(self.server.dotazy, [])                   # nic nestahoval
-        self.assertFalse(self.existuje("hydro.sqlite"))            # a databázi nezaložil
+        self.assertEqual(self.server.dotazy, [])
+        self.assertFalse(self.existuje("hydro.sqlite"))
 
     def test_zkouska_se_smazanou_databazi(self):
-        # Ve zkušebním provozu neradí load.py (ten zapisuje do ostré databáze), ale smazat složku.
         self.kolo(zkouska=True, recent_od=None)
         os.remove(os.path.join(self.koren, "hydro.sqlite"))
         self.assertEqual(self.kolo(zkouska=True, recent_od=None), 2)
@@ -878,7 +799,6 @@ class TestPoruchy(TestKola):
         self.assertNotIn("backend.pipeline.load", self.zpravy())
 
     def test_smazana_databaze_se_stazenymi_metadaty(self):
-        # Zůstala jen metadata: číselník na disku by se znovu nestáhl a v nové databázi by chyběl.
         self.kolo(historie=True)
         os.remove(os.path.join(self.koren, "hydro.sqlite"))
         for slozka in ("raw", "logs"):
@@ -888,8 +808,7 @@ class TestPoruchy(TestKola):
         self.assertIn(f"ve složce {os.path.join(self.koren, 'metadata')}", self.zpravy())
 
     def test_prazdna_tabulka_stanic(self):
-        # Katalog na disku je (metadata se tedy nestahují), v databázi ale není.
-        db.pripoj(os.path.join(self.koren, "hydro.sqlite")).close()    # prázdná databáze
+        db.pripoj(os.path.join(self.koren, "hydro.sqlite")).close()
         os.makedirs(os.path.join(self.koren, "metadata"))
         for jmeno in ("meta1-20261009.json", "meta2-20261009.json"):
             with open(os.path.join(self.koren, "metadata", jmeno), "w", encoding="utf-8") as soubor:
@@ -898,25 +817,22 @@ class TestPoruchy(TestKola):
         self.assertIn("tabulka stanic je prázdná", self.zpravy())
 
     def test_chyba_databaze_uprostred_kola(self):
-        # Databáze se pokazí až během kola: je to chyba kola (1), ne „kolo nemohlo začít“ (2).
         poskozena = sqlite3.DatabaseError("database disk image is malformed")
         with mock.patch.object(run, "stanice_z_databaze", side_effect=poskozena):
             self.assertEqual(self.kolo(), 1)
         self.assertIn("chyba databáze, kolo končí: database disk image is malformed", self.zpravy())
-        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):   # zámek je zase volný
+        with run.Zamek(os.path.join(self.koren, "stahovani.lock")):
             pass
 
 
-# ---------------------------------------------------------------------------
-# 3. Historická data a zkušební provoz
-# ---------------------------------------------------------------------------
+# Historická data a zkušební provoz
 
 class TestHistorieAZkouska(TestKola):
 
     def test_historie(self):
         self.assertEqual(self.kolo(historie=True), 0)
         denni = sorted(os.listdir(os.path.join(self.koren, "raw", "historical", "daily")))
-        self.assertEqual(denni, [f"H_{BOHUMIN}_DQ_{rok}.json" for rok in (1920, 2024, 2025)])   # cizí stanice ne
+        self.assertEqual(denni, [f"H_{BOHUMIN}_DQ_{rok}.json" for rok in (1920, 2024, 2025)])
         self.assertTrue(self.existuje("raw", "historical", "monthly", f"H_{BOHUMIN}_MQ_2025.json"))
         self.assertTrue(self.existuje("metadata", "historical", "meta2.json"))
         self.assertEqual(self.dotaz("SELECT area_km2, hlgp4 FROM station WHERE station_id = ?", BOHUMIN),
@@ -925,12 +841,11 @@ class TestHistorieAZkouska(TestKola):
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE tscon_id IN ('QM', 'TM')"), [(24,)])
 
     def test_databaze_jde_postavit_znovu_ze_souboru(self):
-        # README radí databázi postavit znovu ze složky dat (python -m backend.pipeline.load):
-        # musí to projít bez chyby a vyjít stejně (stav, log ani zámek tomu nevadí).
+        # Ověří, že `load.main([koren])` postaví totožnou databázi ze stažených souborů.
         self.kolo(historie=True)
         self.server.pridej(f"now/data/{BOHUMIN}.json", soubor_now(BOHUMIN, predpoved_od="2026-10-10T11:00:00Z"),
                            cas=datetime(2026, 10, 10, 12, 40, 2, tzinfo=UTC))
-        self.kolo(ted=TED + timedelta(hours=1), recent_od=None)     # druhý běh předpovědi jen v archivu
+        self.kolo(ted=TED + timedelta(hours=1), recent_od=None)
         nova = os.path.join(os.path.dirname(self.koren), "obnova.sqlite")
         with redirect_stdout(io.StringIO()) as vypis:
             kod = load.main([self.koren], cesta_databaze=nova)
@@ -947,7 +862,6 @@ class TestHistorieAZkouska(TestKola):
         self.assertEqual(self.kolo(historie=True, recent_od=None), 0)
         self.assertFalse([c for c, _ in self.server.dotazy if c.startswith("historical/data/daily/H_")])
         self.assertIn("historical daily: souborů stanic z vymezení na serveru: 3; už staženo: 3", self.zpravy())
-        # ČHMÚ soubor za rok 2025 přegeneruje: změní se čas i obsah
         novy = denni_historicky(BOHUMIN, 2025)
         novy["tsList"][0]["tsData"]["data"]["values"][0][1] = 999
         self.server.pridej(f"historical/data/daily/H_{BOHUMIN}_DQ_2025.json", novy,
@@ -963,18 +877,16 @@ class TestHistorieAZkouska(TestKola):
         self.assertEqual(self.kolo(zkouska=True, recent_od=None), 0)
         self.assertEqual(sorted(os.listdir(os.path.join(self.koren, "raw", "now"))), [f"{BOHUMIN}.json", "predpovedi"])
         self.assertEqual(sorted(os.listdir(os.path.join(self.koren, "raw", "recent", "2026-10"))),
-                         [f"20261008_{BOHUMIN}.json", f"20261009_{BOHUMIN}.json"])        # dva poslední dny
+                         [f"20261008_{BOHUMIN}.json", f"20261009_{BOHUMIN}.json"])
         self.assertEqual(os.listdir(os.path.join(self.koren, "raw", "historical", "daily")),
-                         [f"H_{BOHUMIN}_DQ_2025.json"])                                     # jen poslední rok
+                         [f"H_{BOHUMIN}_DQ_2025.json"])
         self.assertFalse(self.existuje("stav-stahovani.txt"))
         self.assertIn("ZKUŠEBNÍ PROVOZ", self.zpravy())
         self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
         self.assertFalse(self.existuje("raw", "historical", "hourly"))
 
 
-# ---------------------------------------------------------------------------
-# 3a. Charakteristiky, měrné křivky a hodinová data
-# ---------------------------------------------------------------------------
+# Charakteristiky, měrné křivky a hodinová data
 
 class TestCharakteristiky(TestKola):
 
@@ -982,7 +894,6 @@ class TestCharakteristiky(TestKola):
         return [c for c, _ in self.server.dotazy if c.startswith("characteristic/")]
 
     def novy_den(self, krivka=None):
-        """Na server přidá katalog a číselník z 10. 10. a znovu vygenerovanou křivku. Vrátí čas dalšího kola."""
         cas = datetime(2026, 10, 10, 23, 1, 9, tzinfo=UTC)
         self.server.pridej("recent/metadata/meta1-20261010.json", katalog_se_stanicemi("2026-10-10T23:00:04Z"), cas=cas)
         self.server.pridej("recent/metadata/meta2-20261010.json", ciselnik_recent("2026-10-10T23:00:06Z"), cas=cas)
@@ -995,7 +906,7 @@ class TestCharakteristiky(TestKola):
         self.assertEqual(self.kolo(), 0)
         slozka = os.path.join(self.koren, "raw", "characteristic", "hydrological_characteristic")
         self.assertEqual(sorted(os.listdir(slozka)), [f"CHAR_MDQ_{BOHUMIN}.json", f"CHAR_MONQ_{BOHUMIN}.json",
-                                                      f"NY_{BOHUMIN}.json"])      # cizí stanice ne
+                                                      f"NY_{BOHUMIN}.json"])
         self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic WHERE station_id = ?", BOHUMIN), [(58,)])
         self.assertEqual(self.dotaz("SELECT COUNT(*), MIN(curve_id) FROM rating_curve"), [(10, "65")])
@@ -1012,14 +923,13 @@ class TestCharakteristiky(TestKola):
 
     def test_s_novym_katalogem_se_zkontroluji(self):
         self.kolo()
-        ted = self.novy_den()                                       # křivka se stejným obsahem
+        ted = self.novy_den()
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
         self.assertEqual(self.dotazy_charakteristik(), [CHARAKTERISTIKY, KRIVKY, f"{KRIVKY}RC_{BOHUMIN}.json"])
         self.assertIn("charakteristiky hydrological_characteristic: souborů stanic z vymezení na serveru: 3; "
                       "už staženo: 3", self.zpravy())
         self.assertIn("charakteristiky discharge_rating_curve: souborů stanic z vymezení na serveru: 1; "
                       "beze změny: 1", self.zpravy())
-        # křivka má čas nového souboru, další kontrola ji tedy nestáhne znovu
         self.server.dotazy.clear()
         self.kolo(historie=True, ted=ted + timedelta(hours=1), recent_od=None)
         self.assertEqual(self.dotazy_charakteristik(), [CHARAKTERISTIKY, KRIVKY])
@@ -1042,11 +952,11 @@ class TestCharakteristiky(TestKola):
         self.assertEqual(self.kolo(), 1)
         self.assertIn("CHYBA: charakteristiky hydrological_characteristic: ", self.zpravy())
         self.assertTrue(self.existuje("raw", "characteristic", "discharge_rating_curve", f"RC_{BOHUMIN}.json"))
-        # bez nového katalogu, ale složka sady je prázdná: zkusí se hned v dalším kole
+        # prázdná složka sady se zkusí znovu i bez nového katalogu
         self.server.dotazy.clear()
         self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 0)
         self.assertIn(CHARAKTERISTIKY, self.dotazy_charakteristik())
-        self.assertNotIn(f"{KRIVKY}RC_{BOHUMIN}.json", self.dotazy_charakteristik())   # křivka už je aktuální
+        self.assertNotIn(f"{KRIVKY}RC_{BOHUMIN}.json", self.dotazy_charakteristik())
         self.assertEqual(self.dotaz("SELECT COUNT(*) FROM characteristic"), [(58,)])
 
     def test_vadna_krivka_nezastavi_ostatni(self):
@@ -1079,29 +989,21 @@ class TestCharakteristiky(TestKola):
         self.assertIn("historical hourly: souborů stanic z vymezení na serveru: 1; nový: 1", self.zpravy())
 
     def test_zkouska_hodinova_data_nestahuje(self):
-        # příkazová řádka tu kombinaci nepustí, kolo() ji ale musí zvládnout samo
         self.server.pridej(f"historical/data/hourly/H_{BOHUMIN}_HQ_2025.json", hodinovy_historicky(BOHUMIN, 2025),
                            cas=datetime(2026, 5, 21, 11, 30, 4, tzinfo=UTC))
         self.assertEqual(self.kolo(zkouska=True, hodinova=True, recent_od=None), 0)
         self.assertFalse(self.existuje("raw", "historical", "hourly"))
 
 
-# ---------------------------------------------------------------------------
-# 3b. Nové stanice v katalogu
-# ---------------------------------------------------------------------------
+# Nové stanice v katalogu
 
-# Polygon povodí 2-03 z vrstvy rozvodnic, jak ho vrací povodi.v_povodi (údaje jako u Bohumína ve VYMEZENI_CSV).
 OSTRAVICE = {"index_right": 2, "globalid": "b407fb25-6183-4035-b274-7e1b89d86244", "OBJECTID": 18, "chp_2": "2-03",
              "a_km2": 2087.2011718800004, "aa_km2": 485.8039856,
              "naz_pov": "Ostravice a Odra od Ostravice po Olši a Olše", "sub_basin": "horni-odra"}
 
 
 class TestNoveStanice(TestKola):
-    """
-    Kontrola nových stanic po novém katalogu (run.pridej_nove_stanice). Skutečnou vrstvu
-    rozvodnic a geopandas tu nahrazuje napodobená funkce povodi.v_povodi: stanice ze slovníku
-    self.v_povodi „leží v povodí“, ostatní ne. Samotnou geometrii zkouší test_povodi.py.
-    """
+    # Místo skutečné vrstvy a geopandas mockujeme povodi.v_povodi přes slovník self.v_povodi.
 
     def setUp(self):
         super().setUp()
@@ -1118,7 +1020,6 @@ class TestNoveStanice(TestKola):
                 if s["station_id"] in self.v_povodi and s["lat"] is not None}
 
     def novy_katalog(self, *radky, den=date(2026, 10, 10)):
-        """Na server přidá katalog a číselník ze dne den se stanicemi navíc. Vrátí čas kola, které je stáhne."""
         katalog = katalog_se_stanicemi(f"{den}T23:00:04Z")
         katalog["data"]["data"]["values"].extend(radky)
         cas = datetime(den.year, den.month, den.day, 23, 1, 9, tzinfo=UTC)
@@ -1136,7 +1037,7 @@ class TestNoveStanice(TestKola):
         return self.dotaz("SELECT chp_2 FROM station WHERE station_id = ?", objid)[0][0]
 
     def test_nova_stanice_v_povodi_se_prida_a_stahuje(self):
-        self.assertEqual(self.kolo(), 0)                           # databáze s katalogem z 9. 10.
+        self.assertEqual(self.kolo(), 0)
         self.server.pridej(f"now/data/{NOVA}.json", soubor_now(NOVA))
         self.server.pridej(f"recent/data/20261009_{NOVA}.json", soubor_recent(NOVA, "2026-10-09"))
         self.server.pridej(f"recent/data/20260105_{NOVA}.json", soubor_recent(NOVA, "2026-01-05"))
@@ -1144,7 +1045,6 @@ class TestNoveStanice(TestKola):
         ted = self.novy_katalog(umely_radek_katalogu(NOVA, "Nová stanice"))
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
 
-        # vymezení: původní obsah beze změny (i BOM a konce řádků \r\n), nová stanice na konci
         obsah = self.obsah_vymezeni()
         self.assertTrue(obsah.startswith(VYMEZENI_CSV.encode("utf-8")))
         self.assertTrue(obsah.endswith(b"\r\n"))
@@ -1154,7 +1054,6 @@ class TestNoveStanice(TestKola):
         self.assertEqual([radek[s] for s in ("objID", "STATION_NAME", "GEOGR1", "GEOGR2", "ISFORECAST", "index_right",
                                              "naz_pov", "DRYH")],
                          [NOVA, "Nová stanice", "50.0", "15.0", "0", "2", OSTRAVICE["naz_pov"], ""])
-        # databáze a stahování: now, okno recent i letošek před ním
         self.assertEqual(self.chp_2(NOVA), "2-03")
         self.assertTrue(self.existuje("raw", "now", f"{NOVA}.json"))
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{NOVA}.json"))
@@ -1163,10 +1062,8 @@ class TestNoveStanice(TestKola):
                       f"{OSTRAVICE['naz_pov']}) a ve vymezení nebyla: přidána do {self.vymezeni}", self.zpravy())
         self.assertIn("vymezení povodí: stanic: 3 (2-01: 1, 2-03: 2)", self.zpravy())
         self.assertIn("stanic ke stažení: 3", self.zpravy())
-        # 1. 1. až 6. 10. (okno je 7.–9. 10.): 279 dní, na serveru je jen 5. 1.
         self.assertIn(f"recent, nová stanice {NOVA}, 2026-01-01 až 2026-10-06: na serveru není: 278, nový: 1",
                       self.zpravy())
-        # Další kolo: stanice se stahuje dál, kontrola ani dostahování se neopakují.
         self.server.dotazy.clear()
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(ted=ted + timedelta(hours=1), recent_od=None), 0)
@@ -1188,12 +1085,11 @@ class TestNoveStanice(TestKola):
         self.assertEqual(self.server.pocet_dotazu(f"now/data/{NOVA}.json"), 0)
 
     def test_prvni_katalog_nehlasi_vsechny_stanice_jako_nove(self):
-        self.assertEqual(self.kolo(), 0)                           # do prázdné databáze
+        self.assertEqual(self.kolo(), 0)
         self.assertNotIn("nová stanice", self.zpravy())
         self.assertIn("ze stanic katalogu mimo vymezení (4) neleží v povodí Odry žádná", self.zpravy())
 
     def test_stanice_ktera_ve_vymezeni_chybela_se_prida(self):
-        # Šance je v katalogu od začátku (třeba jí ČHMÚ opravilo souřadnice): přidá se, jen ne jako „nová“.
         self.v_povodi[SANCE] = OSTRAVICE
         self.assertEqual(self.kolo(), 0)
         self.assertEqual(self.chp_2(SANCE), "2-03")
@@ -1201,7 +1097,6 @@ class TestNoveStanice(TestKola):
         self.assertIn(f"now/data/{SANCE}.json", [c for c, _ in self.server.dotazy])
 
     def test_radek_ktery_uz_ve_vymezeni_je_se_nezdvoji(self):
-        # Minule se soubor zapsal, ale databáze ne: tentokrát se jen zapíše databáze.
         self.kolo()
         radek = VYMEZENI_CSV.splitlines()[2].replace(BOHUMIN, SANCE)
         with open(self.vymezeni, "a", encoding="utf-8", newline="") as soubor:
@@ -1213,7 +1108,6 @@ class TestNoveStanice(TestKola):
         self.assertEqual(self.chp_2(SANCE), "2-03")
 
     def test_vymezeni_nejde_zapsat(self):
-        # Soubor vymezení drží jiný program (třeba Excel): nic se nepřidá, další katalog to zkusí znovu.
         self.kolo()
         self.v_povodi[NOVA] = OSTRAVICE
         ted = self.novy_katalog(umely_radek_katalogu(NOVA))
@@ -1230,7 +1124,7 @@ class TestNoveStanice(TestKola):
         self.assertIn(f"se nepodařilo přidat stanice v povodí Odry ({NOVA}): soubor drží jiný program", self.zpravy())
         self.assertEqual(self.obsah_vymezeni(), pred)
         self.assertIsNone(self.chp_2(NOVA))
-        self.assertIn("now: beze změny: 2", self.zpravy())           # data se stahovala dál
+        self.assertIn("now: beze změny: 2", self.zpravy())
         ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 11))
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
         self.assertEqual(self.chp_2(NOVA), "2-03")
@@ -1265,7 +1159,7 @@ class TestNoveStanice(TestKola):
         self.assertIn("UPOZORNĚNÍ: kontrola nových stanic se vynechala: vrstva rozvodnic", self.zpravy())
         self.assertIn(f"UPOZORNĚNÍ: katalog: nová stanice {NOVA} Umělá stanice (Umělý tok); jestli leží v povodí "
                       "Odry, teď nejde ověřit", self.zpravy())
-        self.assertEqual(self.kontrola.call_count, 1)              # jen v prvním kole
+        self.assertEqual(self.kontrola.call_count, 1)
 
     def test_bez_geopandas_jen_upozorneni(self):
         self.kontrola.side_effect = ModuleNotFoundError("No module named 'geopandas'")
@@ -1277,7 +1171,7 @@ class TestNoveStanice(TestKola):
         self.kontrola.side_effect = ValueError("vrstva nemá sloupec chp_2")
         self.assertEqual(self.kolo(), 1)
         self.assertIn("CHYBA: kontrola nových stanic se nepovedla", self.zpravy())
-        self.assertIn("ValueError: vrstva nemá sloupec chp_2", self.zpravy())      # i s výpisem, kde nastala
+        self.assertIn("ValueError: vrstva nemá sloupec chp_2", self.zpravy())
         self.assertTrue(self.existuje("raw", "recent", "2026-10", f"20261009_{BOHUMIN}.json"))
 
     def test_chyba_v_programu_pri_pridavani_kolo_nezastavi(self):
@@ -1300,8 +1194,8 @@ class TestNoveStanice(TestKola):
         self.kolo()
         self.v_povodi[NOVA] = OSTRAVICE
         for cesta in [c for c in self.server.soubory if c.startswith("recent/data/")]:
-            self.server.odeber(cesta)                              # recent nevydává nic
-        ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 13))   # dny 10.–12. 10. nejsou
+            self.server.odeber(cesta)
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA), den=date(2026, 10, 13))
         self.assertEqual(self.kolo(ted=ted, recent_od=None), 1)
         self.assertIn("krok recent se v tomhle kole vynechá", self.zpravy())
         self.assertIn(f"recent: letošní data nových stanic ({NOVA}) se nedostahovala; dostahujte je: "
@@ -1309,7 +1203,6 @@ class TestNoveStanice(TestKola):
         self.assertNotIn(f"recent/data/20260101_{NOVA}.json", self.dotazy_recent())
 
     def test_prerusene_dostahovani(self):
-        # Pojistka ukončí kolo při dostahování letoška: v logu je, odkud pokračovat.
         self.kolo()
         self.v_povodi[NOVA] = OSTRAVICE
         for den in ("20260101", "20260102"):
@@ -1321,12 +1214,10 @@ class TestNoveStanice(TestKola):
         self.assertIn(f"dostahování nové stanice {NOVA} se přerušilo u dne 2026-01-02; zbytek dostahujte: "
                       "python -m backend.pipeline.run --od 2026-01-02", self.zpravy())
         self.assertEqual(sorted(self.k_doplneni()), [f"20260101_{NOVA}.json", f"20260102_{NOVA}.json"])
-        self.assertEqual(self.chp_2(NOVA), "2-03")                 # stanice ve vymezení zůstala
+        self.assertEqual(self.chp_2(NOVA), "2-03")
 
 
-# ---------------------------------------------------------------------------
-# 4. Příkazová řádka a spouštěč pro Plánovač úloh
-# ---------------------------------------------------------------------------
+# Příkazová řádka a spouštěč pro Plánovač úloh
 
 class TestPrikazovaRadka(TestKola):
 
@@ -1334,12 +1225,12 @@ class TestPrikazovaRadka(TestKola):
         koren = os.path.join(os.path.dirname(self.koren), "data-zkouska")
         with mock.patch.object(run, "SLOZKA_ZKOUSKY", koren), \
                 mock.patch.object(run, "datetime", wraps=datetime) as hodiny:
-            hodiny.now.return_value = TED                       # „teď“ i pro kolo spuštěné přes main
+            hodiny.now.return_value = TED
             vypis = io.StringIO()
             with redirect_stdout(vypis):
                 kod = run.main(["--zkouska"])
         self.assertEqual(kod, 0)
-        self.assertIn("předpovědi (tabulka forecast)", vypis.getvalue())   # na konci přehled databáze
+        self.assertIn("předpovědi (tabulka forecast)", vypis.getvalue())
         self.assertTrue(os.path.exists(os.path.join(koren, "hydro.sqlite")))
         self.assertTrue(os.listdir(os.path.join(koren, "logs")))
 
@@ -1351,7 +1242,6 @@ class TestPrikazovaRadka(TestKola):
         self.assertIn("RRRR-MM-DD", chyby.getvalue())
 
     def test_od_mimo_recent(self):
-        # Sekce recent má jen letošní rok a nejvýš včerejšek (TED je 10. 10.).
         for od in ("2025-12-31", "2026-10-10"):
             with mock.patch.object(run, "datetime", wraps=datetime) as hodiny, redirect_stdout(io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()) as chyby:
@@ -1388,7 +1278,7 @@ class TestPrikazovaRadka(TestKola):
                 mock.patch.object(run, "datetime", wraps=datetime) as hodiny, redirect_stdout(io.StringIO()):
             hodiny.now.return_value = TED
             self.assertEqual(run.main(["--od", "2026-10-07"]), 0)
-        self.assertIn(f"recent/data/20261007_{BUDISOV}.json", self.dotazy_recent())   # od 7. 10.
+        self.assertIn(f"recent/data/20261007_{BUDISOV}.json", self.dotazy_recent())
         self.assertNotIn(f"recent/data/20261006_{BUDISOV}.json", self.dotazy_recent())
         self.assertEqual(self.stav(), "2026-10-09")
 
@@ -1402,19 +1292,19 @@ class TestPrikazovaRadka(TestKola):
         with open(os.path.join(self.koren, "logs", logy[0]), encoding="utf-8") as soubor:
             obsah = soubor.read()
         self.assertIn("neočekávaná chyba", obsah)
-        self.assertIn("RuntimeError: chyba v programu", obsah)            # i s výpisem, kde nastala
+        self.assertIn("RuntimeError: chyba v programu", obsah)
 
     def test_spoustec_se_presune_do_projektu(self):
         projekt = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with mock.patch("os.chdir") as presun, mock.patch("runpy.run_module") as spust:
-            runpy.run_path(os.path.join(projekt, "stahovani.pyw"))       # provede kód spouštěče
+            runpy.run_path(os.path.join(projekt, "stahovani.pyw"))
         presun.assert_called_once_with(projekt)
         spust.assert_called_once_with("backend.pipeline.run", run_name="__main__", alter_sys=True)
 
     def test_spoustec_bez_terminalu_zapise_chybu(self):
-        # pythonw nemá chybový výstup; chyba před otevřením logu musí skončit v souboru.
+        # pod pythonw (sys.stderr is None) musí chyba před otevřením logu spadnout do souboru
         projekt = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        kopie = os.path.join(os.path.dirname(self.koren), "stahovani.pyw")     # spouštěč v dočasné složce
+        kopie = os.path.join(os.path.dirname(self.koren), "stahovani.pyw")
         with open(os.path.join(projekt, "stahovani.pyw"), encoding="utf-8") as zdroj, \
                 open(kopie, "w", encoding="utf-8") as cil:
             cil.write(zdroj.read())
@@ -1434,13 +1324,12 @@ class TestPrikazovaRadka(TestKola):
             vystup.soubor.close()
         with open(os.path.join(self.koren, "logs", "spoustec-chyby.log"), encoding="utf-8") as soubor:
             obsah = soubor.read()
-        self.assertTrue(obsah.startswith("--- "))                        # nahoře čas
+        self.assertTrue(obsah.startswith("--- "))
         self.assertIn("No module named 'backend'", obsah)
 
     def test_spoustec_pro_planovac(self):
-        # Spouštěč se má sám přesunout do složky projektu, ať ho spustí odkudkoli.
         projekt = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        prostredi = dict(os.environ, PYTHONIOENCODING="utf-8")    # výpis v UTF-8 i na Windows
+        prostredi = dict(os.environ, PYTHONIOENCODING="utf-8")
         vysledek = subprocess.run([sys.executable, os.path.join(projekt, "stahovani.pyw"), "--help"],
                                   cwd=tempfile.gettempdir(), capture_output=True, text=True, encoding="utf-8",
                                   env=prostredi)

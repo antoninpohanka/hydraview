@@ -1,13 +1,6 @@
-/* Součástky, které v balíčku Googlu (vendor/material) nejsou nebo tam používají vlastnosti
- * CSS, které Firefox zatím neumí (dotazy na styl kontejneru, if(), ukotvení nabídek).
- * Rozměry a barvy podle specifikace M3 (m3.material.io), tokeny z tokens.css.
- */
+/* Vlastní UI komponenty (čipy, skupiny tlačítek, karty, tabulky, snackbar, dialog) v duchu Material 3. */
 
-/* --- Základ ------------------------------------------------------------- */
-
-/* Vrstva „zaklad“ je ohlášená v index.html jako první, má tedy nejnižší přednost: tlačítka
-   Googlu (vrstvy md.comp…) si barvu a písmo nastaví sama a tohle je nepřebije. Bez vrstvy
-   by color: inherit vyhrálo nad jejich pravidly a text tlačítek by měl špatnou barvu. */
+/* Základ (nižší priorita vrstvy, aby nepřebil styly Material tlačítek) */
 @layer zaklad {
 
   *,
@@ -47,7 +40,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overflow: hidden;
-  /* posouvají se panely, ne celá stránka */
 }
 
 .ikona {
@@ -66,7 +58,6 @@ body {
 }
 
 .pro-ctecku {
-  /* text jen pro čtečky obrazovky */
   position: absolute;
   width: 1px;
   height: 1px;
@@ -75,7 +66,6 @@ body {
   white-space: nowrap;
 }
 
-/* Tlačítka Googlu (.btn, .icon-btn) potřebují pro tvar velikost; tady jen ikony uvnitř. */
 .btn .ikona,
 .icon-btn .ikona {
   --velikost-ikony: var(--icon-size, 20px);
@@ -91,7 +81,7 @@ body {
   text-decoration: none;
 }
 
-/* --- Čip (filtr) ---------------------------------------------------------- */
+/* Čipy */
 
 .cip {
   display: inline-flex;
@@ -148,7 +138,7 @@ body {
   gap: 8px;
 }
 
-/* --- Propojená skupina tlačítek (M3 Expressive, „connected button group“) ---- */
+/* Skupina propojených tlačítek */
 
 .skupina {
   display: flex;
@@ -194,7 +184,6 @@ body {
 
 .skupina>button[aria-pressed="true"] {
   border-radius: 20px;
-  /* vybrané tlačítko se zakulatí celé */
   background: var(--md-sys-color-secondary);
   color: var(--md-sys-color-on-secondary);
 }
@@ -224,7 +213,7 @@ body {
   border-radius: 16px;
 }
 
-/* --- Vyhledávání -------------------------------------------------------- */
+/* Vyhledávací pole */
 
 .hledani {
   position: relative;
@@ -262,7 +251,7 @@ body {
   display: none;
 }
 
-/* --- Karty -------------------------------------------------------------- */
+/* Karty */
 
 .karta {
   display: flex;
@@ -305,7 +294,6 @@ body {
   margin: 0;
 }
 
-/* Rozbalovací karta: obsah se načte až po rozbalení (přesnost předpovědí je pomalejší dotaz). */
 .karta details>summary {
   list-style: none;
   display: flex;
@@ -345,7 +333,7 @@ body {
   padding-top: 12px;
 }
 
-/* --- Stav stanice: tečka, značka, čip -------------------------------------- */
+/* Stavové indikátory */
 
 .stav-tecka {
   display: inline-block;
@@ -379,7 +367,7 @@ body {
   height: 16px;
 }
 
-/* --- Tabulka hodnot ------------------------------------------------------- */
+/* Tabulka */
 
 .tabulka {
   width: 100%;
@@ -412,7 +400,7 @@ body {
   background: hsl(from var(--md-sys-color-primary) h s l / 10%);
 }
 
-/* --- Indikátor načítání (M3 Expressive: tvar, který se mění) ------------------ */
+/* Načítání a skeletony */
 
 .nacitani {
   display: grid;
@@ -466,7 +454,6 @@ body {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* Lineární průběh nahoře v liště při obnově dat */
 .prubeh {
   position: absolute;
   inset: auto 0 0 0;
@@ -500,7 +487,6 @@ body {
   }
 }
 
-/* Zástupné obdélníky, než přijdou data */
 .kostra {
   border-radius: var(--md-sys-shape-corner-md);
   background: linear-gradient(90deg, var(--md-sys-color-surface-container-high) 0%,
@@ -519,7 +505,7 @@ body {
   }
 }
 
-/* --- Snackbar ------------------------------------------------------------- */
+/* Snackbar */
 
 .snackbar {
   position: fixed;
@@ -541,7 +527,7 @@ body {
   transition: transform 400ms var(--pohyb-pruzina-mekka), opacity 150ms linear;
 }
 
-/* schovaný nesmí chytat kliknutí: na telefonu leží nad plovoucí lištou */
+/* schovaný nesmí blokovat kliknutí na mobilní navigaci pod ním */
 .snackbar:not(.zobrazeny) {
   pointer-events: none;
 }
@@ -561,7 +547,7 @@ body {
   --label-text-color: var(--md-sys-color-inverse-primary);
 }
 
-/* --- Dialog ---------------------------------------------------------------- */
+/* Dialog */
 
 dialog.dialog {
   width: min(640px, calc(100vw - 32px));

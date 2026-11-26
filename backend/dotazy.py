@@ -1,6 +1,5 @@
-# Čtení z databáze pro webové API: stanice s aktuálním stavem, detail stanice,
-# časové řady a předpovědi. Jen čte. Na FastAPI nezávisí (HTTP řeší api.py),
-# takže jde použít i z testů.
+# Čtecí dotazy nad databází pro API (stanice, časové řady, předpovědi).
+# Nezávisí na FastAPI, takže se dá volat i přímo z testů nebo skriptů.
 
 import math
 import os
@@ -12,7 +11,6 @@ from pathlib import Path
 
 from backend import db
 
-# Povodí II. řádu zájmového území (vymezení povodí, vymez_povodi.py).
 POVODI = {
     "2-01": "Odra po Opavu",
     "2-02": "Opava a Odra od Opavy po Ostravici",
@@ -20,14 +18,12 @@ POVODI = {
     "2-04": "Lužická Nisa a povodí polských přítoků Odry v ČR",
 }
 
-# Web se ptá na veličinu, ne na kód ukazatele ČHMÚ. Ukazatel vybere server.
 VELICINY = {"H": "Vodní stav", "Q": "Průtok", "T": "Teplota vody"}
-PROVOZNI = {"H": "H", "Q": "Q", "T": "TH"}       # veličina -> ukazatel z now a recent (10 min)
+PROVOZNI = {"H": "H", "Q": "Q", "T": "TH"}       # 10min provozní ukazatele
 
-KROKY = ("puvodni", "hodina", "den", "mesic")     # od nejjemnějšího
+KROKY = ("puvodni", "hodina", "den", "mesic")
 
-# Řady měření, ze kterých se skládá graf: ukazatel -> (veličina, vlastní krok, ověřeno).
-# Data z now a recent nejsou validovaná, data z historical ano (dokumentace ČHMÚ).
+# kód ČHMÚ -> (veličina, krok, ověřeno); historical je validované, now/recent ne
 RADY = {
     "H": ("H", "puvodni", False),
     "HH": ("H", "hodina", True),
@@ -41,8 +37,7 @@ RADY = {
     "TM": ("T", "mesic", True),
 }
 
-# Klíč období pro GROUP BY. Časy jsou v UTC a mají vždy tvar 2026-10-18T15:10:00Z,
-# začátek hodiny, dne nebo měsíce je tedy začátek textu.
+# časy jsou v ISO UTC, takže začátek období pro GROUP BY stačí uříznout přes substr
 KLIC_OBDOBI = {
     "hodina": "substr(ts, 1, 13) || ':00:00Z'",
     "den": "substr(ts, 1, 10) || 'T00:00:00Z'",
@@ -50,25 +45,20 @@ KLIC_OBDOBI = {
 }
 DELKA_KLICE = {"hodina": 13, "den": 10, "mesic": 7}
 
-# Výchozí délka okna podle kroku nejnovější řady: týden jako graf na HPPS, u stanic,
-# které mají jen průměry (třeba teplota jen z historical), delší.
 VYCHOZI_OKNA = {
     "puvodni": timedelta(days=7),
     "hodina": timedelta(days=30),
     "den": timedelta(days=365),
     "mesic": timedelta(days=3653),
 }
-MAX_BODU = 10_000                         # víc bodů graf nevyužije, jen by se stránka sekala
-STARI_DAT = timedelta(hours=6)            # o tolik starší měření než nejnovější v území = stanice nehlásí
-TENDENCE_ZA = timedelta(hours=3)          # tendence je změna za 3 hodiny (HPPS)
-TENDENCE_ROZPTYL = timedelta(minutes=30)  # hodnota „před 3 hodinami“ smí být o tolik starší (výpadek)
+MAX_BODU = 10_000
+STARI_DAT = timedelta(hours=6)            # po 6 h bez měření se stanice bere jako bez aktuálních dat
+TENDENCE_ZA = timedelta(hours=3)
+TENDENCE_ROZPTYL = timedelta(minutes=30)  # tolerance při hledání hodnoty před 3 hodinami
 
 FORMAT_CASU = "%Y-%m-%dT%H:%M:%SZ"
 
-# Čas v adrese dotazu: datum, nebo datum a čas (sekundy a jejich zlomky smí chybět),
-# případně Z nebo posun. Mezera místo + u posunu: znak + v adrese znamená mezeru,
-# takže z ...T15:10+02:00 dorazí ...T15:10 02:00. Pevný tvar: Python 3.10 a 3.13
-# by jinak přijímaly různé zápisy.
+# povolujeme i mezeru místo "+" u posunu (v URL se neenkódované + dekóduje jako mezera)
 TVAR_CASU = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)([Zz]|[+\- ]\d{2}:\d{2})?)?")
 
 STAVY = {
@@ -97,26 +87,20 @@ SLOUPCE_STANICE = """
 
 
 class DatabazeNedostupna(Exception):
-    pass                                       # soubor chybí nebo má jinou stavbu; API odpoví 503
+    pass
 
 
 class ChybaParametru(ValueError):
-    pass                                       # nesmyslný dotaz (čas, rozsah, moc bodů); API odpoví 422
+    pass
 
 
-# ---------------------------------------------------------------------------
-# Připojení a časy
-# ---------------------------------------------------------------------------
+# Připojení a parsování časů
 
 def otevri_pro_cteni(cesta: str) -> sqlite3.Connection:
     if not os.path.isfile(cesta):
         raise DatabazeNedostupna(f"databáze {cesta} neexistuje (vytvoří ji stahování: python -m backend.pipeline.run)")
 
-    # mode=ro: API databázi nezmění ani omylem. isolation_level=None: transakci řídí jen
-    # BEGIN níž, Python sám žádnou nezačíná. check_same_thread: FastAPI smí spojení otevřít
-    # v jiném vlákně, než ve kterém ho použije; slouží ale vždy jen jednomu požadavku.
-    # absolute(), ne resolve(): to by na Windows z namapovaného disku udělalo síťovou cestu,
-    # kterou SQLite v adrese file: nepřijme.
+    # absolute() místo resolve(), které na Windows z namapovaného disku udělá síťovou cestu
     uri = Path(cesta).absolute().as_uri() + "?mode=ro"
     try:
         spojeni = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None, check_same_thread=False)
@@ -125,17 +109,15 @@ def otevri_pro_cteni(cesta: str) -> sqlite3.Connection:
     try:
         verze = spojeni.execute("PRAGMA user_version").fetchone()[0]
         if verze in db.PREVODITELNE:
-            # API jen čte, převést databázi samo nesmí
             raise DatabazeNedostupna(f"databáze {cesta} má stavbu verze {verze}, program čeká "
                                      f"{db.VERZE_STAVBY}. Převede ji příští kolo stahování, nebo hned "
                                      "příkaz python -m backend.db")
         if verze != db.VERZE_STAVBY:
             raise DatabazeNedostupna(f"databáze {cesta} má stavbu verze {verze}, program čeká "
                                      f"{db.VERZE_STAVBY} (prázdný nebo starý soubor)")
-        # Jedna čtecí transakce na požadavek: všechny jeho dotazy vidí databázi ve stejném
-        # stavu, i když stahování mezitím zapíše nová data (díky WAL na sebe nečekají).
+        # jedna čtecí transakce na request, ať všechny dotazy vidí stejný stav DB
         spojeni.execute("BEGIN")
-    except sqlite3.DatabaseError as chyba:     # třeba „file is not a database“
+    except sqlite3.DatabaseError as chyba:
         spojeni.close()
         raise DatabazeNedostupna(f"databáze {cesta} nejde číst: {chyba}") from None
     except Exception:
@@ -149,13 +131,9 @@ def na_text(cas: datetime) -> str:
 
 
 def z_textu(text: str) -> datetime:
-    # časy z databáze mají vždy tvar 2026-10-18T15:10:00Z; fromisoformat je rychlejší než strptime
     return datetime.fromisoformat(text[:-1]).replace(tzinfo=timezone.utc)
 
 
-# Čas z adresy dotazu: 2026-10-18, 2026-10-18T15:10, 2026-10-18T15:10:00Z nebo s posunem
-# (+02:00). Bez posunu je to UTC. Samotné datum je začátek dne, s konec_dne=True jeho konec.
-# Zlomky sekundy (Date.toISOString() v prohlížeči) se zahodí.
 def precti_cas(text: str, parametr: str, konec_dne: bool = False) -> datetime:
     shoda = TVAR_CASU.fullmatch(text.strip())
     try:
@@ -169,10 +147,10 @@ def precti_cas(text: str, parametr: str, konec_dne: bool = False) -> datetime:
                 cas += timedelta(days=1, seconds=-1)
         else:
             if posun in (None, "Z", "z"):
-                posun = "+00:00"                       # bez posunu UTC; Python 3.10 písmeno Z nezná
+                posun = "+00:00"     # kvůli kompatibilitě s Pythonem 3.10
             elif posun[0] == " ":
                 posun = "+" + posun[1:]
-            hodiny = hodiny.split(".")[0]             # zlomky sekundy pryč
+            hodiny = hodiny.split(".")[0]
             cas = datetime.fromisoformat(f"{datum}T{hodiny}{posun}").astimezone(timezone.utc)
     except (ValueError, OverflowError):
         raise ChybaParametru(f"{parametr}: '{text}' není datum ani čas "
@@ -182,14 +160,10 @@ def precti_cas(text: str, parametr: str, konec_dne: bool = False) -> datetime:
     return cas
 
 
-# ---------------------------------------------------------------------------
-# Stav stanice
-# ---------------------------------------------------------------------------
+# Stav stanice a tendence
 
-# Stupeň povodňové aktivity podle veličiny ze SPA_TYP: stupeň je dosažený, když
-# hodnota dosáhne limitu. Extrémní povodeň je část 3. SPA od úrovně Q50 (HPPS),
-# proto musí být splněno obojí. Sucho: průtok pod Q355 (vysvětlivky ČHMÚ); bez průtoku
-# vodní stav nejvýš DRYH, nejvyšší stav, při kterém je průtok pod Q355.
+# Pravidla podle ČHMÚ: SPA od dosažení limitu, extrémní povodeň = 3. SPA + Q50,
+# sucho u Q ostře pod limitem, u H <= DRYH.
 def urci_stav(spa_typ, limity: dict, h, q) -> str:
     if h is None and q is None:
         return "bez_dat"
@@ -199,7 +173,6 @@ def urci_stav(spa_typ, limity: dict, h, q) -> str:
     ma_spa = any(limit is not None for limit in stupne)
 
     if ma_spa and hodnota is not None:
-        # nejvyšší dosažený stupeň; limity nemusí být seřazené
         stupen = max((i for i, limit in enumerate(stupne, start=1)
                       if limit is not None and hodnota >= limit), default=0)
         if stupen == 3 and lim.get("q50") is not None and hodnota >= lim["q50"]:
@@ -216,13 +189,13 @@ def urci_stav(spa_typ, limity: dict, h, q) -> str:
         return "sucho"
 
     if not ma_spa:
-        return "bez_limitu"          # povodňový stupeň nejde určit
+        return "bez_limitu"
     if hodnota is None:
-        return "bez_dat"             # chybí veličina, podle které se SPA vyhlašují
+        return "bez_dat"
     return "normalni"
 
 
-# Kategorie a meze podle legendy HPPS: změna vodního stavu za 3 hodiny v cm.
+# meze změny vodního stavu za 3 hodiny v cm (podle legendy HPPS)
 def urci_tendenci(zmena):
     if zmena is None:
         return None
@@ -242,12 +215,11 @@ def _posledni(spojeni, stanice_id: str, ukazatel: str):
         SELECT ts, value FROM observation
         WHERE station_id = ? AND tscon_id = ? AND value IS NOT NULL
         ORDER BY ts DESC LIMIT 1
-    """, (stanice_id, ukazatel)).fetchone()           # (čas, hodnota), nebo None
+    """, (stanice_id, ukazatel)).fetchone()
 
 
-# Nejnovější vodní stav nebo průtok v území. K němu se měří, jestli stanice hlásí, ne k času
-# serveru: když stojí stahování, nezešednou všechny stanice naráz. Stáří dat celé
-# platformy ukazuje /api/info.
+# Stáří dat porovnáváme vůči nejnovějšímu měření v území (ne vůči aktuálnímu času),
+# takže při výpadku stahování nezešednou všechny stanice najednou.
 def nejnovejsi_mereni(spojeni) -> str | None:
     return spojeni.execute("""
         SELECT MAX(cas) FROM (
@@ -264,11 +236,9 @@ def nejnovejsi_mereni(spojeni) -> str | None:
     """).fetchone()[0]
 
 
-# Aktuální stav stanice a poslední hodnoty veličin (i ty starší, ty ukáže detail stanice).
 def _aktualni(spojeni, stanice: dict, limity: dict, nejnovejsi) -> tuple[dict, dict]:
     hranice = na_text(z_textu(nejnovejsi) - STARI_DAT) if nejnovejsi else None
     posledni = {velicina: _posledni(spojeni, stanice["id"], kod) for velicina, kod in PROVOZNI.items()}
-    # starší hodnota než hranice se za aktuální nepovažuje
     hodnoty = {velicina: (p[1] if p and hranice and p[0] >= hranice else None)
                for velicina, p in posledni.items()}
     casy = [posledni[v][0] for v in hodnoty if hodnoty[v] is not None]
@@ -282,7 +252,7 @@ def _aktualni(spojeni, stanice: dict, limity: dict, nejnovejsi) -> tuple[dict, d
             ORDER BY ts DESC LIMIT 1
         """, (stanice["id"], na_text(pred), na_text(pred - TENDENCE_ROZPTYL))).fetchone()
         if drive is not None:
-            zmena = round(hodnoty["H"] - drive[0], 3)    # bez toho by 145,2 − 130,2 dalo 14,999999…
+            zmena = round(hodnoty["H"] - drive[0], 3)
 
     stav = urci_stav(stanice["spa_podle"], limity, hodnoty["H"], hodnoty["Q"])
     aktualni = {
@@ -298,9 +268,7 @@ def _aktualni(spojeni, stanice: dict, limity: dict, nejnovejsi) -> tuple[dict, d
     return aktualni, posledni
 
 
-# ---------------------------------------------------------------------------
-# Stanice
-# ---------------------------------------------------------------------------
+# Stanice a jejich detaily
 
 def _stanice(radek) -> dict:
     (station_id, dbc, name, stream, lat, lon, spa_typ, area_km2, hlgp4, chp_2,
@@ -325,7 +293,6 @@ def _jednotky(spojeni) -> dict:
     return dict(spojeni.execute("SELECT tscon_id, unit FROM indicator").fetchall())
 
 
-# {stanice: {"H": {...}, "Q": {...}}}. Bez stanice_id pro všechny stanice území.
 def _limity(spojeni, stanice_id: str | None = None) -> dict:
     jednotky = _jednotky(spojeni)
     vysledek = {}
@@ -341,7 +308,7 @@ def _limity(spojeni, stanice_id: str | None = None) -> dict:
             "spa1": spa1,
             "spa2": spa2,
             "spa3": spa3,
-            "q50": q50,                 # úroveň padesátiletého průtoku, není to 4. stupeň
+            "q50": q50,
             "katalog": source_created,
         }
     return vysledek
@@ -363,7 +330,6 @@ def seznam_stanic(spojeni, povodi: str | None = None) -> list[dict]:
     return stanice
 
 
-# Stanici jde zadat identifikátorem WIGOS (0-203-1-294000) i číslem ČHMÚ (294000).
 def najdi_stanici(spojeni, oznaceni: str) -> dict | None:
     radek = spojeni.execute(f"""
         SELECT {SLOUPCE_STANICE} FROM station s
@@ -401,7 +367,7 @@ def detail_stanice(spojeni, oznaceni: str) -> dict | None:
     for velicina in ("H", "Q"):
         s["predpovedi"][velicina] = spojeni.execute("""
             SELECT MAX(origin_ts) FROM forecast WHERE station_id = ? AND tscon_id = ?
-        """, (s["id"], velicina + "_F")).fetchone()[0]      # počátek posledního běhu, nebo None
+        """, (s["id"], velicina + "_F")).fetchone()[0]
 
     s["charakteristiky"] = charakteristiky(spojeni, s["id"])
     krivka = merna_krivka(spojeni, s["id"])
@@ -413,7 +379,6 @@ def detail_stanice(spojeni, oznaceni: str) -> dict | None:
     return s
 
 
-# Všechny řady měření stanice (i ty, které graf nepoužívá: HC, QK, PD …).
 def _rady(spojeni, stanice_id: str) -> list[dict]:
     rady = []
     for kod, nazev, jednotka in spojeni.execute(
@@ -435,8 +400,6 @@ def _rady(spojeni, stanice_id: str) -> list[dict]:
     return rady
 
 
-# Dlouhodobé charakteristiky ČHMÚ ve tvaru pro web; None, když je stanice nemá.
-# Průtoky v m3/s, srážka v mm.
 def charakteristiky(spojeni, stanice_id: str) -> dict | None:
     hodnoty, obdobi = {}, {}
     for typ, param, hodnota, per in spojeni.execute("""
@@ -449,8 +412,8 @@ def charakteristiky(spojeni, stanice_id: str) -> dict | None:
         return None
     mesice = sorted(set().union(*(hodnoty.get(typ, {}) for typ in ("QM_AVG", "QM_MIN", "QM_MAX"))))
     return {
-        "prumerny_prutok": hodnoty.get("QA", {}).get(0),     # Qa
-        "prumerna_srazka": hodnoty.get("PA", {}).get(0),     # Pa, srážka na povodí za rok
+        "prumerny_prutok": hodnoty.get("QA", {}).get(0),
+        "prumerna_srazka": hodnoty.get("PA", {}).get(0),
         "obdobi": obdobi.get("QM") or obdobi.get("QA"),
         "m_denni": [{"m": m, "q": q} for m, q in sorted(hodnoty.get("QM", {}).items())],
         "mesicni": [{"mesic": mesic,
@@ -479,13 +442,9 @@ def merna_krivka(spojeni, stanice_id: str) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Časová řada
-# ---------------------------------------------------------------------------
+# Časové řady a agregace
 
-# Odkud brát veličinu v daném kroku: řady s krokem nejvýš tak dlouhým. Přednost mají
-# ověřené (historical) a z nich ty s krokem nejbližším požadovanému; provozní data
-# doplní jen období, pro která ověřená nejsou.
+# Přednost mají ověřené řady s krokem co nejbližším požadovanému, provozní data jen doplňují zbytek.
 def _zdroje(velicina: str, krok: str) -> list[tuple]:
     poradi = KROKY.index(krok)
     zdroje = [(kod, krok_rady, overeno) for kod, (v, krok_rady, overeno) in RADY.items()
@@ -508,11 +467,10 @@ def _dalsi_obdobi(zacatek: datetime, krok: str) -> datetime:
         return zacatek + timedelta(hours=1)
     if krok == "den":
         return zacatek + timedelta(days=1)
-    return (zacatek.replace(day=28) + timedelta(days=4)).replace(day=1)   # 1. den dalšího měsíce
+    return (zacatek.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-# Okno [začátek, konec) roztáhne na celá období, ať krajní body nejsou průměrem
-# jen z části hodiny, dne nebo měsíce.
+# roztáhne okno na celá období, aby krajní body nebyly průměrem jen z části hodiny/dne/měsíce
 def _zarovnej(zacatek: datetime, konec: datetime, krok: str) -> tuple:
     if krok == "puvodni":
         return zacatek, konec
@@ -522,9 +480,8 @@ def _zarovnej(zacatek: datetime, konec: datetime, krok: str) -> tuple:
     return _zacatek_obdobi(zacatek, krok), konec
 
 
-# Krok podle délky okna, aby bodů nebylo víc, než graf využije (nejvýš asi 2 200).
-# Když ale hrubší krok začíná v okně o celé své období dřív, má přednost: okno přes Nový rok
-# by jinak ukázalo jen letošní provozní data, ne loňská historická (ta jsou jen po dnech).
+# Automatický krok podle délky okna; pokud hrubší řada sahá dřív (např. přechod přes Nový rok
+# do historických denních dat), zvolí se hrubší.
 def _zvol_krok(spojeni, stanice_id: str, velicina: str, zacatek: datetime, konec: datetime) -> str:
     delka = konec - zacatek
     if delka <= timedelta(days=10):
@@ -536,7 +493,7 @@ def _zvol_krok(spojeni, stanice_id: str, velicina: str, zacatek: datetime, konec
     else:
         zakladni = 3
 
-    prvni = {}                                     # ukazatel -> první čas v okně
+    prvni = {}
     for kod, (v, _, _) in RADY.items():
         if v == velicina:
             prvni[kod] = spojeni.execute("""
@@ -565,7 +522,6 @@ def _zvol_krok(spojeni, stanice_id: str, velicina: str, zacatek: datetime, konec
 
 
 def _zaokrouhli(cislo):
-    # průměr vychází na mnoho desetinných míst (145.33333333333334); 6 platných číslic stačí
     return None if cislo is None else float(f"{cislo:.6g}")
 
 
@@ -583,10 +539,10 @@ def _nacti_body(spojeni, stanice_id, velicina, krok, zacatek, konec, max_bodu) -
                 for ts, hodnota in radky]
         return body, Counter({kod: len(body)} if body else {})
 
-    body = {}                                      # klíč období -> bod
-    puvod = {}                                     # klíč období -> ukazatel, ze kterého bod je
+    body = {}
+    puvod = {}
     for kod, krok_rady, overeno in _zdroje(velicina, krok):
-        prepocet = krok_rady != krok               # průměr z jemnější řady (min a max dávají smysl)
+        prepocet = krok_rady != krok               # min/max má smysl jen u přepočítaných průměrů
         for obdobi, prumer, nejmensi, nejvetsi in spojeni.execute(f"""
                 SELECT {KLIC_OBDOBI[krok]} AS obdobi, AVG(value), MIN(value), MAX(value)
                 FROM observation
@@ -595,7 +551,7 @@ def _nacti_body(spojeni, stanice_id, velicina, krok, zacatek, konec, max_bodu) -
                 """, (stanice_id, kod, od_text, do_text)):
             dosavadni = body.get(obdobi)
             if dosavadni is not None and (dosavadni["hodnota"] is not None or prumer is None):
-                continue                           # období už má hodnotu z řady s větší předností
+                continue                           # přednostní řada už toto období vyplnila
             body[obdobi] = {
                 "cas": obdobi,
                 "hodnota": _zaokrouhli(prumer) if prepocet else prumer,
@@ -620,8 +576,7 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     if od_cas and do_cas and od_cas > do_cas:
         raise ChybaParametru("od musí být dřív než do")
 
-    # Poslední hodnota veličiny v kterékoli řadě (po řadách: MAX jedné řady je jeden skok
-    # v indexu). Podle kroku té řady se určí výchozí délka okna.
+    # hledáme po řadách (přes PK index je to rychlé)
     posledni, krok_posledni = None, "puvodni"
     for kod, (v, krok_rady, _) in RADY.items():
         if v == velicina:
@@ -631,7 +586,6 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
                 posledni, krok_posledni = cas, krok_rady
     okno = VYCHOZI_OKNA[krok_posledni]
 
-    # okno [začátek, konec): bez „do“ až po poslední hodnotu, bez „od“ výchozí délka
     zacatek = konec = None
     if do_cas is not None:
         konec = do_cas + timedelta(seconds=1)
@@ -639,7 +593,7 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     elif posledni is not None:
         konec = z_textu(posledni) + timedelta(seconds=1)
         zacatek = od_cas if od_cas is not None else z_textu(posledni) - okno
-        konec = max(konec, zacatek)                # „od“ až po posledních datech: prázdné okno
+        konec = max(konec, zacatek)
 
     nazvy = dict(spojeni.execute("SELECT tscon_id, name FROM indicator").fetchall())
     vysledek = {
@@ -653,7 +607,7 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
         "body": [],
         "zdroje": [],
     }
-    if zacatek is None or konec is None:           # veličinu stanice nemá a okno není zadané
+    if zacatek is None or konec is None:
         vysledek["krok"] = "puvodni" if krok == "auto" else krok
         return vysledek
 
@@ -665,7 +619,7 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     vysledek.update(
         krok=krok,
         od=na_text(zacatek),
-        do=na_text(max(zacatek, konec - timedelta(seconds=1))),   # „do“ včetně
+        do=na_text(max(zacatek, konec - timedelta(seconds=1))),
         body=body,
         zdroje=[{"ukazatel": kod, "nazev": nazvy.get(kod), "overeno": RADY[kod][2], "bodu": n}
                 for kod, n in sorted(pocty.items(), key=lambda p: -p[1])],
@@ -673,11 +627,8 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     return vysledek
 
 
-# ---------------------------------------------------------------------------
 # Předpovědi
-# ---------------------------------------------------------------------------
 
-# Běh předpovědi; bez počátku poslední. Neexistující zadaný počátek vrátí None.
 def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = None) -> dict | None:
     kod = velicina + "_F"
     if pocatek is None:
@@ -713,13 +664,11 @@ def _ukazatel(spojeni, kod: str) -> tuple:
     return spojeni.execute("SELECT name, unit FROM indicator WHERE tscon_id = ?", (kod,)).fetchone() or (None, None)
 
 
-# Nejvyšší hodnota běhu a stav, kterého by podle ní stanice dosáhla. Stav jen u veličiny,
-# podle které se vyhlašují SPA; druhou veličinu není s čím porovnat.
 def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | None:
     s_hodnotou = [b for b in body if b["hodnota"] is not None]
     if not s_hodnotou:
         return None
-    nejvyssi = max(s_hodnotou, key=lambda b: b["hodnota"])          # při shodě ten dřívější
+    nejvyssi = max(s_hodnotou, key=lambda b: b["hodnota"])
     stav = None
     spa_typ = spojeni.execute("SELECT spa_typ FROM station WHERE station_id = ?", (stanice_id,)).fetchone()
     if spa_typ and spa_typ[0] == velicina:
@@ -737,8 +686,6 @@ def _okno_pocatku(od: str | None, do: str | None) -> tuple:
     return (na_text(od_cas) if od_cas else None), (na_text(do_cas) if do_cas else None)
 
 
-# Víc běhů i s hodnotami, třeba pro srovnání v grafu: nejnovějších nejvýš `pocet` běhů
-# s počátkem v okně [od, do], seřazené od nejstaršího.
 def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None,
          pocet: int = 20) -> dict:
     od_text, do_text = _okno_pocatku(od, do)
@@ -752,7 +699,6 @@ def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
 
     body = {}
     if pocatky:
-        # vybrané počátky jdou v klíči tabulky za sebou, stačí jeden průchod od prvního k poslednímu
         for pocatek, ts, hodnota in spojeni.execute("""
                 SELECT origin_ts, ts, value FROM forecast
                 WHERE station_id = ? AND tscon_id = ? AND origin_ts >= ? AND origin_ts <= ?
@@ -770,15 +716,12 @@ def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     }
 
 
-# Přesnost předpovědí podle předstihu (o kolik hodin dopředu hodnota platí): každá hodnota
-# běhu se porovná s měřením ve stejný čas. Pro srovnání „setrvalý stav“: předpověď, že
-# zůstane poslední měření před počátkem běhu (nejvýš hodinu staré). Počátek je čas první
-# hodnoty běhu; ČHMÚ ho vydává pár minut předtím (HPPS: vydáno 6:55, první hodnota 7:00).
+# Vyhodnocení přesnosti předpovědí podle předstihu (v hodinách) + srovnání se setrvalým stavem
+# (poslední měření max hodinu před počátkem běhu).
 def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None) -> dict:
     od_text, do_text = _okno_pocatku(od, do)
     parametry = {"stanice": stanice_id, "kod_f": velicina + "_F", "kod_o": PROVOZNI[velicina],
                  "od": od_text, "do": do_text}
-    # dvojice předpověď – měření: hodnota běhu a měření ve stejný čas
     tabulky = """
         FROM forecast f
         JOIN observation o ON o.station_id = f.station_id AND o.tscon_id = :kod_o AND o.ts = f.ts
@@ -830,20 +773,16 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
         "predstih": [{
             "hodin": hodin,
             "dvojic": n,
-            "chyba": _zaokrouhli(chyba),                  # průměrná chyba: + = předpověď vyšší než skutečnost
-            "abs_chyba": _zaokrouhli(abs_chyba),          # průměrná absolutní chyba (MAE)
-            "kv_chyba": _zaokrouhli(math.sqrt(ctverec)),  # odmocnina z průměru čtverců (RMSE)
+            "chyba": _zaokrouhli(chyba),                  # bias (kladné = předpověď nad skutečností)
+            "abs_chyba": _zaokrouhli(abs_chyba),          # MAE
+            "kv_chyba": _zaokrouhli(math.sqrt(ctverec)),  # RMSE
             "max_chyba": _zaokrouhli(nejvetsi),
-            "setrvalost": _zaokrouhli(setrvalost),        # průměrná absolutní chyba setrvalého stavu
+            "setrvalost": _zaokrouhli(setrvalost),        # MAE setrvalého stavu
             "dvojic_setrvalost": n_setrvalost,
         } for hodin, n, chyba, abs_chyba, ctverec, nejvetsi, n_setrvalost, setrvalost in radky],
     }
 
 
-# Poslední běh předpovědi všech stanic území najednou (záložka Přehled): nejvyšší hodnota,
-# stav, kterého by podle ní stanice dosáhla, a konec běhu. Veličina jako v hlavičce detailu:
-# ta, podle které se vyhlašují SPA, když pro ni předpověď je, jinak ta, pro kterou je
-# (přednost má vodní stav).
 def prehled_predpovedi(spojeni) -> list[dict]:
     vysledek = []
     for station_id, spa_typ in spojeni.execute("""
@@ -880,15 +819,13 @@ def pocatky_predpovedi(spojeni, stanice_id: str, velicina: str, pocet: int = 50)
             """, (stanice_id, velicina + "_F", pocet))]
 
 
-# ---------------------------------------------------------------------------
-# Přehled
-# ---------------------------------------------------------------------------
+# Přehled a číselníky
 
 def info(spojeni) -> dict:
     povodi = spojeni.execute("""
         SELECT chp_2, COUNT(*) FROM station WHERE chp_2 IS NOT NULL GROUP BY chp_2 ORDER BY chp_2
     """).fetchall()
-    # MAX(origin_ts) přes celou tabulku by ji celou prošel; po stanicích stačí skok v indexu
+    # dotaz po stanicích přes index místo full scanu celé tabulky forecast
     posledni_predpoved = spojeni.execute("""
         SELECT MAX((SELECT MAX(origin_ts) FROM forecast f
                     WHERE f.station_id = s.station_id AND f.tscon_id = 'H_F'))

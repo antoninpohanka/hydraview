@@ -1,11 +1,7 @@
-// Stavy stanic a tendence: barvy, pořadí a značky. Stav určuje server (backend/dotazy.py,
-// urci_stav), tady je jen to, jak ho ukázat. České názvy přicházejí z /api/info, anglické
-// jsou tady. Oficiální anglické názvy stupňů povodňové aktivity ČHMÚ neuvádí, proto popisně:
-// „Flood level 1 – watch“ (bdělost), „2 – alert“ (pohotovost), „3 – danger“ (ohrožení).
+// Mapování stavů stanic a tendencí na barvy, ikony a texty (české názvy přebíráme z /api/info).
 
 import { t } from "./jazyk.js";
 
-// nazev: vlastnost, která při každém čtení vrátí název v jazyce stránky
 function polozka(cs, en, ostatni) {
   return { cs, en, ...ostatni, get nazev() { return t(this.cs, this.en); } };
 }
@@ -21,7 +17,7 @@ export const STAVY = {
   bez_dat: polozka("Bez aktuálních dat", "No current data", { znak: "", barva: "--stav-bez-dat" }),
 };
 
-// Od nejvážnějšího; podle toho se řadí seznam a legenda.
+// řazení od nejzávažnějšího
 export const PORADI = Object.keys(STAVY);
 
 export const TENDENCE = {
@@ -32,7 +28,6 @@ export const TENDENCE = {
   rychle_klesajici: polozka("rychle klesající", "falling fast", { ikona: "rychle_klesa" }),
 };
 
-// České názvy ze serveru mají přednost (jedno místo pravdy), tady jsou jen pro případ, že /api/info chybí.
 export function prevezmiNazvy(info) {
   for (const { kod, nazev } of info?.stavy ?? []) if (STAVY[kod]) STAVY[kod].cs = nazev;
   for (const { kod, nazev } of info?.tendence ?? []) if (TENDENCE[kod]) TENDENCE[kod].cs = nazev;
@@ -42,7 +37,6 @@ export function stav(kod) {
   return STAVY[kod] ?? STAVY.bez_dat;
 }
 
-// Značka stanice (kruh v barvě stavu, u SPA s číslem); stejná v seznamu, na mapě i v legendě.
 export function znacka(kod) {
   const s = stav(kod);
   return `<span class="znacka ${kod}" style="--barva-stavu: var(${s.barva})" aria-hidden="true">${s.znak}</span>`;

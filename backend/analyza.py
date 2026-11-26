@@ -1,10 +1,5 @@
-# Analýza dlouhých řad pro záložku Analýza: úplnost dat, základní čísla, rok v měsících,
-# vývoj po letech, největší povodně a sucha, dny ve stupních povodňové aktivity a v suchu
-# a srovnání posledních dní s dlouhodobým průměrem v celém povodí. Jen čte.
-#
-# Všechno stojí na denní řadě stanice (denni_rada): ověřené denní průměry ČHMÚ mají přednost,
-# kde chybí, průměr z ověřených hodinových, jinak z provozních desetiminutových dat. Je to
-# stejný výběr jako v grafu s krokem den (dotazy.rada). Den je den v UTC.
+# Dlouhodobá statistická analýza stanic a povodí pro záložku Analýza.
+# Vychází z denní řady (ověřené denní průměry ČHMÚ, kde chybí, doplněné z hodinových/10min dat).
 
 import math
 import re
@@ -13,23 +8,21 @@ from statistics import median, quantiles
 
 from backend import dotazy
 
-# Měsíc nebo rok s malým počtem dní by průměrem zkreslil srovnání (třeba jen zimní měsíce
-# roku, kdy stanice začala měřit), proto se počítají jen dost úplné.
+# neúplné měsíce a roky nebereme do průměrů, aby nezkreslovaly
 MIN_DNU_MESICE = 20
 MIN_DNU_ROKU = 330
 KLOUZAVY_PRUMER = 10          # let
-MIN_LET_V_OKNE = 7            # klouzavý průměr jen z aspoň tolika úplných let z deseti
-NEJ = 10                      # kolik let v tabulkách největších a nejmenších hodnot
-MIN_LET_PRO_PERCENTILY = 10   # s méně roky je pásmo od nejmenší po největší hodnotu
-MAX_DNU = 400 * 366           # pojistka pro dotazy._nacti_body, víc dní žádná stanice nemá
-MIN_POKRYTI_CHMU = 0.9        # srovnání s průměrem ČHMÚ, jen když data pokrývají 90 % dní jeho období
+MIN_LET_V_OKNE = 7            # kolik úplných let musí v okně být
+NEJ = 10                      # počet let v žebříčcích extrémů
+MIN_LET_PRO_PERCENTILY = 10   # pod 10 let se místo p10-p90 používá min-max
+MAX_DNU = 400 * 366
+MIN_POKRYTI_CHMU = 0.9        # min. pokrytí období pro srovnání s Qa z ČHMÚ
 
 DNI_POVODI = 30
 MIN_DNU_POVODI = 20
 
 
 def denni_rada(spojeni, stanice_id: str, velicina: str) -> list[tuple[date, float, bool]]:
-    # _nacti_body je z dotazy.py: tentýž výběr řad jako pro graf, jen přes celou historii
     zacatek = datetime(1800, 1, 1, tzinfo=timezone.utc)
     konec = datetime(2200, 1, 1, tzinfo=timezone.utc)
     body, _ = dotazy._nacti_body(spojeni, stanice_id, velicina, "den", zacatek, konec, MAX_DNU)
@@ -87,8 +80,7 @@ def _z(cislo):
     return dotazy._zaokrouhli(cislo)
 
 
-# statistics.mean počítá přesnými zlomky a na desítkách tisíc dní je znatelně pomalý;
-# fsum sčítá desetinná čísla bez hromadění zaokrouhlovací chyby a stačí.
+# fsum místo statistics.mean (ten je přes zlomky na desítkách tisíc dnů pomalý)
 def mean(hodnoty) -> float:
     hodnoty = list(hodnoty)
     return math.fsum(hodnoty) / len(hodnoty)
@@ -105,7 +97,6 @@ def _dni_v_roce(rok: int) -> int:
     return (date(rok + 1, 1, 1) - date(rok, 1, 1)).days
 
 
-# Kolik dní má každý rok od prvního do posledního data, a které roky chybí celé nebo z části.
 def _uplnost(rada, dnes: date) -> dict:
     po_letech = _po_letech(rada)
     prvni, posledni = rada[0][0].year, rada[-1][0].year
@@ -125,7 +116,7 @@ def _uplnost(rada, dnes: date) -> dict:
     return {"roky": roky, "let": len(roky), "chybi": chybi, "neuplne": neuplne}
 
 
-# [1945, 1946, 1947, 1960] -> [[1945, 1947], [1960, 1960]]
+# sloučí sousední roky do úseků, např. [1945, 1946, 1947] -> [[1945, 1947]]
 def _useky(roky: list[int]) -> list[list[int]]:
     useky = []
     for rok in roky:
@@ -138,7 +129,7 @@ def _useky(roky: list[int]) -> list[list[int]]:
 
 def _zakladni(rada) -> dict:
     hodnoty = [h for _, h, _ in rada]
-    nejmensi = min(rada, key=lambda d: d[1])          # při shodě první (nejstarší) den
+    nejmensi = min(rada, key=lambda d: d[1])
     nejvetsi = max(rada, key=lambda d: d[1])
     desetiny = quantiles(hodnoty, n=10, method="inclusive") if len(hodnoty) >= 10 else None
     return {
@@ -153,8 +144,7 @@ def _zakladni(rada) -> dict:
     }
 
 
-# Dlouhodobý průměrný průtok Qa podle ČHMÚ proti průměru ze stažených denních dat za stejné
-# referenční období (třeba 1991 - 2020). Kontrola, že data i výpočet sedí.
+# porovnání spočítaného průměru s dlouhodobým Qa od ČHMÚ za stejné období
 def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
     radek = spojeni.execute("SELECT value, period FROM characteristic WHERE station_id = ? AND char_type = 'QA'",
                             (stanice_id,)).fetchone()
@@ -178,7 +168,7 @@ def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
     }
 
 
-# Rok v měsících: obvyklé rozpětí měsíčních průměrů (z ostatních let) a poslední rok řady.
+# měsíční průběh: pásmo z ostatních let vs. poslední rok v řadě
 def _mesice(rada) -> dict:
     po_mesicich = {}
     for den, hodnota, _ in rada:
@@ -202,8 +192,7 @@ def _mesice(rada) -> dict:
     return {"rok": rok, "pasmo": "p10_p90" if percentily else "min_max", "mesice": mesice}
 
 
-# Roční průměr, maximum a minimum denních průměrů po letech (jen dost úplné roky) a u každého
-# klouzavý průměr za posledních 10 let: vyhladí výkyvy jednotlivých let, takže je vidět vývoj.
+# roční průměry a extrémy + 10letý klouzavý průměr
 def _roky(rada) -> list[dict]:
     roky = []
     for rok, dny in sorted(_po_letech(rada).items()):
@@ -226,8 +215,7 @@ def _roky(rada) -> list[dict]:
     return roky
 
 
-# Největší a nejmenší denní průměr každého roku, seřazené: největší povodně a nejsušší roky.
-# Tady se berou všechny roky s daty, i neúplné: i v nich se povodeň mohla stát.
+# bereme i neúplné roky, povodeň v nich být mohla
 def _extremy(rada) -> dict:
     nejvetsi, nejmensi = [], []
     for rok, dny in _po_letech(rada).items():
@@ -241,9 +229,7 @@ def _extremy(rada) -> dict:
     return {"nejvetsi": nejvetsi[:NEJ], "nejmensi": nejmensi[:NEJ]}
 
 
-# Kolik dní v roce byl denní průměr ve stupni povodňové aktivity nebo v suchu, podle dnešních
-# limitů z katalogu. Stejná pravidla jako dotazy.urci_stav: stupeň od dosažení limitu, extrémní
-# povodeň = 3. SPA a zároveň Q50, sucho u průtoku pod limitem, u vodního stavu nejvýš na něm.
+# počty dní v SPA a suchu podle aktuálních limitů (pravidla jako v dotazy.urci_stav)
 def _dny_ve_stavech(rada, velicina: str, limity: dict, spa_podle: str | None) -> dict | None:
     stupne = [limity.get("spa1"), limity.get("spa2"), limity.get("spa3")]
     sucho, q50 = limity.get("sucho"), limity.get("q50")
@@ -269,9 +255,7 @@ def _dny_ve_stavech(rada, velicina: str, limity: dict, spa_podle: str | None) ->
     }
 
 
-# Celé povodí: průměrný průtok za posledních 30 dní proti dlouhodobému průměru ČHMÚ pro tytéž
-# měsíce (charakteristika QM_AVG, referenční období 1991 - 2020). Každý den má stejnou váhu:
-# průměr denních průměrů a průměr měsíčních normálů těch dní.
+# průměrný průtok za posledních N dní proti měsíčním normálům ČHMÚ (QM_AVG)
 def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI) -> dict:
     nejnovejsi = dotazy.nejnovejsi_mereni(spojeni)
     vysledek = {"od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, dni), "obdobi_normalu": None,

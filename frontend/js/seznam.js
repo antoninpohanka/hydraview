@@ -1,5 +1,4 @@
-// Seznam stanic v panelu: filtry podle povodí a stavu, hledání a řazení. Co filtr skryje,
-// mapa ztlumí (priZmeneFiltru), aby bylo vidět, kde stanice jsou.
+// Seznam stanic v levém panelu: filtrování podle povodí/stavu, vyhledávání a řazení.
 
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
@@ -11,11 +10,10 @@ const kratkyNazevPovodi = (kod) => ({
   "2-04": "Lužická Nisa"
 })[kod] ?? kod;
 
-// bez diakritiky a velkých písmen: „cerna“ najde Černou Nisu (používá i naseptavac.js)
+// normalizace bez diakritiky pro fulltext hledání
 export const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-// Jak dobře stanice odpovídá hledání, menší je lepší: název začíná dotazem, název ho obsahuje,
-// tok, číslo stanice; -1 = vůbec. Dotaz už prošel proHledani. Pořadí návrhů i výsledků na telefonu.
+// skóre shody (menší = lepší, -1 = bez shody)
 export function shodaStanice(s, dotaz) {
   const nazev = proHledani(s.nazev);
   if (nazev.startsWith(dotaz)) return 0;
@@ -36,12 +34,11 @@ export class Seznam {
     this.povodi = new Set();
     this.stavy = new Set();
     this.razeni = "stav";
-    this.podleShody = false;                 // telefon při hledání: nejlepší shoda první (app.js)
+    this.podleShody = false;
     this.#kostra();
-    this.seznamPrvek.innerHTML = '<li><div class="kostra" style="height:64px"></div></li>'.repeat(6);   // než přijdou data
+    this.seznamPrvek.innerHTML = '<li><div class="kostra" style="height:64px"></div></li>'.repeat(6);
 
-    // Jeden posluchač na celý panel: kostra se po změně jazyka vypíše znovu a posluchače
-    // na jejích prvcích by zmizely s nimi.
+    // delegace na kořen panelu, při přepnutí jazyka se vnitřek překresluje celý
     prvek.addEventListener("click", (udalost) => {
       const cil = udalost.target;
       const filtr = cil.closest("[data-filtr]")?.dataset.filtr;
@@ -58,7 +55,6 @@ export class Seznam {
     });
   }
 
-  // Hlavička, filtry a řazení; seznam stanic se do ní vypíše zvlášť
   #kostra() {
     const razeni = [["stav", t("Podle stavu", "By status")], ["nazev", t("Podle názvu", "By name")],
     ["tok", t("Podle toku", "By river")]];
@@ -79,7 +75,6 @@ export class Seznam {
     this.seznamPrvek = this.prvek.querySelector(".seznam");
   }
 
-  // Po změně jazyka: vše znovu, filtry, řazení a hledání zůstanou
   preloz() {
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.#kostra();
@@ -101,7 +96,6 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
-  // Kliknutí na obrys povodí na mapě: vybere jen toto povodí, další kliknutí na totéž povodí výběr zruší
   vyberPovodi(kod) {
     const uzVybrane = this.povodi.size === 1 && this.povodi.has(kod);
     this.povodi.clear();
@@ -114,7 +108,6 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
-  // prvky: features z /api/stanice; info: /api/info
   aktualizuj(prvky, info) {
     const pohled = this.prvek.closest(".pohled");
     const posun = pohled?.scrollTop;
@@ -130,7 +123,6 @@ export class Seznam {
     this.#vykresliSeznam();
   }
 
-  // Na telefonu se při hledání schová řazení (aplikace.css), výsledky jdou podle shody
   seradPodleShody(ano) {
     if (this.podleShody === ano) return;
     this.podleShody = ano;
@@ -145,7 +137,6 @@ export class Seznam {
     }
   }
 
-  // Stanice, které filtr a hledání propustí (pro mapu a pro Enter v hledání)
   viditelne() {
     return this.stanice.filter((s) =>
       (!this.povodi.size || this.povodi.has(s.povodi)) &&
@@ -200,7 +191,6 @@ export class Seznam {
     }[this.razeni];
     viditelne.sort(podle);
     if (this.podleShody && this.dotaz) {
-      // shoda jen v kódu povodí nebo přes hranici názvu a toku (-1) až na konec; sort je stabilní
       const shoda = (s) => { const k = shodaStanice(s, this.dotaz); return k < 0 ? 9 : k; };
       viditelne.sort((a, b) => shoda(a) - shoda(b));
     }
@@ -214,13 +204,13 @@ export class Seznam {
   }
 
   #polozka(s) {
-    // napřed veličina, podle které se u stanice vyhlašují SPA
+    // hlavní hodnotou je veličina, podle které se vyhlašují SPA
     const [prvni, druha] = s.spa_podle === "Q" ? ["Q", "H"] : ["H", "Q"];
     const text = (v) => `${f.cislo(s[v], v)} ${v === "Q" ? "m³/s" : "cm"}`;
     const hlavni = s[prvni] !== null ? text(prvni) : s[druha] !== null ? text(druha) : "–";
     const vedlejsi = s[prvni] !== null && s[druha] !== null ? text(druha)
       : s.cas ? f.hodinyAMinuty(s.cas) : t("bez dat", "no data");
-    const tend = TENDENCE[s.tendence];                  // neznámý kód ze serveru se prostě nezobrazí
+    const tend = TENDENCE[s.tendence];
     const tendence = tend ? ikona(tend.ikona, tend.nazev) : "";
     const vybrana = s.id === this.vybrana;
     return `<li><button type="button" class="polozka${vybrana ? " vybrana" : ""}" data-id="${f.bezpecne(s.id)}"

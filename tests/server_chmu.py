@@ -1,29 +1,9 @@
-"""
-server_chmu.py -- napodobený server otevřených dat ČHMÚ pro testy stahování.
+"""Lokální mock server otevřených dat ČHMÚ pro testy stahování.
 
-Testy stahování nesmí záviset na internetu ani na tom, co je zrovna na
-skutečném serveru. Tenhle malý server běží na tomto počítači (adresa
-127.0.0.1, port vybere systém) ve vlastním vlákně a chová se jako server
-ČHMÚ v tom, na čem stahování záleží:
-
-  - soubory posílá s hlavičkou Last-Modified,
-  - na If-Modified-Since se stejným časem odpoví 304 (nezměněno),
-    stejně jako nginx na skutečném serveru,
-  - složku (adresa končí lomítkem) vypíše jako stránku "Index of …"
-    ve stejném tvaru jako skutečný server,
-  - neexistující soubor = 404.
-
-Navíc umí poruchy, aby šlo vyzkoušet, jak se program zachová, když se
-něco pokazí: chyba serveru, přerušené spojení, pomalá odpověď, obsah,
-který není JSON, zkrácená odpověď.
-
-Použití v testu:
-    server = ServerCHMU()
-    server.start()
-    server.pridej("now/data/0-203-1-294000.json", {...})
-    fetch.ADRESA = server.adresa            # program se ptá tohoto serveru
-    ...
-    server.stop()
+Běží v samostatném vlákně na 127.0.0.1 (náhodný port) a napodobuje chování
+serveru ČHMÚ: Last-Modified / 304 Not Modified, nginx výpisy složek ("Index of")
+a 404. Navíc umožňuje pro konkrétní cesty injektovat chyby (500, 503, 403,
+pád spojení, zpoždění, HTML místo JSONu, zkrácený nebo rozbitý gzip).
 """
 
 import email.utils
@@ -39,22 +19,20 @@ VYCHOZI_CAS = datetime(2026, 10, 10, 0, 20, 7, tzinfo=timezone.utc)
 
 
 class ServerCHMU:
-    """Napodobený server. Soubory i poruchy se nastavují z testu, server je čte při každém dotazu."""
 
     def __init__(self):
-        self.soubory = {}          # "now/data/X.json" -> (bajty, čas změny)
-        self.poruchy = {}          # "now/data/X.json" -> seznam poruch pro další dotazy
-        self.dotazy = []           # každý dotaz: (cesta, slovník hlaviček)
-        self.zabalit = False       # posílat obsah zabalený gzipem (když o to klient požádá)
-        self.ignorovat_zmenu = False   # nevšímat si If-Modified-Since (posílat vždy celý soubor)
-        self.zamek = threading.Lock()  # server běží v jiném vlákně než test
+        self.soubory = {}  # cesta -> (bytes, mtime)
+        self.poruchy = {}  # cesta -> fronta poruch pro další dotazy
+        self.dotazy = []   # (cesta, hlavičky)
+        self.zabalit = False
+        self.ignorovat_zmenu = False
+        self.zamek = threading.Lock()
         self._server = None
         self._vlakno = None
 
-    # --- obsah ---------------------------------------------------------------
+    # Obsah
 
     def pridej(self, cesta: str, obsah, cas: datetime = VYCHOZI_CAS) -> None:
-        """Přidá nebo nahradí soubor. obsah: slovník (převede se na JSON), text nebo bajty."""
         if isinstance(obsah, (dict, list)):
             obsah = json.dumps(obsah, ensure_ascii=False).encode("utf-8")
         elif isinstance(obsah, str):
@@ -67,23 +45,14 @@ class ServerCHMU:
             self.soubory.pop(cesta, None)
 
     def porucha(self, cesta: str, *poruchy: str) -> None:
-        """
-        Nastaví poruchy pro příští dotazy na cestu, jednu na dotaz:
-          "500", "503", "403"   odpověď s tímto kódem
-          "spadni"              spojení se zavře bez odpovědi
-          "pomalu"              odpověď přijde až za 1 s
-          "nejson"              odpověď 200, ale s obsahem stránky HTML
-          "zkrat"               odpověď je kratší, než hlásí Content-Length
-          "rozbity_gzip"        hlavička říká gzip, obsah zabalený není
-        """
+        """Naplánuje poruchy pro další dotazy na cestu: 500, 503, 403, spadni, pomalu, nejson, zkrat, rozbity_gzip."""
         with self.zamek:
             self.poruchy.setdefault(cesta, []).extend(poruchy)
 
     def pocet_dotazu(self, cesta: str) -> int:
-        """Kolikrát se klient ptal na cestu (bez /hydrology/ na začátku)."""
         return sum(1 for c, _ in self.dotazy if c == cesta)
 
-    # --- běh -----------------------------------------------------------------
+    # Běh serveru
 
     @property
     def adresa(self) -> str:
@@ -96,17 +65,16 @@ class ServerCHMU:
             def do_GET(self):
                 server_chmu._obsluz(self)
 
-            def log_message(self, *args):        # bez výpisu každého dotazu do terminálu
+            def log_message(self, *args):
                 pass
 
         class Server(http.server.ThreadingHTTPServer):
             daemon_threads = True
 
             def handle_error(self, request, client_address):
-                pass                               # klient odešel dřív (test na vypršení času)
+                pass  # klient mohl spojení ukončit dřív (test timeoutu)
 
         self._server = Server(("127.0.0.1", 0), Obsluha)
-        # poll_interval: jak často server kontroluje, jestli má skončit (kratší = rychlejší stop)
         self._vlakno = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05},
                                         daemon=True)
         self._vlakno.start()
@@ -116,7 +84,7 @@ class ServerCHMU:
         self._server.server_close()
         self._vlakno.join()
 
-    # --- obsluha jednoho dotazu ------------------------------------------------
+    # Obsluha dotazů
 
     def _obsluz(self, obsluha) -> None:
         cesta = obsluha.path.split("?", 1)[0]
@@ -140,7 +108,7 @@ class ServerCHMU:
             return
         if porucha == "spadni":
             obsluha.close_connection = True
-            return                                 # bez odpovědi
+            return
         if porucha == "pomalu":
             time.sleep(1.0)
         if porucha == "nejson":
@@ -181,7 +149,7 @@ class ServerCHMU:
         obsluha.wfile.write(obsah)
 
     def _vypis(self, slozka: str):
-        """Stránka "Index of" pro složku jako na serveru ČHMÚ (nginx). False = složka neexistuje."""
+        # nginx "Index of" výpis složky; False znamená neexistující složka
         soubory, podslozky = {}, {}
         for cesta, (obsah, cas) in self.soubory.items():
             if not cesta.startswith(slozka):
@@ -204,5 +172,4 @@ class ServerCHMU:
 
 
 def _cas(cas: datetime) -> str:
-    """Čas ve tvaru výpisu nginx: 06-Feb-2026 11:08."""
     return f"{cas.day:02d}-{MESICE[cas.month - 1]}-{cas.year} {cas.hour:02d}:{cas.minute:02d}"

@@ -1,17 +1,20 @@
-import glob        # hledání souborů podle vzoru s hvězdičkou
+# Zápis naparsovaných dat a metadat ČHMÚ do SQLite databáze.
+# Ruční import: python -m backend.pipeline.load <soubory nebo složky>
+
+import glob
 import logging
 import os
 import sqlite3
 import sys
-from collections import Counter   # počítadlo: kolikrát se která hodnota vyskytla
+from collections import Counter
 
-from backend import db               # připojení k databázi
-from backend.pipeline import parse   # čtení souborů
+from backend import db
+from backend.pipeline import parse
 
-PRIPONA_PREDPOVEDI = "_F"   # kódy H_F a Q_F jsou modelové předpovědi (číselník ČHMÚ)
-PRIPONY = (".json", ".csv")  # soubory, které program hledá ve složkách
+PRIPONA_PREDPOVEDI = "_F"
+PRIPONY = (".json", ".csv")
 
-# V jakém pořadí se druhy souborů zapisují. Co je v seznamu dřív, jde dřív.
+# pořadí zápisu kvůli cizím klíčům
 PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data")
 
 SQL_UKAZATEL = """
@@ -23,8 +26,7 @@ ON CONFLICT (tscon_id) DO UPDATE SET
 WHERE excluded.source_created >= indicator.source_created
 """
 
-# Plocha povodí, HLGP4 a povodí II. řádu tu nejsou: katalog je nenese,
-# takže je zápis katalogu nechá, jak jsou.
+# area_km2, hlgp4 a chp_2 katalog nemá, při aktualizaci je necháváme beze změny
 SQL_STANICE = """
 INSERT INTO station (station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast, source_created)
 VALUES (:station_id, :dbc, :name, :stream, :lat, :lon, :spa_typ, :has_forecast, :source_created)
@@ -45,7 +47,6 @@ ON CONFLICT (station_id, quantity) DO UPDATE SET
 WHERE excluded.source_created >= station_limit.source_created
 """
 
-# UPDATE nic nevkládá: stanice, která v tabulce není, se jen přeskočí.
 SQL_METADATA_STANICE = """
 UPDATE station SET area_km2 = :area_km2, hlgp4 = :hlgp4
 WHERE station_id = :station_id
@@ -70,9 +71,6 @@ ON CONFLICT (station_id, tscon_id, origin_ts, ts)
 DO UPDATE SET value = excluded.value
 """
 
-# Charakteristiky a křivka se zapisují po smazání těch starých (zapis_charakteristik,
-# zapis_merne_krivky), konflikt s existujícím řádkem tedy nastat nemůže. U křivky jen
-# opakovaný vodní stav v jednom souboru: platí poslední (parser na něj upozorní).
 SQL_CHARAKTERISTIKA = """
 INSERT INTO characteristic (station_id, char_type, param, value, period)
 VALUES (:station_id, :char_type, :param, :value, :period)
@@ -86,16 +84,8 @@ ON CONFLICT (station_id, h) DO UPDATE SET q = excluded.q
 
 
 class NesouladSDatabazi(Exception):
-    """
-    Soubor je v pořádku, ale nesedí k tomu, co je v databázi: chybí
-    stanice nebo ukazatel, na který odkazuje, nebo nesouhlasí jednotka.
-    Soubor se v tom případě nezapíše vůbec.
-    """
+    """Soubor odkazuje na neznámou stanici/ukazatel nebo nesedí jednotka."""
 
-
-# ---------------------------------------------------------------------------
-# Zápis jednotlivých druhů souborů
-# ---------------------------------------------------------------------------
 
 def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
     druh = obsah["druh"]
@@ -113,7 +103,7 @@ def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
                 f"přeskočeno (nejsou v tabulce stanic): {chybi}")
     if druh == "vymezeni":
         pocty = zapis_vymezeni(spojeni, obsah["stanice"])
-        rozpis = ", ".join(f"{chp}: {n}" for chp, n in sorted(pocty.items()))   # {"2-01": 12, …} -> "2-01: 12, …"
+        rozpis = ", ".join(f"{chp}: {n}" for chp, n in sorted(pocty.items()))
         return f"vymezení povodí: stanic: {sum(pocty.values())} ({rozpis})"
     if druh == "charakteristiky":
         zapsano = zapis_charakteristik(spojeni, obsah)
@@ -128,10 +118,8 @@ def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
 
 
 def zapis_ciselniku(spojeni: sqlite3.Connection, obsah: dict) -> int:
-    # dict(u, source_created=…) je kopie slovníku u s jedním klíčem navíc
     ukazatele = [dict(u, source_created=obsah["vytvoreno"]) for u in obsah["ukazatele"]]
-    with spojeni:   # transakce: buď se zapíše všechno, nebo při chybě nic
-        # rowcount = kolik řádků příkaz změnil; řádky, které WHERE nepustilo, se nepočítají
+    with spojeni:
         zapsano = spojeni.executemany(SQL_UKAZATEL, ukazatele).rowcount
     return zapsano
 
@@ -141,7 +129,7 @@ def zapis_katalogu(spojeni: sqlite3.Connection, obsah: dict) -> int:
     limity = [dict(l, source_created=obsah["vytvoreno"]) for l in obsah["limity"]]
     with spojeni:
         zapsano = spojeni.executemany(SQL_STANICE, stanice).rowcount
-        spojeni.executemany(SQL_LIMIT, limity)     # limity až po stanicích: odkazují na ně
+        spojeni.executemany(SQL_LIMIT, limity)
     return zapsano
 
 
@@ -152,19 +140,18 @@ def zapis_metadat_stanic(spojeni: sqlite3.Connection, obsah: dict) -> tuple[int,
 
 
 def zapis_vymezeni(spojeni: sqlite3.Connection, prirazeni: list[dict]) -> dict:
-    zname = {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}   # množina známých stanic
+    zname = {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}
     chybi = [p["station_id"] for p in prirazeni if p["station_id"] not in zname]
     if chybi:
         raise NesouladSDatabazi(
             f"vymezení se nezapsalo, stanic, které nejsou v tabulce stanic: {len(chybi)} "
             f"(první: {chybi[0]}). Načtěte nejdřív katalog stanic, ze kterého vymezení vzniklo.")
     with spojeni:
-        spojeni.execute("UPDATE station SET chp_2 = NULL")    # staré vymezení pryč
+        spojeni.execute("UPDATE station SET chp_2 = NULL")
         spojeni.executemany(SQL_POVODI, prirazeni)
-    return dict(Counter(p["chp_2"] for p in prirazeni))       # Counter spočítá stanice v každém povodí
+    return dict(Counter(p["chp_2"] for p in prirazeni))
 
 
-# Soubor charakteristik nahradí u stanice všechny typy, za které odpovídá (obsah["typy"]).
 def zapis_charakteristik(spojeni: sqlite3.Connection, obsah: dict) -> int:
     _zkontroluj_stanici(spojeni, obsah["station_id"])
     with spojeni:
@@ -174,7 +161,6 @@ def zapis_charakteristik(spojeni: sqlite3.Connection, obsah: dict) -> int:
     return len(obsah["radky"])
 
 
-# Platná křivka nahradí tu dosavadní celou. Vrátí (počet bodů, číslo dosavadní křivky nebo None).
 def zapis_merne_krivky(spojeni: sqlite3.Connection, obsah: dict) -> tuple[int, str | None]:
     _zkontroluj_stanici(spojeni, obsah["station_id"])
     predchozi = spojeni.execute("SELECT curve_id FROM rating_curve WHERE station_id = ? LIMIT 1",
@@ -204,10 +190,8 @@ def zapis_zaznamy(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> tuple[int
             mereni.append(z)
     predpovedi = _dopln_pocatek(predpovedi)
 
-    # "with spojeni" je transakce: na konci bloku se změny potvrdí (commit),
-    # když uvnitř nastane chyba, vrátí se zpět (rollback).
     with spojeni:
-        spojeni.executemany(SQL_MERENI, mereni)          # provede příkaz jednou pro každý záznam
+        spojeni.executemany(SQL_MERENI, mereni)
         spojeni.executemany(SQL_PREDPOVED, predpovedi)
 
     return len(mereni), len(predpovedi)
@@ -215,10 +199,10 @@ def zapis_zaznamy(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> tuple[int
 
 def _zkontroluj_proti_databazi(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> None:
     zname_stanice = {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}
-    jednotky = dict(spojeni.execute("SELECT tscon_id, unit_id FROM indicator").fetchall())   # kód -> jednotka
+    jednotky = dict(spojeni.execute("SELECT tscon_id, unit_id FROM indicator").fetchall())
 
     problemy = []
-    for station_id in sorted({z["station_id"] for z in zaznamy}):        # {…} = množina, každá stanice jednou
+    for station_id in sorted({z["station_id"] for z in zaznamy}):
         if station_id not in zname_stanice:
             problemy.append(f"stanice {station_id} není v tabulce stanic "
                             "(není v žádném načteném denním katalogu stanic meta1)")
@@ -232,7 +216,7 @@ def _zkontroluj_proti_databazi(spojeni: sqlite3.Connection, zaznamy: list[dict])
 
 
 def _dopln_pocatek(predpovedi: list[dict]) -> list[dict]:
-    pocatky = {}   # (stanice, ukazatel) -> zatím nejmenší nalezený čas
+    pocatky = {}
     for z in predpovedi:
         rada = (z["station_id"], z["tscon_id"])
         if rada not in pocatky or z["ts"] < pocatky[rada]:
@@ -240,7 +224,7 @@ def _dopln_pocatek(predpovedi: list[dict]) -> list[dict]:
 
     doplnene = []
     for z in predpovedi:
-        novy = dict(z)                                               # kopie záznamu, vstup zůstane beze změny
+        novy = dict(z)
         novy["origin_ts"] = pocatky[(z["station_id"], z["tscon_id"])]
         doplnene.append(novy)
     return doplnene
@@ -252,42 +236,39 @@ def _poznamka_o_starsim(zapsano: int, v_souboru: int) -> str:
     return ""
 
 
-# ---------------------------------------------------------------------------
-# Spuštění z příkazové řádky
-# ---------------------------------------------------------------------------
+# CLI pro ruční import
 
 def rozbal_cesty(argumenty: list[str]) -> list[str]:
     soubory = []
     for argument in argumenty:
         if os.path.isdir(argument):
             soubory.extend(_soubory_ve_slozce(argument))
-        elif any(znak in argument for znak in "*?["):      # je v argumentu některý ze znaků vzoru?
+        elif any(znak in argument for znak in "*?["):
             nalezene = sorted(glob.glob(argument))
             if not nalezene:
                 soubory.append(argument)
             for cesta in nalezene:
                 if os.path.isdir(cesta):
                     soubory.extend(_soubory_ve_slozce(cesta))
-                elif cesta.lower().endswith(PRIPONY):        # endswith umí porovnat s více příponami najednou
+                elif cesta.lower().endswith(PRIPONY):
                     soubory.append(cesta)
         else:
             soubory.append(argument)
 
-    # Opakování se pozná podle úplné cesty: abspath doplní složku, ve které
-    # program běží, a zruší ".\", normcase na Windows srovná velká a malá písmena.
+    # deduplikace podle normalizované cesty (na Windows case-insensitive)
     jedinecne = []
     videne = set()
     for cesta in soubory:
         klic = os.path.normcase(os.path.abspath(cesta))
         if klic not in videne:
             videne.add(klic)
-            jedinecne.append(cesta)                       # do výpisu jde cesta tak, jak byla zadaná
+            jedinecne.append(cesta)
     return jedinecne
 
 
 def _soubory_ve_slozce(slozka: str) -> list[str]:
     nalezene = []
-    for koren, _, jmena in os.walk(slozka):             # projde složku i všechny podsložky
+    for koren, _, jmena in os.walk(slozka):
         for jmeno in jmena:
             if jmeno.lower().endswith(PRIPONY):
                 nalezene.append(os.path.join(koren, jmeno))
@@ -305,7 +286,7 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
 
     try:
         spojeni = db.pripoj(cesta_databaze)
-    except (sqlite3.Error, db.StaraDatabaze) as chyba:   # soubor nejde otevřít nebo má starou stavbu
+    except (sqlite3.Error, db.StaraDatabaze) as chyba:
         print(f"CHYBA: {chyba}")
         return 1
 
@@ -313,7 +294,7 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
     try:
         pred = db.pocty(spojeni)
 
-        # 1. průchod: zjistit druh každého souboru
+        # nejdřív zjistíme druhy souborů, abychom je mohli zapsat ve správném pořadí
         fronta = []
         for poradi, cesta in enumerate(soubory):
             try:
@@ -323,19 +304,13 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
                 print(f"  CHYBA: {_popis_chyby(chyba)}")
                 nepodarilo += 1
                 continue
-            # trojice (pořadí druhu, pořadí v seznamu, cesta). Řadí se podle prvních
-            # dvou čísel; cesta na pořadí vliv nemá, protože pořadí v seznamu je
-            # u každého souboru jiné.
             fronta.append((PORADI_DRUHU.index(druh), poradi, cesta))
 
-        # Každé vymezení nahradí to předchozí celé (zapis_vymezeni), takže
-        # u dvou vymezení v jednom běhu by platilo to poslední. Raději to říct.
         vymezeni = [cesta for druh, _, cesta in fronta if PORADI_DRUHU[druh] == "vymezeni"]
         if len(vymezeni) > 1:
             print(f"UPOZORNĚNÍ: zadaná vymezení povodí: {len(vymezeni)}. Každé nahradí to předchozí, "
                   f"platit bude poslední ({vymezeni[-1]}).")
 
-        # 2. průchod: zapsat soubory seřazené podle druhu, v rámci druhu v zadaném pořadí
         for _, _, cesta in sorted(fronta):
             print(cesta)
             try:
@@ -343,29 +318,26 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
             except (OSError, parse.ChybaFormatu, NesouladSDatabazi) as chyba:
                 print(f"  CHYBA: {_popis_chyby(chyba)}")
                 nepodarilo += 1
-            except (sqlite3.Error, OverflowError) as chyba:   # zápis selhal; transakce se vrátila zpět
+            except (sqlite3.Error, OverflowError) as chyba:
                 print(f"  CHYBA při zápisu do databáze: {chyba}")
                 nepodarilo += 1
 
         po = db.pocty(spojeni)
     finally:
-        spojeni.close()                           # zavřít spojení, ať se stalo cokoli
+        spojeni.close()
 
     print(cesta_databaze)
-    for tabulka, popis in db.TABULKY.items():     # .items() dává dvojice (klíč, hodnota)
+    for tabulka, popis in db.TABULKY.items():
         print(f"  {popis}: řádků před zápisem: {pred[tabulka]}, po zápisu: {po[tabulka]}")
     return 1 if nepodarilo else 0
 
 
 def _popis_chyby(chyba: Exception) -> str:
-    if isinstance(chyba, OSError):                # soubor neexistuje, je to složka, chybí práva …
+    if isinstance(chyba, OSError):
         return f"soubor nejde otevřít ({chyba})"
     return str(chyba)
 
 
-# Spustí se jen při "python -m backend.pipeline.load", ne při importu.
 if __name__ == "__main__":
-    # Upozornění z parseru (log.warning) se vypíšou do terminálu, do stejného
-    # proudu jako ostatní výpis (stdout), aby byla vždy u svého souboru.
     logging.basicConfig(level=logging.WARNING, format="  UPOZORNĚNÍ: %(message)s", stream=sys.stdout)
-    sys.exit(main(sys.argv[1:]))   # sys.argv[1:] = všechno, co je za názvem modulu
+    sys.exit(main(sys.argv[1:]))

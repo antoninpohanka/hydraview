@@ -1,12 +1,5 @@
-# Ověření čísel v kapitole 7. Nic nemění, jen čte stažené soubory a vypisuje.
-# Spuštění (se zapnutým .venv):             python analysis\overeni_kap_7.py
-# Jinou složku projektu jde zadat parametrem: python analysis\overeni_kap_7.py C:\cesta\k\projektu
-#
-# Čte ověřené denní řady ze složky data/raw/historical/daily,
-# charakteristiky ze složky data/raw/characteristic/hydrological_characteristic a limity z nejnovějšího katalogu
-# v data/metadata. Co počítá záložka analýza, počítá funkcemi z backend/analyza.py,
-# takže čísla vycházejí stejně. Zbytek (srovnání s charakteristikami, korelace, vodní stav při stejném průtoku)
-# platforma nemá a je tu napsaný zvlášť.
+# Pomocný skript pro kontrolu čísel v kapitole 7 (čte stažená historická data a charakteristiky).
+# Spuštění: python analysis\overeni_kap_7.py [cesta_k_projektu]
 
 import glob
 import json
@@ -16,16 +9,15 @@ import sys
 from datetime import date, timedelta
 from statistics import median
 
-# Bez parametru je složkou projektu ta nad analysis/, takže nezáleží, odkud se skript spustí.
 KOREN = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, KOREN)
-from backend import analyza # noqa: E402 (az po nastaveni cesty k projektu)
+from backend import analyza  # noqa: E402
 
 BOHUMIN, SVINOV = "0-203-1-294000", "0-203-1-257000"
-DO_ROKU = 2025 # overena data, uzavrene obdobi
+DO_ROKU = 2025
 KALENDARNI = (date(1991, 1, 1), date(2020, 12, 31))
 HYDROLOGICKE = (date(1990, 11, 1), date(2020, 10, 31))
-PLOCHA = {BOHUMIN: 4661.57, SVINOV: 1614.72} # km2, historicka metadata (PLO_STA)
+PLOCHA = {BOHUMIN: 4661.57, SVINOV: 1614.72}   # km2 (PLO_STA)
 
 def rada(stanice: str, kod: str = "QD") -> list:
     body = {}
@@ -64,10 +56,9 @@ def v_obdobi(r: list, obdobi: tuple) -> list:
 
 
 def tri_platne(cislo: float) -> float:
-    return float(f"{cislo:.3g}")       # CHMU uvadi charakteristiky na tri platne cislice
+    return float(f"{cislo:.3g}")   # ČHMÚ zaokrouhluje charakteristiky na 3 platné číslice
 
 
-# M-denni prutok: dosazeny nebo prekroceny v podilu M / 365,25 dni obdobi
 def m_denni(hodnoty: list, m: int) -> float:
     serazene = sorted(hodnoty, reverse=True)
     return serazene[round(m / 365.25 * len(serazene)) - 1]
@@ -91,7 +82,7 @@ def stanice(oznaceni: str, nazev: str) -> list:
         r = rada(oznaceni, kod)
         print(f"     {popis}: {r[0][0]} až {r[-1][0]}, dní {len(r)}; základní čísla {analyza._zakladni(r)}")
 
-    # pasmo ze vsech let do DO_ROKU (tak ho v roce 2026 ukazuje platforma): pridany den roku 2026 se nepocita
+    # fiktivní den 2026-01-01, aby pásmo zahrnulo i rok DO_ROKU (stejně jako v platformě)
     mesice = analyza._mesice(q + [(date(DO_ROKU + 1, 1, 1), 0.0, False)])["mesice"]
     print("7.2  měsíce (medián, p10, p90):", [(m["mesic"], m["median"], m["dolni"], m["horni"]) for m in mesice])
     posledni = analyza._mesice(q)

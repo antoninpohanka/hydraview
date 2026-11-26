@@ -1,15 +1,13 @@
-// Dotazy na API platformy (backend/api.py). Adresy jsou relativní, stránka i API běží
-// na stejném serveru (python -m backend.api). Popis adres: /docs.
+// Klient pro komunikaci s backendovým API (/api/...).
 
 import { t } from "./jazyk.js";
 
-// Text chyby se skládá až při čtení (message), takže je vždy v aktuálním jazyce stránky.
-// Popisy chyb posílá server česky; anglicky je jen obecná věta s kódem odpovědi.
+// Text chyby se bere dynamicky přes getter, aby reagoval na přepnutí jazyka.
 export class ChybaApi extends Error {
   constructor(kod, detail = null) {
-    super();                           // bez textu: message je vlastnost níž
-    this.kod = kod;                    // stavový kód HTTP, 0 = server neodpověděl
-    this.detail = detail;              // popis chyby ze serveru, pokud nějaký poslal
+    super();
+    this.kod = kod;      // 0 = výpadek sítě / server neodpověděl
+    this.detail = detail;
   }
 
   get message() {
@@ -33,7 +31,6 @@ function adresa(cesta, parametry = {}) {
   return url;
 }
 
-// signal: přerušení dotazu (AbortController), když uživatel mezitím vybere jinou stanici
 async function nacti(cesta, parametry, signal) {
   let odpoved;
   try {
@@ -44,7 +41,7 @@ async function nacti(cesta, parametry, signal) {
   }
   if (!odpoved.ok) {
     let detail = null;
-    try { detail = (await odpoved.json()).detail; } catch { /* odpověď není JSON */ }
+    try { detail = (await odpoved.json()).detail; } catch { /* není JSON */ }
     throw new ChybaApi(odpoved.status, typeof detail === "string" ? detail : null);
   }
   return odpoved.json();
@@ -62,7 +59,6 @@ export const api = {
   presnost: (id, velicina, signal) => nacti(`${stanice(id)}/presnost`, { velicina }, signal),
   krivka: (id, signal) => nacti(`${stanice(id)}/merna-krivka`, {}, signal),
   exportUrl: (id, parametry) => adresa(`${stanice(id)}/export`, parametry).toString(),
-  // záložky Přehled a Analýza
   predpovediUzemi: (signal) => nacti("predpovedi", {}, signal),
   analyza: (id, velicina, signal) => nacti(`${stanice(id)}/analyza`, { velicina }, signal),
   povodi: (dni, signal) => nacti("analyza/povodi", { dni }, signal),

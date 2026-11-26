@@ -1,7 +1,5 @@
-# Export časové řady do souboru: CSV pro programy, XLSX pro Excel.
-# Spouští ho api.py v samostatném procesu: skládání souboru je náročné na procesor
-# a ve vlákně serveru by zdržovalo všechny ostatní požadavky (Python v jednom
-# procesu provádí kód vždy jen v jednom vlákně naráz, GIL).
+# Export časové řady do CSV a XLSX.
+# Volá se z api.py v samostatném procesu, aby skládání velkých tabulek neblokovalo server.
 
 import csv
 import io
@@ -13,8 +11,6 @@ ZDROJ_DAT = "Český hydrometeorologický ústav (ČHMÚ), otevřená data, lice
 TYP_CSV = "text/csv; charset=utf-8"
 TYP_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-# Texty souboru v jazyce stránky (parametr jazyk). Hodnoty a časy jsou v obou stejné,
-# liší se záhlaví, list s informacemi a v Excelu zápis času.
 TEXTY = {
     "cs": {
         "csv": ["cas_utc", "cas_mistni", "hodnota", "overeno"],
@@ -45,7 +41,7 @@ TEXTY = {
         "vytvoreno": "Created (UTC)",
         "kroky": {"puvodni": "original measuring step (usually 10 minutes)", "hodina": "hourly means",
                   "den": "daily means (day in UTC)", "mesic": "monthly means (month in UTC)"},
-        # české názvy veličin a řad jsou z databáze; anglicky jen ty, ze kterých se řada skládá (dotazy.RADY)
+        # anglické názvy řad (české bereme z databáze)
         "veliciny": {"H": "Water level", "Q": "Discharge", "T": "Water temperature"},
         "nazvy_rad": {"H": "Water level", "Q": "Discharge", "TH": "Water temperature",
                       "HH": "Hourly mean water levels", "HD": "Daily mean water levels",
@@ -56,11 +52,9 @@ TEXTY = {
 
 
 class ChybaExportu(Exception):
-    pass                                       # export nejde vytvořit (chybí balíček); API odpoví 500
+    pass
 
 
-# Celý export v pracovním procesu: vlastní spojení s databází, výběr řady stejně jako
-# pro graf, složení souboru. Vrací (obsah, typ obsahu, jméno souboru).
 def vytvor(databaze: str, stanice: dict, velicina: str, od, do, krok: str, format_souboru: str,
            max_radku: int, jazyk: str = "cs") -> tuple[bytes, str, str]:
     spojeni = dotazy.otevri_pro_cteni(databaze)
@@ -77,13 +71,12 @@ def vytvor(databaze: str, stanice: dict, velicina: str, od, do, krok: str, forma
         obsah, typ = _xlsx(stanice, vysledek, praha, texty), TYP_XLSX
 
     jmeno = f"{stanice['dbc']}_{velicina}_{vysledek['krok']}"
-    if vysledek["od"]:                                  # prázdná řada období nemá
+    if vysledek["od"]:
         jmeno += "_" + "-".join(vysledek[k][:10].replace("-", "") for k in ("od", "do"))
     return obsah, typ, f"{jmeno}.{format_souboru}"
 
 
-# Místní čas do exportu. Windows nemá databázi časových pásem v systému,
-# dodává ji balíček tzdata (requirements.txt).
+# na Windows je pro ZoneInfo potřeba balíček tzdata
 def _praha():
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
@@ -102,15 +95,14 @@ def _radky(vysledek: dict, praha):
 
 def _csv(vysledek: dict, praha, texty: dict) -> bytes:
     vystup = io.StringIO()
-    zapisovac = csv.writer(vystup, lineterminator="\r\n")     # konce řádků podle RFC 4180
+    zapisovac = csv.writer(vystup, lineterminator="\r\n")
     zapisovac.writerow(texty["csv"] if vysledek["krok"] == "puvodni" else texty["csv_prumery"])
     for text_utc, _, mistni, hodnoty, overeno in _radky(vysledek, praha):
-        zapisovac.writerow([text_utc, mistni.isoformat(), *hodnoty, int(overeno)])   # None -> prázdné pole
+        zapisovac.writerow([text_utc, mistni.isoformat(), *hodnoty, int(overeno)])
     return vystup.getvalue().encode("utf-8")
 
 
-# Excel s českým nastavením čte v CSV desetinnou tečku jako datum,
-# proto je pro něj zvlášť XLSX: čísla jsou čísla a časy skutečná data.
+# pro Excel je zvlášť XLSX, v CSV si české nastavení občas plete desetinnou tečku s datem
 def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
     try:
         from openpyxl import Workbook
@@ -118,7 +110,7 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
     except ImportError:
         raise ChybaExportu("chybí balíček openpyxl: pip install openpyxl") from None
 
-    kniha = Workbook(write_only=True)              # zapisuje řádek po řádku, šetří paměť
+    kniha = Workbook(write_only=True)
     data = kniha.create_sheet(texty["data"])
     for sloupec, sirka in zip("ABCDEF", (19, 19, 14, 12, 12, 9)):
         data.column_dimensions[sloupec].width = sirka
@@ -133,7 +125,7 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
     for _, utc, mistni, hodnoty, overeno in _radky(vysledek, praha):
         casy = []
         for cas in (utc, mistni):
-            bunka = WriteOnlyCell(data, value=cas.replace(tzinfo=None))   # Excel časové pásmo nezná
+            bunka = WriteOnlyCell(data, value=cas.replace(tzinfo=None))   # Excel nebere timezone
             bunka.number_format = texty["format_casu"]
             casy.append(bunka)
         data.append([*casy, *hodnoty, texty["ano"] if overeno else texty["ne"]])

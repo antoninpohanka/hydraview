@@ -1,7 +1,4 @@
-// Záložka Přehled: co se teď děje v celém povodí, bez klikání na stanici. Stav povodí
-// (stanice podle stavu), kde voda stoupá, co čekají předpovědi ČHMÚ a Bohumín, kde Odra
-// opouští Česko. Data: /api/info a /api/stanice (má je app.js), /api/predpovedi a pro graf
-// Bohumína jeho detail, řada a předpověď. Klik na stanici ji otevře na Mapě (priVyberu).
+// Záložka Přehled: souhrn stavu povodí, stoupající stanice, očekávání předpovědí a graf závěrového profilu Bohumín.
 
 import { api } from "./api.js";
 import * as f from "./format.js";
@@ -10,18 +7,18 @@ import { ikona } from "./ikony.js";
 import { t } from "./jazyk.js";
 import { PORADI, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 
-const ZAVER = "294000";                         // Bohumín: závěrový profil české části Odry
+const ZAVER = "294000";   // Bohumín
 const VAZNE = ["extremni", "spa3", "spa2", "spa1"];
-const SKUPINY = [...VAZNE, "sucho", "bez_dat"];  // stavy, u kterých se vypíšou jednotlivé stanice
+const SKUPINY = [...VAZNE, "sucho", "bez_dat"];
 const STOUPA = ["rychle_stoupajici", "stoupajici"];
-const STARA_DATA = 3 * 3600e3;                  // jako v seznamu: starší měření = stahování asi neběží
+const STARA_DATA = 3 * 3600e3;
 
 export class Prehled {
   constructor(prvek, { priVyberu }) {
     this.prvek = prvek;
     this.info = null;
     this.prvky = [];
-    this.predpovedi = null;                     // null = načítá se, false = nepodařilo se
+    this.predpovedi = null;   // null = načítá se, false = chyba
     this.zaver = null;
     this.graf = null;
     prvek.addEventListener("click", (u) => {
@@ -30,7 +27,6 @@ export class Prehled {
     });
   }
 
-  // Při otevření záložky a po obnově dat (znovu = načíst i předpovědi a Bohumín)
   async zobraz(info, prvky, { znovu = false } = {}) {
     this.info = info;
     this.prvky = prvky;
@@ -72,7 +68,7 @@ export class Prehled {
     if (posun !== undefined) this.prvek.closest(".stranka").scrollTop = posun;
   }
 
-  // --- Stav povodí -----------------------------------------------------------------------
+  // Stav povodí
 
   #kartaStavu() {
     const podleStavu = {};
@@ -132,7 +128,7 @@ export class Prehled {
         ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}${predpoved}</span></p>`;
   }
 
-  // --- Kde voda stoupá -------------------------------------------------------------------
+  // Stoupající hladiny
 
   #kartaStoupani() {
     const stoupa = this.prvky.filter((p) => STOUPA.includes(p.properties.tendence))
@@ -168,7 +164,7 @@ export class Prehled {
     </button></li>`;
   }
 
-  // --- Předpovědi ČHMÚ -------------------------------------------------------------------
+  // Předpovědi
 
   async #nactiPredpovedi() {
     try {
@@ -193,7 +189,7 @@ export class Prehled {
       return;
     }
     const podleId = new Map(this.prvky.map((p) => [p.id, p]));
-    // platí jen běh, který ještě neskončil před posledním měřením stanice (jako v detailu)
+    // bereme jen předpovědi, které končí až za posledním měřením
     const platne = this.predpovedi.filter((p) => {
       const stanice = podleId.get(p.stanice);
       const posledni = stanice?.properties.cas ?? this.info?.posledni_mereni;
@@ -232,7 +228,7 @@ export class Prehled {
     if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
-  // --- Bohumín ---------------------------------------------------------------------------
+  // Bohumín (závěrový profil)
 
   async #nactiZaver() {
     const prvek = this.prvky.find((p) => p.properties.dbc === ZAVER);
@@ -264,7 +260,7 @@ export class Prehled {
     this.graf?.znic();
     this.graf = null;
     if (this.zaver === false) {
-      karta.hidden = true;                      // Bohumín v databázi není nebo nejde načíst
+      karta.hidden = true;
       return;
     }
     if (this.zaver === null) {

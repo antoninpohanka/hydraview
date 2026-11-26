@@ -1,8 +1,5 @@
-// Testy funkcí frontendu, které nepotřebují server: časová osa a osa y grafu, zápis čísel
-// a časů, dny překročení průtoku, angličtina, pomocné funkce Analýzy a našeptávač hledání.
-// Spuštění: v prohlížeči stránka /testy.html
-// (při běžícím API). Časové testy počítají s pásmem Europe/Prague (SEČ a SELČ), v jiném
-// se přeskočí.
+// Jednoduché browser testy pro čisté JS funkce frontendu (spouští se otevřením /testy.html).
+// Časové testy vyžadují zónu Europe/Prague, v jiném pásmu se přeskočí.
 
 import { median, procento, tridaProcent, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
@@ -30,7 +27,7 @@ function rovno(skutecne, ocekavane, popis = "") {
 const praha = Intl.DateTimeFormat().resolvedOptions().timeZone === "Europe/Prague";
 const cas = (text) => new Date(text).getTime();
 
-// --- časová osa ---------------------------------------------------------------
+// Časová osa
 
 test("hodina je vždy 60 minut, i přes změnu času", () => {
   rovno(osa.pridej(cas("2026-10-25T00:30:00Z"), 1, "hour"), cas("2026-10-25T01:30:00Z"));
@@ -38,7 +35,7 @@ test("hodina je vždy 60 minut, i přes změnu času", () => {
 
 test("přičtení dne a měsíce v místním čase", () => {
   if (!praha) return;
-  // 24. 10. 12:00 SELČ + 1 den = 25. 10. 12:00 SEČ: v UTC je to 25 hodin
+  // přes přechod SELČ -> SEČ je den dlouhý 25 hodin
   rovno(osa.pridej(cas("2026-10-24T10:00:00Z"), 1, "day"), cas("2026-10-25T11:00:00Z"));
   rovno(osa.pridej(cas("2026-01-15T11:00:00Z"), 1, "month"), cas("2026-02-15T11:00:00Z"));
 });
@@ -46,15 +43,15 @@ test("přičtení dne a měsíce v místním čase", () => {
 test("začátek dne, týdne (pondělí) a měsíce", () => {
   if (!praha) return;
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "day"), cas("2026-10-27T23:00:00Z"));
-  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "week"), cas("2026-10-25T23:00:00Z"));      // pondělí 26. 10.
-  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "month"), cas("2026-09-30T22:00:00Z"));     // 1. 10. SELČ
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "week"), cas("2026-10-25T23:00:00Z"));
+  rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "month"), cas("2026-09-30T22:00:00Z"));
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "year"), cas("2025-12-31T23:00:00Z"));
 });
 
 test("rozdíl počítá jen celé jednotky", () => {
   rovno(osa.rozdil(cas("2026-10-18T12:00:00Z"), cas("2026-10-18T09:30:00Z"), "hour"), 2);
   if (!praha) return;
-  rovno(osa.rozdil(cas("2026-10-26T11:00:00Z"), cas("2026-10-24T10:00:00Z"), "day"), 2);  // přes změnu času
+  rovno(osa.rozdil(cas("2026-10-26T11:00:00Z"), cas("2026-10-24T10:00:00Z"), "day"), 2);
   rovno(osa.rozdil(cas("2026-10-26T09:00:00Z"), cas("2026-10-24T10:00:00Z"), "day"), 1);
   rovno(osa.rozdil(cas("2026-03-14T12:00:00Z"), cas("2026-01-20T12:00:00Z"), "month"), 1);
   rovno(osa.rozdil(cas("2026-01-20T12:00:00Z"), cas("2026-03-14T12:00:00Z"), "month"), -1);
@@ -67,12 +64,12 @@ test("popisky osy česky", () => {
   rovno(formatCasu(cas("2026-10-18T12:00:00Z"), "day"), "18. 10.");
 });
 
-// --- zápis čísel a časů ------------------------------------------------------------
+// Formátování
 
 test("čísla podle veličiny", () => {
   rovno(f.cislo(170, "H"), "170");
   rovno(f.cislo(145.25, "H"), "145,3");
-  rovno(f.cislo(1520, "Q"), "1\u00a0520");                 // mezera mezi tisíci je nezlomitelná
+  rovno(f.cislo(1520, "Q"), "1\u00a0520");
   rovno(f.cislo(9.0412, "Q"), "9,04");
   rovno(f.cislo(0.02346, "Q"), "0,0235");
   rovno(f.cislo(12.5, "T"), "12,5");
@@ -108,7 +105,7 @@ test("jednotky", () => {
   rovno(f.jednotka("cm"), "cm");
 });
 
-// --- dny překročení (M-denní průtoky Bohumína) ------------------------------------------
+// Dny překročení (M-denní průtoky Bohumína)
 
 const BOHUMIN = [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [180, 26.8], [210, 23.1],
                  [240, 19.6], [270, 16.8], [300, 14.2], [330, 11.3], [355, 8.36], [364, 6.55]]
@@ -116,20 +113,20 @@ const BOHUMIN = [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [
 
 test("dny překročení mezi M-denními průtoky", () => {
   rovno(dnyPrekroceni(26.8, BOHUMIN), "asi 180 dní v roce");
-  rovno(dnyPrekroceni(9.0, BOHUMIN), "asi 350 dní v roce");      // 330 + (11,3 − 9) / (11,3 − 8,36) × 25
+  rovno(dnyPrekroceni(9.0, BOHUMIN), "asi 350 dní v roce");
   rovno(dnyPrekroceni(100, BOHUMIN), "méně než 30 dní v roce");
   rovno(dnyPrekroceni(5, BOHUMIN), "více než 364 dní v roce");
   rovno(dnyPrekroceni(5, []), null);
 });
 
-// --- grafy -----------------------------------------------------------------------------
+// Grafy
 
 test("osa y: okraj nahoře i dole, průtok ne pod nulu", () => {
   const prutok = { min: 0.5, max: 50.5 };
-  okrajOsy(prutok, "Q");                                      // okraj 3 % z 50 = 1,5
+  okrajOsy(prutok, "Q");
   rovno([prutok.min, prutok.max], [0, 52]);
   const stav = { min: -4, max: 46 };
-  okrajOsy(stav, "H");                                        // vodní stav pod nulou být může
+  okrajOsy(stav, "H");
   rovno([stav.min, stav.max], [-5.5, 47.5]);
   const prazdna = { min: null, max: null };
   okrajOsy(prazdna, "Q");
@@ -150,9 +147,8 @@ test("název stavu uprostřed věty: zkratka SPA zůstane velkými", () => {
   rovno(prvniMalym("Normální stav"), "normální stav");
 });
 
-// --- angličtina --------------------------------------------------------------------------
+// Angličtina
 
-// Test v angličtině; jazyk se vrátí na češtinu, i když test neprojde.
 function anglicky(nazev, telo) {
   test(nazev, () => {
     nastavJazyk("en");
@@ -190,7 +186,7 @@ anglicky("anglicky: stavy, tendence, veličiny, povodí, limity v grafu", () => 
   rovno(f.nazevVeliciny("Q"), "Discharge");
   rovno(f.nazevPovodi("2-01", "Odra po Opavu"), "Odra down to the Opava");
   rovno(f.nazevUkazatele("HD", "Průměrné denní vodní stavy"), "Daily mean water levels");
-  rovno(f.nazevUkazatele("XY", "Neznámý ukazatel"), "Neznámý ukazatel");     // neznámý zůstane česky
+  rovno(f.nazevUkazatele("XY", "Neznámý ukazatel"), "Neznámý ukazatel");
   rovno(caryLimitu({ spa1: 400, sucho: null }, "H").map((c) => c.popis), ["Level 1 400"]);
   rovno(MESICE_EN[6], "July");
 });
@@ -218,7 +214,7 @@ test("statické texty stránky: data-en a data-en-<atribut>", () => {
   rovno([obal.firstChild.textContent, obal.lastChild.placeholder], ["Zavřít", "Hledat"]);
 });
 
-// --- záložka Analýza a hledání --------------------------------------------------------------
+// Analýza a našeptávač
 
 test("analýza: třídy průtoku proti obvyklému", () => {
   rovno([49.9, 50, 79.9, 80, 119.9, 120, 199.9, 200, null].map(tridaProcent),
@@ -246,16 +242,16 @@ test("našeptávač: pořadí návrhů a klávesy", () => {
     const stanice = (id, nazev, tok) => ({ id, properties: { nazev, tok, dbc: id, stav: "normalni" } });
     n.nastavStanice([stanice("1", "Krnov", "Opava"), stanice("2", "Opava", "Opava"), stanice("3", "Děhylov", "Opava"),
                      stanice("4", "Bohumín", "Odra")]);
-    n.zobraz("op");                          // název začíná dotazem, pak tok (podle názvu)
+    n.zobraz("op");
     rovno([...seznam.querySelectorAll("li[data-id]")].map((li) => li.dataset.id), ["2", "3", "1"]);
     rovno([pole.getAttribute("aria-expanded"), pole.getAttribute("aria-activedescendant")], ["true", "navrh-0"]);
     n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
     n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));     // za posledním zase první
+    n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
     n.klavesa(new KeyboardEvent("keydown", { key: "ArrowDown" }));
     n.klavesa(new KeyboardEvent("keydown", { key: "Enter" }));
     rovno([vybrano, seznam.hidden, pole.getAttribute("aria-expanded")], ["3", true, "false"]);
-    n.zobraz("bohu");                         // bez diakritiky
+    n.zobraz("bohu");
     rovno(seznam.querySelector("li[data-id]").dataset.id, "4");
     n.zobraz("xyz");
     rovno(seznam.querySelectorAll("li[data-id]").length, 0);
@@ -265,7 +261,7 @@ test("našeptávač: pořadí návrhů a klávesy", () => {
   }
 });
 
-// --- výsledek ---------------------------------------------------------------------------
+// Výpis výsledků
 
 const chyby = vysledky.filter((v) => !v.ok);
 window.vysledekTestu = { testu: vysledky.length, chyb: chyby.length, chyby };

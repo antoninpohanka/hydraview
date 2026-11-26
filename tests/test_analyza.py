@@ -1,13 +1,8 @@
-"""
-test_analyza.py -- automatické testy analýzy dlouhých řad (backend/analyza.py), přehledu
-předpovědí (dotazy.prehled_predpovedi) a jejich adres v API.
+"""Testy dlouhodobé analýzy (backend/analyza.py), přehledu předpovědí a jejich API endpointů.
 
-Spuštění ze složky projektu, spolu s ostatními testy:
-    python -m unittest -v
-
-Pokusná databáze má jednoduchá čísla, aby šlo výsledky spočítat zpaměti: stanice X má
-denní průtoky za roky 2001, 2003 (jen půl roku) a 2004, rok 2002 a 2005 až 2025 chybí,
-v roce 2026 jsou provozní desetiminutová data od 1. 1. do 9. 2.
+Testovací databáze používá jednoduchá čísla pro snadnou kontrolu z hlavy:
+stanice X má denní průtoky za roky 2001, 2003 (půl roku) a 2004, od 1. 1. do 9. 2. 2026
+provozní desetiminutová data.
 """
 
 import math
@@ -20,14 +15,13 @@ from fastapi.testclient import TestClient
 
 from backend import analyza, api, db, dotazy
 
-X = "0-203-1-100000"      # stanice s průtokem: denní ověřené 2001–2004, provozní 2026
-Y = "0-203-1-100100"      # jen provozní vodní stav, bez průtoku
-Z = "0-203-1-100200"      # mimo zájmové území (s předpovědí, do přehledu nepatří)
+X = "0-203-1-100000"  # Q: ověřené 2001-2004 + provozní 2026
+Y = "0-203-1-100100"  # jen provozní H
+Z = "0-203-1-100200"  # mimo zájmové území
 DNES = date(2026, 2, 10)
 
 
 def dny(od: date, do: date):
-    """Dny od `od` do `do` včetně."""
     den = od
     while den <= do:
         yield den
@@ -39,7 +33,6 @@ def ts(den: date, hodina: int = 0, minuta: int = 0) -> str:
 
 
 def denni_hodnota_x(den: date) -> float | None:
-    """Denní průtok stanice X podle roku; zvláštní dny pro stupně a sucho."""
     zvlastni = {date(2001, 3, 10): 100.0, date(2001, 3, 11): 160.0, date(2001, 8, 1): 1.0,
                 date(2004, 7, 1): 60.0}
     if den in zvlastni:
@@ -80,7 +73,7 @@ def postav_databazi(cesta: str) -> None:
             hodnota = denni_hodnota_x(den)
             if hodnota is not None:
                 mereni.append((X, "QD", ts(den), hodnota))
-        mereni.append((X, "QD", ts(date(2026, 1, 5)), 7.0))        # ověřená má přednost před provozními
+        mereni.append((X, "QD", ts(date(2026, 1, 5)), 7.0))  # ověřená má přednost před provozními
         for den in dny(date(2026, 1, 1), date(2026, 2, 9)):
             for minut in range(0, 24 * 60, 10):
                 mereni.append((X, "Q", ts(den, minut // 60, minut % 60), 5.0))
@@ -106,7 +99,6 @@ def postav_databazi(cesta: str) -> None:
 
 
 class SDatabazi(unittest.TestCase):
-    """Jedna pokusná databáze pro celou třídu."""
 
     @classmethod
     def setUpClass(cls):
@@ -150,9 +142,9 @@ class TestUplnosti(SDatabazi):
 
     def test_roky_od_prvniho_do_posledniho(self):
         u = self.a["uplnost"]
-        self.assertEqual(u["let"], 26)                                    # 2001 až 2026
+        self.assertEqual(u["let"], 26)
         self.assertEqual(u["chybi"], [[2002, 2002], [2005, 2025]])
-        self.assertEqual(u["neuplne"], [2003])                            # běžící rok 2026 se nepočítá
+        self.assertEqual(u["neuplne"], [2003])  # běžící rok 2026 se nepočítá
 
     def test_bezici_rok(self):
         rok = self.a["uplnost"]["roky"][-1]
@@ -198,22 +190,22 @@ class TestMesicu(SDatabazi):
         m = self.a["mesice"]
         self.assertEqual(m["rok"], 2026)
         self.assertAlmostEqual(m["mesice"][0]["letos"], (30 * 5 + 7) / 31, places=4)
-        self.assertIsNone(m["mesice"][1]["letos"])                        # únor jen 9 dní
+        self.assertIsNone(m["mesice"][1]["letos"])  # únor má jen 9 dní
 
     def test_rozpeti_z_ostatnich_let(self):
         m = self.a["mesice"]
-        self.assertEqual(m["pasmo"], "min_max")                           # méně než 10 let
+        self.assertEqual(m["pasmo"], "min_max")
         leden = m["mesice"][0]
         self.assertEqual((leden["let"], leden["dolni"], leden["median"], leden["horni"]), (3, 10.0, 20.0, 30.0))
         cervenec = m["mesice"][6]
-        self.assertEqual(cervenec["let"], 2)                              # 2003 končí červnem
+        self.assertEqual(cervenec["let"], 2)  # 2003 končí červnem
         self.assertAlmostEqual(cervenec["horni"], (30 * 30 + 60) / 31, places=4)
 
     def test_percentily_od_deseti_let(self):
         rada = [(den, float(den.year - 2000), True) for den in dny(date(2001, 1, 1), date(2012, 12, 31))]
         m = analyza._mesice(rada)
         self.assertEqual(m["pasmo"], "p10_p90")
-        leden = m["mesice"][0]                                           # 2001 až 2011 = 1 až 11, 2012 je „letos“
+        leden = m["mesice"][0]
         self.assertEqual((leden["let"], leden["median"], leden["dolni"], leden["horni"], leden["letos"]),
                          (11, 6.0, 2.0, 10.0, 12.0))
 
@@ -227,19 +219,19 @@ class TestRoku(SDatabazi):
         self.assertAlmostEqual(r2001["prumer"], (362 * 10 + 100 + 160 + 1) / 365, places=4)
         self.assertEqual((r2001["maximum"], r2001["maximum_datum"]), (160.0, "2001-03-11"))
         self.assertEqual((r2001["minimum"], r2001["minimum_datum"]), (1.0, "2001-08-01"))
-        self.assertEqual(r2001["klouzavy"], {"prumer": None, "maximum": None, "minimum": None})   # méně než 7 let
+        self.assertEqual(r2001["klouzavy"], {"prumer": None, "maximum": None, "minimum": None})
 
     def test_klouzavy_prumer(self):
         rada = [(den, float(den.year - 2000), True) for den in dny(date(2001, 1, 1), date(2012, 12, 31))
                 if den.year != 2005]
         roky = {r["rok"]: r["klouzavy"]["prumer"] for r in analyza._roky(rada)}
-        self.assertIsNone(roky[2007])                                     # 2001–2007 bez 2005 = 6 let
+        self.assertIsNone(roky[2007])  # 2001-2007 bez 2005 = 6 let (< 7)
         self.assertAlmostEqual(roky[2008], (1 + 2 + 3 + 4 + 6 + 7 + 8) / 7, places=4)
-        self.assertAlmostEqual(roky[2012], (3 + 4 + 6 + 7 + 8 + 9 + 10 + 11 + 12) / 9, places=4)   # okno 2003 až 2012
+        self.assertAlmostEqual(roky[2012], (3 + 4 + 6 + 7 + 8 + 9 + 10 + 11 + 12) / 9, places=4)
 
     def test_klouzavy_prumer_maxim_a_minim(self):
         rada = [(den, 1.0 + (den.year - 2000) * (den.month == 6), True) for den in dny(date(2001, 1, 1), date(2010, 12, 31))]
-        posledni = analyza._roky(rada)[-1]["klouzavy"]                     # maxima 2 až 11 (červen), minima 1
+        posledni = analyza._roky(rada)[-1]["klouzavy"]
         self.assertEqual((posledni["maximum"], posledni["minimum"]), (6.5, 1.0))
 
 
@@ -267,7 +259,7 @@ class TestExtremu(SDatabazi):
         d = analyza._dny_ve_stavech(rada, "H", {"sucho": 30.0}, "H")
         self.assertEqual(d["roky"][0]["sucho"], 1)
         d = analyza._dny_ve_stavech(rada, "Q", {"sucho": 30.0}, "H")
-        self.assertEqual(d["roky"][0]["sucho"], 0)                        # průtok: jen pod limitem
+        self.assertEqual(d["roky"][0]["sucho"], 0)  # průtok bere jen ostře pod limitem
 
     def test_bez_limitu(self):
         self.assertIsNone(analyza._dny_ve_stavech([(date(2020, 1, 1), 1.0, True)], "H", {"spa1": None}, "H"))
@@ -280,7 +272,7 @@ class TestPovodi(SDatabazi):
         p = analyza.povodi_proti_normalu(self.spojeni, 30)
         self.assertEqual((p["od"], p["do"], p["obdobi_normalu"]), ("2026-01-11", "2026-02-09", "2001 - 2004"))
         stanice = {s["stanice"]: s for s in p["stanice"]}
-        self.assertEqual(set(stanice), {X, Y})                            # Z je mimo území
+        self.assertEqual(set(stanice), {X, Y})
         x = stanice[X]
         self.assertEqual((x["dni"], x["prumer"]), (30, 5.0))
         self.assertAlmostEqual(x["normal"], (21 * 4 + 9 * 10) / 30, places=4)
@@ -290,7 +282,7 @@ class TestPovodi(SDatabazi):
     def test_malo_dni(self):
         p = analyza.povodi_proti_normalu(self.spojeni, 7)
         x = next(s for s in p["stanice"] if s["stanice"] == X)
-        self.assertEqual((x["dni"], x["procent"]), (7, 50.0))             # únor: 5 proti 10
+        self.assertEqual((x["dni"], x["procent"]), (7, 50.0))
 
     def test_prazdna_databaze(self):
         with tempfile.TemporaryDirectory() as slozka:
@@ -315,7 +307,6 @@ class TestPrehleduPredpovedi(SDatabazi):
 
 
 class TestAdres(unittest.TestCase):
-    """Adresy API nad stejnou pokusnou databází."""
 
     @classmethod
     def setUpClass(cls):

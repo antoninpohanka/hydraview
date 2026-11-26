@@ -1,6 +1,5 @@
-// Detail stanice v panelu: aktuální stav, graf s předpovědí a limity, charakteristiky,
-// měrná křivka, přesnost předpovědí a údaje o stanici. Data z API (api.js); pomalejší
-// části (křivka, přesnost) se načtou, až je uživatel rozbalí.
+// Detail stanice v bočním panelu: aktuální stav, graf s předpovědí a limity,
+// charakteristiky, měrná křivka a přesnost předpovědí.
 
 import { api, ChybaApi } from "./api.js";
 import * as f from "./format.js";
@@ -9,7 +8,7 @@ import { ikona } from "./ikony.js";
 import { jazyk, t } from "./jazyk.js";
 import { TENDENCE, stav, stylBarvy } from "./stavy.js";
 
-// Období grafu: kolik dní před posledním měřením. „vse“ = od první hodnoty veličiny.
+// Počet dní před posledním měřením (vse = celá řada)
 export const OBDOBI = {
   "3d": { cs: "3 dny", en: "3 days", dni: 3 },
   "7d": { cs: "Týden", en: "Week", dni: 7 },
@@ -29,14 +28,11 @@ const popisKroku = (krok) => ({
   mesic: t("měsíční průměry", "monthly means"),
 })[krok] ?? krok;
 const SIPKA = ikona("dolu").replace('class="ikona"', 'class="ikona sipka"');
-// řádky tabulky limitů: kód, stav, jehož barvou se kreslí tečka (Q50 jako extrémní povodeň)
+// Kód limitu + stav pro barvu tečky (Q50 používá barvu extrémní povodně)
 const LIMITY = [["sucho", "sucho"], ["spa1", "spa1"], ["spa2", "spa2"], ["spa3", "spa3"], ["q50", "extremni"]];
 const nazevLimitu = (kod) => (kod === "q50" ? t("Úroveň Q50", "Q50 level") : stav(kod).nazev);
 
 export class Detail {
-  // priZmene(nastaveni): zapsat do adresy; priChybe(text): snackbar; priRozsireni(): široký panel;
-  // priAnalyze(id): záložka Analýza s touto stanicí; popisZpet(): kam vede šipka zpět (seznam,
-  // nebo záložka, ze které se stanice otevřela)
   constructor(prvek, { priZavreni, priZmene, priChybe, priRozsireni, priAnalyze, popisZpet }) {
     this.prvek = prvek;
     this.priAnalyze = priAnalyze;
@@ -47,17 +43,17 @@ export class Detail {
     this.priRozsireni = priRozsireni;
     this.id = null;
     this.detail = null;
-    this.chyba = null;                       // proč se stanice nenačetla (po změně jazyka se vypíše znovu)
+    this.chyba = null; // držíme si chybu pro případ přepnutí jazyka
     this.nastaveni = { ...VYCHOZI };
     this.grafy = [];
-    this.prerusit = null;                    // AbortController běžícího načítání
+    this.prerusit = null;
     this.prerusitGraf = null;
   }
 
   async otevri(id, nastaveni = {}) {
     const stejna = id === this.id && this.detail;
     this.nastaveni = { ...VYCHOZI, ...nastaveni };
-    if (stejna) {                            // jen jiné období nebo veličina: stačí graf
+    if (stejna) { // jen změna období nebo veličiny
       this.#doplnVelicinu();
       this.#nastavOvladani();
       await this.#nactiGraf();
@@ -65,7 +61,7 @@ export class Detail {
     }
     this.#uklid();
     this.id = id;
-    this.detail = null;                      // údaje předchozí stanice už neplatí
+    this.detail = null;
     this.chyba = null;
     this.prerusit = new AbortController();
     const signal = this.prerusit.signal;
@@ -84,8 +80,7 @@ export class Detail {
     await this.#nactiGraf();
   }
 
-  // Veličina z adresy, kterou stanice nemá (nebo žádná): ta, podle které se vyhlašují SPA,
-  // jinak první, kterou stanice má.
+  // Výchozí veličina: ta, podle které se vyhlašují SPA, jinak první dostupná.
   #doplnVelicinu() {
     const veliciny = this.detail.veliciny.map((v) => v.velicina);
     if (!veliciny.includes(this.nastaveni.velicina)) {
@@ -101,7 +96,6 @@ export class Detail {
     this.prvek.innerHTML = "";
   }
 
-  // Popisek šipky zpět, když se detail nevykresluje znovu (návrat na Mapu na tutéž stanici)
   aktualizujZpet() {
     const tlacitko = this.prvek.querySelector("[data-akce=zpet]");
     if (!tlacitko) return;
@@ -115,12 +109,10 @@ export class Detail {
     this.prvek.querySelector("[data-akce=zpet]")?.addEventListener("click", () => this.priZavreni());
   }
 
-  // Po změně jazyka: celý detail znovu z už načtených údajů, graf se načte znovu. Rozbalené
-  // karty (křivka, přesnost) zůstanou rozbalené a posun panelu zůstane, kde byl.
+  // Překreslí detail z už načtených dat v novém jazyce a zachová rozbalené karty i scroll.
   async preloz() {
     if (this.id && this.chyba) { this.#zobrazChybu(); return; }
-    if (!this.id || !this.detail) return;           // detail se ještě načítá: vypíše se už v novém jazyce
-    // detail má po překladu stejné části ve stejném pořadí, rozbalené jdou poznat podle pořadí
+    if (!this.id || !this.detail) return;
     const rozbalene = [...this.prvek.querySelectorAll("details")].map((d) => d.open);
     const pohled = this.prvek.closest(".pohled");
     const posun = pohled?.scrollTop;
@@ -131,23 +123,22 @@ export class Detail {
     await this.#nactiGraf();
   }
 
-  // Obnova aktuálních hodnot bez překreslení celého panelu (automatická obnova dat).
+  // Obnova aktuálních hodnot v pozadí bez překreslení celého panelu.
   async obnov() {
     if (!this.id || !this.detail) return;
     const id = this.id;
     try {
       const novy = await api.detail(id);
-      // mezitím mohl uživatel otevřít jinou stanici: tu by staré údaje přepsaly
       if (id !== this.id || novy.aktualni.cas === this.detail.aktualni.cas) return;
       this.detail = novy;
       const stary = this.prvek.querySelector(".hrdina");
       const novyHrdina = htmlNaPrvek(this.#hrdina());
-      // řádek s předpovědí zůstane, než se načte nový, jinak by karta na chvíli poskočila
+      // starou předpověď necháme do načtení nové, ať karta neposkočí
       novyHrdina.querySelector(".predpoved-stavu").innerHTML = stary?.querySelector(".predpoved-stavu")?.innerHTML ?? "";
       stary?.replaceWith(novyHrdina);
       this.#nactiPredpovedStavu();
       if (!this.nastaveni.od && !this.nastaveni.do) await this.#nactiGraf();
-    } catch { /* obnova v pozadí: chybu ukáže až další akce uživatele */ }
+    } catch { /* obnova v pozadí, chyba až při akci uživatele */ }
   }
 
   #uklid() {
@@ -158,13 +149,13 @@ export class Detail {
     this.grafRady = null;
   }
 
-  // --- Vykreslení ----------------------------------------------------------------
+  // Vykreslení
 
   #vykresli() {
     const d = this.detail;
     for (const graf of this.grafy) graf.znic();
     this.grafy = [];
-    this.grafRady = null;                    // zničený s ostatními; nový graf patří na nové plátno
+    this.grafRady = null;
     const zpet = this.popisZpet();
     const siroky = this.prvek.closest(".panel")?.classList.contains("siroky");
     const sirka = siroky ? t("Zúžit panel", "Narrow the panel") : t("Rozšířit panel", "Widen the panel");
@@ -257,7 +248,6 @@ export class Detail {
       </section>`;
   }
 
-  // Předpověď ČHMÚ pro veličinu, podle které se vyhlašují SPA: nejvyšší hodnota a stav.
   async #nactiPredpovedStavu(signal) {
     const d = this.detail;
     const velicina = d.spa_podle && d.predpovedi[d.spa_podle] ? d.spa_podle : d.predpovedi.H ? "H" : null;
@@ -334,7 +324,7 @@ export class Detail {
 
   #napojOvladaniGrafu() {
     const karta = this.prvek.querySelector(".karta-grafu");
-    if (!karta.querySelector("canvas")) return;                 // stanice bez měření
+    if (!karta.querySelector("canvas")) return;
     karta.querySelector(".skupina")?.addEventListener("click", (u) => {
       const b = u.target.closest("button[data-velicina]");
       if (b) this.#zmen({ velicina: b.dataset.velicina });
@@ -382,7 +372,7 @@ export class Detail {
     this.#nactiGraf();
   }
 
-  // Tlačítka podle nastavení; volby, které pro veličinu nebo období nedávají smysl, vypne.
+  // Vypne/skryje volby, které pro aktuální veličinu nebo období nedávají smysl.
   #nastavOvladani() {
     const karta = this.prvek.querySelector(".karta-grafu");
     if (!karta?.querySelector("canvas")) return;
@@ -471,13 +461,11 @@ export class Detail {
     }
     const konecPredpovedi = predpoved?.body?.length ? new Date(predpoved.body[predpoved.body.length - 1].cas).getTime() : null;
     const posledniMereni = rada.body.length ? new Date(rada.body[rada.body.length - 1].cas).getTime() : null;
-    // Předpověď, která skončila před posledním měřením, nic nepředpovídá (ukáže ji volba Starší předpovědi).
-    // A k oknu, které končí dávno před ní (třeba rok jen s ověřenými daty), nepatří.
+    // Předpověď kreslíme jen pokud zasahuje za poslední měření a patří k zobrazenému oknu.
     const zacatekPredpovedi = predpoved?.pocatek ? new Date(predpoved.pocatek).getTime() : null;
     const platna = n.predpoved && konecPredpovedi && (!posledniMereni ||
       (konecPredpovedi > posledniMereni && zacatekPredpovedi - posledniMereni < 2 * 864e5));
-    // „už skončila“ jen když opravdu skončila před posledním měřením; u dlouhého období (měsíční
-    // průměry) se platná předpověď jen nekreslí, 66 hodin by v něm stejně nebylo vidět
+    // Hlášku "už skončila" ukazujeme jen když opravdu skončila před posledním měřením.
     const posledniHodnota = d.veliciny.find((v) => v.velicina === n.velicina)?.do;
     const skoncila = konecPredpovedi && posledniHodnota && konecPredpovedi < new Date(posledniHodnota).getTime();
     const od = rada.od ? new Date(rada.od).getTime() : undefined;
@@ -521,7 +509,7 @@ export class Detail {
     karta.querySelector(".graf-legenda").innerHTML = polozky.join("");
   }
 
-  // --- Charakteristiky --------------------------------------------------------------
+  // Charakteristiky
 
   #kartaCharakteristik() {
     const ch = this.detail.charakteristiky;
@@ -537,8 +525,7 @@ export class Detail {
     const prekroceni = q !== null && ch.m_denni.length ? dnyPrekroceni(q, ch.m_denni) : null;
     if (prekroceni) udaje.push([t("Aktuální průtok je v průměru překročen", "The current discharge is on average exceeded"), prekroceni]);
 
-    // Q50 v katalogu (limit extrémní povodně) a v souboru N-letých průtoků se u stanic na Odře
-    // liší a ČHMÚ neuvádí proč: obě čísla na stránce, tak to říct rovnou.
+    // Q50 v katalogu a v tabulce N-letých průtoků se u stanic na Odře liší, tak na to upozorníme.
     const q50Katalog = this.detail.limity?.Q?.q50 ?? null;
     const q50Soubor = ch.n_lete.find((r) => r.n === 50)?.q ?? null;
     const q50 = `${f.cislo(q50Katalog, "Q")} m³/s`;
@@ -698,7 +685,7 @@ export class Detail {
     }
   }
 
-  // --- Údaje o stanici ------------------------------------------------------------
+  // Údaje o stanici
 
   #kartaInformaci() {
     const d = this.detail;
@@ -742,9 +729,9 @@ export class Detail {
   }
 }
 
-// Kolik dní v roce je průtok v průměru překročen: lineárně mezi M-denními průtoky.
+// Lineární interpolace počtu dní překročení mezi M-denními průtoky (s rostoucím M průtok klesá).
 export function dnyPrekroceni(q, mDenni) {
-  const body = [...mDenni].filter((r) => r.q !== null).sort((a, b) => a.m - b.m);   // průtok s M klesá
+  const body = [...mDenni].filter((r) => r.q !== null).sort((a, b) => a.m - b.m);
   if (!body.length) return null;
   const dni = (n) => t(`${n} dní v roce`, `${n} days a year`);
   if (q > body[0].q) return `${t("méně než", "less than")} ${dni(body[0].m)}`;
@@ -776,7 +763,7 @@ function chybaHtml(chyba, zpet) {
     <div class="upozorneni">${ikona("chyba")}<p>${text}</p></div>`;
 }
 
-// Název stavu doprostřed věty: malé jen první písmeno („normální stav“, „flood level 2“), zkratka SPA zůstane.
+// Malé první písmeno doprostřed věty (zkratky jako SPA zůstanou velké).
 export function prvniMalym(text) {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }

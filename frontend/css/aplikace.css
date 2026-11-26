@@ -1,17 +1,13 @@
-/* Rozvržení stránky: horní lišta, mapa přes celou plochu a panel se seznamem stanic
- * a detailem. Na širokém displeji je panel vlevo nad mapou, na úzkém (telefon) se
- * z něj stane spodní list, který jde vytáhnout.
- */
+/* Rozvržení aplikace: horní lišta, mapa, boční panel a stránky záložek (včetně mobilního layoutu). */
 
 .aplikace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  /* sloupec široký jako okno, ne jako nejširší obsah */
   grid-template-rows: var(--vyska-listy) 1fr;
   height: 100dvh;
 }
 
-/* --- Horní lišta ---------------------------------------------------------- */
+/* Horní lišta */
 
 .lista {
   position: relative;
@@ -38,7 +34,6 @@
   width: 44px;
   height: 44px;
   border-radius: 14px;
-  /* „squircle“: zaoblený čtverec, typický pro Expressive */
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
   flex: none;
@@ -61,7 +56,6 @@
   text-overflow: ellipsis;
 }
 
-/* úzký telefon: název se zkrátí, nepřeteče */
 .znak-text strong {
   font: var(--md-sys-typescale-emphasized-title-lg);
   white-space: nowrap;
@@ -73,9 +67,6 @@
   white-space: nowrap;
 }
 
-/* min-width: 0, jinak by pole nešlo zúžit pod svou výchozí šířku (asi 20 znaků) a lišta
-   by přetekla do strany */
-/* Hledání hned vpravo od záložek; volné místo zbude před tlačítky vpravo (margin-inline-end: auto) */
 .hledani-obal {
   position: relative;
   flex: 1;
@@ -92,16 +83,12 @@
   display: none;
 }
 
-/* jen na telefonu, kde je hledání dole (níž) */
 .lista-akce {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-/* Záložky Mapa, Přehled, Analýza. Na počítači propojená skupina tlačítek M3 Expressive jako
-   výběr veličiny v detailu (komponenty.css, .skupina), jen jsou to odkazy: každá záložka má
-   svou adresu (#/, #/prehled, #/analyza). Na telefonu plovoucí lišta dole (konec souboru). */
 .navigace {
   display: flex;
   align-items: center;
@@ -110,7 +97,6 @@
   margin-inline-start: 32px;
 }
 
-/* odstup od loga */
 .zalozky {
   display: flex;
   gap: 2px;
@@ -154,7 +140,6 @@
 
 .zalozky>a[aria-current="page"] {
   border-radius: 20px;
-  /* vybraná záložka se zakulatí celá, jako ve skupině tlačítek */
   background: var(--md-sys-color-secondary);
   color: var(--md-sys-color-on-secondary);
 }
@@ -163,7 +148,7 @@
   display: none;
 }
 
-/* Na menším počítači by se vedle záložek nevešlo hledání: bez podtitulu a názvu, zůstane ikona */
+/* na menším desktopu schováme text loga, ať se vejde hledání */
 @media (min-width: 840px) and (max-width: 1199px) {
   .znak-text {
     display: none;
@@ -174,7 +159,6 @@
   }
 }
 
-/* Návrhy stanic při hledání v Přehledu a Analýze (naseptavac.js) */
 .naseptavac {
   position: absolute;
   top: calc(100% + 6px);
@@ -237,7 +221,6 @@
   background: none;
 }
 
-/* Přepínač CZ | EN: propojená skupina jako řazení v seznamu, jen užší (lišta je na telefonu těsná) */
 .prepinac-jazyka {
   flex: none;
   margin-inline-end: 4px;
@@ -249,7 +232,7 @@
   letter-spacing: 0.04em;
 }
 
-/* Na telefonu je místo pro hledání vzácné: jen tlačítko druhého jazyka (EN na české stránce) */
+/* na úzkém displeji necháme jen tlačítko pro přepnutí na druhý jazyk */
 @media (max-width: 599px) {
   .prepinac-jazyka>button[aria-pressed="true"] {
     display: none;
@@ -260,13 +243,12 @@
   }
 }
 
-/* Texty v obou jazycích vedle sebe (dialog O platformě): vidět je jen ten, který má stránka */
 html:not([lang="en"]) [data-jazyk="en"],
 html[lang="en"] [data-jazyk="cs"] {
   display: none;
 }
 
-/* --- Plocha s mapou a panelem ------------------------------------------------- */
+/* Plocha s mapou a bočním panelem */
 
 .plocha {
   position: relative;
@@ -281,8 +263,7 @@ html[lang="en"] [data-jazyk="cs"] {
 
 .panel {
   position: absolute;
-  z-index: 1000;
-  /* nad mapou (Leaflet má vrstvy do 800) */
+  z-index: 1000;   /* nad vrstvami Leafletu */
   top: 8px;
   bottom: 16px;
   left: 16px;
@@ -301,9 +282,7 @@ html[lang="en"] [data-jazyk="cs"] {
   width: calc(100% - 32px);
 }
 
-/* Úchyt, kterým se panel na širokém displeji schová do boku a zase vysune (app.js, nastavPanel).
-   Je mimo panel, protože panel ořezává obsah (overflow: hidden); jezdí s ním stejně dlouho
-   a se stejnou křivkou. Na telefonu je místo něj tlačítko vlevo nahoře (níž). */
+/* úchyt pro schování/vysunutí panelu */
 .panel-prepinac {
   display: none;
 }
@@ -325,8 +304,7 @@ html[lang="en"] [data-jazyk="cs"] {
     background-color: var(--md-sys-color-surface-container-low);
     color: var(--md-sys-color-on-surface-variant);
     box-shadow: var(--md-sys-elevation-shadow-2);
-    clip-path: inset(-16px -16px -16px 0);
-    /* stín jen ven z panelu, ne přes něj */
+    clip-path: inset(-16px -16px -16px 0);   /* stín jen směrem ven od panelu */
     cursor: pointer;
     transition: left 500ms var(--md-sys-motion-easing-emphasized), opacity 150ms linear 350ms, visibility 0s 350ms,
       var(--ripple-transition);
@@ -338,9 +316,6 @@ html[lang="en"] [data-jazyk="cs"] {
     inset: -8px -12px -8px 0;
   }
 
-  /* větší plocha pro prst */
-  /* Široký panel (detail přes celou šířku) se neschovává, zúží se tlačítkem v detailu. Úchyt se
-     po zúžení objeví, až k němu okraj panelu dojede. */
   .panel.siroky~.panel-prepinac {
     opacity: 0;
     visibility: hidden;
@@ -350,7 +325,6 @@ html[lang="en"] [data-jazyk="cs"] {
   .panel-schovany .panel {
     transform: translateX(calc(-100% - 32px));
     visibility: hidden;
-    /* až po odjetí: obsah pak nejde ani vybrat, ani najít Tabem */
     transition: width 500ms var(--md-sys-motion-easing-emphasized), transform 500ms var(--md-sys-motion-easing-emphasized),
       visibility 0s 500ms;
   }
@@ -363,8 +337,6 @@ html[lang="en"] [data-jazyk="cs"] {
   .bez-animace .panel-prepinac {
     transition: none;
   }
-
-  /* stav uložený z minula, bez odjíždění */
 }
 
 .pohled {
@@ -382,7 +354,7 @@ html[lang="en"] [data-jazyk="cs"] {
   padding: 16px 16px 24px;
 }
 
-/* --- Seznam stanic ------------------------------------------------------------- */
+/* Seznam stanic */
 
 .seznam-hlava {
   display: flex;
@@ -521,8 +493,6 @@ html[lang="en"] [data-jazyk="cs"] {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* Značka stanice: kruh v barvě stavu, u stupňů povodňové aktivity s číslem stupně.
-   Stejná v seznamu i na mapě. */
 .znacka {
   --velikost: 28px;
   display: grid;
@@ -549,7 +519,7 @@ html[lang="en"] [data-jazyk="cs"] {
   --barva-textu: var(--stav-text-tmavy);
 }
 
-/* --- Detail stanice ------------------------------------------------------------ */
+/* Detail stanice */
 
 .detail-hlava {
   display: flex;
@@ -778,15 +748,14 @@ html[lang="en"] [data-jazyk="cs"] {
   padding-inline: 4px;
 }
 
-/* --- Mapa: Leaflet ve stylu M3 ---------------------------------------------------- */
+/* Mapa (úpravy Leafletu) */
 
 .leaflet-container {
   font: var(--md-sys-typescale-body-md);
   background: var(--md-sys-color-surface-container);
 }
 
-/* Chrome při kliknutí na SVG polygon povodí zaostří <path> a vykreslí kolem jeho obdélníkového
-   obalu rámeček (outline). Obrys povodí jen ukazuje popisek při najetí, není to tlačítko. */
+/* Chrome kreslí focus rámeček kolem SVG polygonů povodí při kliku */
 .leaflet-container path.leaflet-interactive {
   outline: none;
 }
@@ -805,8 +774,6 @@ html[lang="en"] [data-jazyk="cs"] {
   }
 }
 
-/* Tlačítka vpravo nahoře 16 px od okraje jako panel vlevo; přiblížení je dvojice spojená
-   jako skupina tlačítek M3 Expressive: vnější rohy kulaté, vnitřní menší. */
 .leaflet-top.leaflet-right .leaflet-control {
   margin: 8px 16px 0 0;
 }
@@ -827,7 +794,6 @@ html[lang="en"] [data-jazyk="cs"] {
   border-start-end-radius: var(--md-sys-shape-corner-sm);
 }
 
-/* Atribuce menším písmem: jinak by zdědila písmo mapy (.leaflet-container, 14 px) */
 .leaflet-control-attribution {
   background: hsl(from var(--md-sys-color-surface) h s l / 80%) !important;
   color: var(--md-sys-color-on-surface-variant);
@@ -861,8 +827,6 @@ html[lang="en"] [data-jazyk="cs"] {
   display: none;
 }
 
-/* Obal značky má od Leafletu pevných 28 × 28 px se středem na souřadnicích stanice;
-   menší kruh uvnitř musí být uprostřed, jinak by ukazoval o pár pixelů vedle. */
 .mapa-znacka {
   display: grid;
   place-items: center;
@@ -883,7 +847,7 @@ html[lang="en"] [data-jazyk="cs"] {
   --velikost: 24px;
 }
 
-/* Oddálená mapa (celé povodí na telefonu): menší značky, ať se tolik nepřekrývají. */
+/* při větším oddálení zmenšíme značky, ať se nepřekrývají */
 .mapa-oddalena .mapa-znacka .znacka {
   --velikost: 12px;
   font-size: 0;
@@ -907,7 +871,6 @@ html[lang="en"] [data-jazyk="cs"] {
 .mapa-znacka.vybrana .znacka {
   transform: scale(1.45);
   border-radius: 34%;
-  /* vybraná stanice: kruh se změní v zaoblený čtverec */
   box-shadow: 0 0 0 3px var(--md-sys-color-primary), var(--md-sys-elevation-shadow-2);
 }
 
@@ -965,23 +928,20 @@ html[lang="en"] [data-jazyk="cs"] {
   box-shadow: var(--md-sys-elevation-shadow-2);
 }
 
-/* Neaktivní tlačítko (nejbližší nebo nejvzdálenější přiblížení) neprůhledné: výchozí barva
-   M3 je z 90 % průhledná a na mapě by splynula s podkladem. */
+/* disabled tlačítko na mapě nechceme poloprůhledné, splývalo by s podkladem */
 .mapa-tlacitko.disabled {
   --container-color: var(--md-sys-color-surface-container-highest);
   cursor: default;
 }
 
-/* --- Záložky Přehled a Analýza ----------------------------------------------------- */
+/* Stránky Přehled a Analýza */
 
-/* Celá stránka nad mapou (z-index nad panelem); mapa pod ní zůstává, jen je zakrytá. */
 .stranka {
   position: absolute;
   inset: 0;
   z-index: 1050;
   overflow-y: auto;
   overflow-x: hidden;
-  /* pojistka: nic nesmí stránku posunout do strany */
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   background: var(--md-sys-color-surface);
@@ -1015,7 +975,6 @@ html[lang="en"] [data-jazyk="cs"] {
   max-width: 80ch;
 }
 
-/* Karty vedle sebe, kolik se vejde, v jedné řadě stejně vysoké; široké karty (grafy) přes celou šířku */
 .mrizka {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
@@ -1058,8 +1017,6 @@ html[lang="en"] [data-jazyk="cs"] {
   margin-top: 4px;
 }
 
-/* Obsah karty, který se doplní až po načtení (předpovědi, Bohumín, povodí): odstavce, seznamy,
-   čipy a grafy pod sebou se stejnou mezerou jako v kartě, ne nalepené na sebe */
 .karta>.obsah {
   display: flex;
   flex-direction: column;
@@ -1072,7 +1029,7 @@ html[lang="en"] [data-jazyk="cs"] {
   gap: 8px;
 }
 
-/* Přehled: velká věta o stavu povodí a stanice podle stavu */
+/* Přehled */
 .prehled-hrdina {
   gap: 16px;
 }
@@ -1151,7 +1108,7 @@ html[lang="en"] [data-jazyk="cs"] {
   background: var(--md-sys-color-surface-container-low);
 }
 
-/* Analýza: výběr stanice a veličiny */
+/* Analýza */
 .vyber-stanice {
   display: flex;
   flex-wrap: wrap;
@@ -1206,7 +1163,7 @@ html[lang="en"] [data-jazyk="cs"] {
   min-height: 240px;
 }
 
-/* Analýza: mapa povodí (SVG z obrysu povodí a souřadnic stanic, bez podkladu) */
+/* SVG mapa povodí v Analýze */
 .povodi-obsah {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -1256,7 +1213,6 @@ html[lang="en"] [data-jazyk="cs"] {
   stroke: var(--md-sys-color-outline);
 }
 
-/* Třídy průtoku proti normálu, barvy v tokens.css (--normal-…) */
 .trida-velmi-malo {
   --barva-tridy: var(--normal-velmi-malo);
 }
@@ -1374,7 +1330,6 @@ html[lang="en"] [data-jazyk="cs"] {
 .srovnani-ovladani select {
   flex: 1 1 auto;
   min-width: 0;
-  /* jinak je široký jako nejdelší název stanice a přeteče */
   min-height: 40px;
   max-width: 100%;
   text-overflow: ellipsis;
@@ -1397,7 +1352,7 @@ html[lang="en"] [data-jazyk="cs"] {
   max-width: 520px;
 }
 
-/* --- Úvodní chyba (API neběží) -------------------------------------------------- */
+/* Chybová obrazovka (API nedostupné) */
 
 .chyba-cela {
   position: absolute;
@@ -1419,11 +1374,8 @@ html[lang="en"] [data-jazyk="cs"] {
   background: var(--md-sys-color-surface-container-highest);
 }
 
-/* --- Úzký displej (telefon): panel vysouvaný zleva ---------------------------------- */
+/* Mobilní layout: vysouvací panel zleva + spodní lišta záložek */
 
-/* Panel vyjíždí zleva pod horní lištou a končí nad plovoucí lištou záložek, takže se s ní
-   nepřekrývá. Otevírá a zavírá ho tlačítko vlevo nahoře, které jezdí s okrajem panelu (app.js,
-   nastavPanel): zavřený panel = tlačítko „Stanice“ v rohu, otevřený = šipka v pruhu mapy vpravo. */
 @media (max-width: 839px) {
   :root {
     --vyska-listy: 64px;
@@ -1450,7 +1402,6 @@ html[lang="en"] [data-jazyk="cs"] {
   .panel-schovany .panel {
     transform: translateX(calc(-100% - 16px));
     visibility: hidden;
-    /* až po odjetí: obsah pak nejde ani vybrat, ani najít Tabem */
     transition: transform 400ms var(--md-sys-motion-easing-emphasized), visibility 0s 400ms;
   }
 
@@ -1488,14 +1439,11 @@ html[lang="en"] [data-jazyk="cs"] {
     padding-inline: 12px 18px;
   }
 
-  /* Z mapy zbyde vedle otevřeného panelu jen pruh s tlačítkem panelu: tlačítka mapy vpravo nahoře
-     by se s ním překrývala. Po zavření panelu jsou zpátky. */
+  /* při otevřeném panelu schováme horní tlačítka mapy, aby se nekryla s přepínačem panelu */
   .plocha:not(.panel-schovany) .leaflet-top {
     visibility: hidden;
   }
 
-  /* Atribuce jako pruh přes celou šířku u spodní hrany; text se smí zalomit a plovoucí lišta
-     záložek se zvedne o skutečnou výšku pruhu (--vyska-atribuce měří mapa.js) */
   .leaflet-bottom.leaflet-right {
     bottom: 0;
     left: 0;
@@ -1511,7 +1459,6 @@ html[lang="en"] [data-jazyk="cs"] {
     line-height: 16px;
     text-align: center;
     text-wrap: balance;
-    /* dva řádky zhruba stejně dlouhé, ne osamocené slovo */
     border-radius: 0;
   }
 
@@ -1523,8 +1470,6 @@ html[lang="en"] [data-jazyk="cs"] {
   .rozsirit {
     display: none;
   }
-
-  /* panel je skoro přes celou šířku, rozšiřovat není kam */
 }
 
 @media (max-width: 480px) {
@@ -1545,19 +1490,12 @@ html[lang="en"] [data-jazyk="cs"] {
   }
 }
 
-/* --- Telefon: záložky jako plovoucí lišta dole, hledání v kulatém tlačítku ---------------- */
-
 @media (max-width: 839px) {
-
-  /* Lišta 56 px stojí --odstup-navigace nad pruhem atribuce u spodní hrany, nad ní ještě 8 px
-     místa: panel nad ní končí a stránky o tolik víc odsadí obsah, aby poslední řádek nebyl schovaný
-     pod lištou. Výšku pruhu (jeden nebo dva řádky) měří mapa.js. */
+  /* --vyska-atribuce aktualizuje mapa.js podle skutečného zalomení textu */
   :root {
     --vyska-atribuce: 20px;
     --odstup-navigace: 28px;
-    /* mezera mezi lištou a spodním okrajem / atribucí; bylo 8px */
     --misto-navigace: calc(var(--vyska-atribuce) + var(--odstup-navigace) + 64px);
-    /* lišta 56 + 8 nad ní */
   }
 
   .hledani-obal {
@@ -1574,7 +1512,6 @@ html[lang="en"] [data-jazyk="cs"] {
     transition: transform 400ms var(--pohyb-pruzina-mekka);
   }
 
-  /* Otevřené hledání lištu dole nahradí polem */
   .hledani-otevrene .navigace {
     transform: translate(-50%, calc(100% + var(--vyska-atribuce) + var(--odstup-navigace) + 16px));
   }
@@ -1601,7 +1538,6 @@ html[lang="en"] [data-jazyk="cs"] {
     background: hsl(from var(--md-sys-color-on-surface) h s l / 8%);
   }
 
-  /* Jako ve Fotkách Google: vybraná záložka s ikonou ve výrazném tvaru, ostatní jen textem */
   .zalozky>a:not([aria-current="page"]) .ikona {
     display: none;
   }
@@ -1631,7 +1567,7 @@ html[lang="en"] [data-jazyk="cs"] {
     border-radius: 16px;
   }
 
-  /* Otevřené hledání: pole dole nad klávesnicí (--klavesnice počítá app.js z visualViewport) */
+  /* --klavesnice počítá app.js z visualViewport */
   .hledani-otevrene .hledani-obal {
     display: block;
     position: fixed;
@@ -1669,10 +1605,7 @@ html[lang="en"] [data-jazyk="cs"] {
     padding: 8px 12px calc(24px + var(--misto-navigace));
   }
 
-  /* Hledání na Mapě: seznam stanic přes celou obrazovku (i přes horní lištu) a v něm jen výsledky.
-     Hlavička, čerstvost, filtry a řazení by nad klávesnicí zabraly všechno místo a výsledky by
-     zůstaly schované pod polem. Zapnuté filtry jsou vidět jako čipy s popiskem (proč něco chybí),
-     klepnutím se zruší. Dole místo pro pole a klávesnici, aby šel výsledek odscrollovat nad pole. */
+  /* při hledání na mobilu přesuneme výsledky seznamu přes celou obrazovku a skryjeme zbytek panelu */
   .hledani-otevrene[data-zalozka="mapa"] .panel {
     position: fixed;
     inset: 0;
@@ -1683,7 +1616,6 @@ html[lang="en"] [data-jazyk="cs"] {
     box-shadow: none;
     transform: none;
     visibility: visible;
-    /* i když je panel zavřený */
     transition: none;
   }
 
@@ -1703,8 +1635,7 @@ html[lang="en"] [data-jazyk="cs"] {
     display: none;
   }
 
-  /* Pole hledání je v horní liště a ta má vlastní vrstvu (z-index 1100): aby pole zůstalo nad
-     seznamem, jde lišta nad něj, ale průhledná, bez ostatních tlačítek a bez chytání doteků. */
+  /* lišta musí nad panel, aby pole hledání nebylo pod výsledky, ale bez chytání doteků mimo pole */
   .hledani-otevrene[data-zalozka="mapa"] .lista {
     z-index: 1350;
     background: transparent;
@@ -1733,8 +1664,6 @@ html[lang="en"] [data-jazyk="cs"] {
   .znak-text>span {
     display: none;
   }
-
-  /* jen název, podtitul se nevejde */
 }
 
 @media (max-width: 359px) {

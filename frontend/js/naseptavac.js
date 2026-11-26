@@ -1,7 +1,4 @@
-// Návrhy stanic při hledání v záložkách Přehled a Analýza: pod polem (na telefonu nad ním)
-// nejvýš osm stanic, šipkami se mezi nimi chodí, Enter nebo klik vybere. Na Mapě se místo
-// toho filtruje seznam v panelu (app.js). Přístupnost podle vzoru „combobox“ z WAI-ARIA APG:
-// fokus zůstává v poli, vybraný návrh ukazuje aria-activedescendant.
+// Našeptávač stanic pro hledání na záložkách Přehled a Analýza (na Mapě se filtruje přímo seznam).
 
 import * as f from "./format.js";
 import { locale, t } from "./jazyk.js";
@@ -18,7 +15,7 @@ export class Naseptavac {
     this.stanice = [];
     this.nalezene = [];
     this.aktivni = -1;
-    // stisk myši nesmí poli vzít fokus: blur by návrhy zavřel dřív, než klik dojde
+    // preventDefault, ať klik na návrh nespustí blur dřív, než dojde click
     seznam.addEventListener("pointerdown", (u) => u.preventDefault());
     seznam.addEventListener("click", (u) => {
       const navrh = u.target.closest("li[data-id]");
@@ -30,7 +27,6 @@ export class Naseptavac {
     this.stanice = prvky.map((p) => ({ id: p.id, ...p.properties }));
   }
 
-  // Pořadí: název začíná dotazem, název ho obsahuje, tok, číslo stanice (shodaStanice)
   zobraz(dotaz) {
     const d = proHledani(dotaz.trim());
     if (!d) {
@@ -45,7 +41,7 @@ export class Naseptavac {
   }
 
   zavri() {
-    if (this.seznam.hidden && !this.nalezene.length) return;   // volá se při každé změně záložky
+    if (this.seznam.hidden && !this.nalezene.length) return;
     this.seznam.hidden = true;
     this.seznam.innerHTML = "";
     this.nalezene = [];
@@ -58,7 +54,6 @@ export class Naseptavac {
     return !this.seznam.hidden;
   }
 
-  // Klávesy z pole hledání; vrátí true, když je návrhy zpracovaly
   klavesa(u) {
     if (!this.otevreny()) return false;
     if (u.key === "ArrowDown" || u.key === "ArrowUp") {

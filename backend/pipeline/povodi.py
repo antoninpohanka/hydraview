@@ -1,12 +1,5 @@
-# Které stanice leží v povodí Odry: bod stanice uvnitř některého polygonu vrstvy rozvodnic
-# (data\rozvodnice.geojson). Stejná metoda jako ve vymez_povodi.py: knihovna geopandas, stanice
-# převedené do souřadnicového systému vrstvy a prostorové spojení s podmínkou „bod leží uvnitř“.
-# Používá ho kolo stahování po novém katalogu stanic (run.pridej_nove_stanice).
-#
-# Ruční kontrola (ze složky projektu), nic nemění:  python -m backend.pipeline.povodi
-#
-# geopandas se načítá až ve funkci v_povodi: zbytek stahování ho nepotřebuje, a když chybí,
-# kolo jen vynechá kontrolu nových stanic.
+# Kontrola polohy stanic vůči polygonům povodí Odry (data/rozvodnice.geojson).
+# Používá se při aktualizaci katalogu v run.py, případně ručně: python -m backend.pipeline.povodi
 
 import logging
 import os
@@ -20,9 +13,8 @@ from backend import db
 log = logging.getLogger(__name__)
 
 VRSTVA = os.path.join("data", "rozvodnice.geojson")
-PREFIX_ODRA = "2-"             # povodí II. řádu v povodí Odry mají čísla 2-01 až 2-04 (Labe 1-, Dunaj 4-)
+PREFIX_ODRA = "2-"   # povodí II. řádu Odry mají prefix 2-
 
-# Stanice z nejnovějšího katalogu (mají jeho source_created), které nejsou ve vymezení.
 SQL_MIMO_VYMEZENI = """
 SELECT station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast
 FROM station
@@ -42,12 +34,9 @@ def stanice_mimo_vymezeni(spojeni: sqlite3.Connection) -> list[dict]:
     return _radky(spojeni, SQL_MIMO_VYMEZENI)
 
 
-# stanice: slovníky s klíči station_id, lat, lon (WGS 84). Vrátí {station_id: údaje polygonu}
-# jen pro stanice uvnitř některého polygonu povodí Odry. Údaje jsou sloupce vrstvy (chp_2,
-# naz_pov …) a index_right (pořadí polygonu ve vrstvě), stejně jako ve výstupu vymez_povodi.py.
+# Vrátí {station_id: atributy_polygonu} pro stanice ležící uvnitř povodí Odry.
 def v_povodi(stanice: list[dict], vrstva: str = VRSTVA) -> dict:
-    # Varování knihoven (třeba GDAL ke stavbě souboru), která by se jinak vypsala, jdou do logu:
-    # pod pythonw by skončila v data\logs\spoustec-chyby.log, který je pro chyby spouštěče.
+    # varování GDAL pošleme do logu, pod pythonw by jinak padala do spoustec-chyby.log
     with warnings.catch_warnings(record=True) as varovani:
         spojene, sloupce = _spoj(stanice, vrstva)
     for varovani_knihovny in varovani:
@@ -55,13 +44,13 @@ def v_povodi(stanice: list[dict], vrstva: str = VRSTVA) -> dict:
     vysledek = {}
     if spojene is not None:
         for _, radek in spojene.sort_values("index_right").iterrows():
-            # bod na styku dvou polygonů by byl v obou; platí ten dřív ve vrstvě
+            # kdyby bod ležel na hraně dvou polygonů, bereme první ve vrstvě
             vysledek.setdefault(radek["station_id"], {sloupec: _hodnota(radek[sloupec]) for sloupec in sloupce})
     return vysledek
 
 
-# Tabulka stanic spojená s polygony, ve kterých leží, a sloupce vrstvy; (None, None), když není co spojit.
 def _spoj(stanice: list[dict], vrstva: str):
+    # geopandas importujeme až tady, zbytek pipeline ho nepotřebuje
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -70,12 +59,11 @@ def _spoj(stanice: list[dict], vrstva: str):
         raise ValueError(f"vrstva {vrstva} nemá určený souřadnicový systém")
     if "chp_2" not in povodi.columns:
         raise ValueError(f"vrstva {vrstva} nemá sloupec chp_2 (číslo povodí II. řádu)")
-    povodi = povodi[povodi["chp_2"].astype(str).str.startswith(PREFIX_ODRA)]   # i kdyby vrstva byla celé ČR
+    povodi = povodi[povodi["chp_2"].astype(str).str.startswith(PREFIX_ODRA)]
     body = [s for s in stanice if s["lat"] is not None and s["lon"] is not None]
     if povodi.empty or not body:
         return None, None
 
-    # Point bere nejdřív délku (x), pak šířku (y). crs= je jen štítek, to_crs souřadnice přepočítá.
     stanice_vrstvy = gpd.GeoDataFrame({"station_id": [s["station_id"] for s in body]},
                                       geometry=[Point(s["lon"], s["lat"]) for s in body],
                                       crs="EPSG:4326").to_crs(povodi.crs)
@@ -84,12 +72,10 @@ def _spoj(stanice: list[dict], vrstva: str):
 
 
 def popis(stanice: dict) -> str:
-    # 0-203-1-294000 Bohumín (Odra)
     return f"{stanice['station_id']} {stanice['name']}" + (f" ({stanice['stream']})" if stanice.get("stream") else "")
 
 
-# Hodnota z tabulky geopandas jako obyčejná hodnota Pythonu: číslo z numpy jako int nebo float,
-# prázdná buňka (NaN) jako None.
+# převod numpy/pandas hodnot a NaN na běžné typy Pythonu
 def _hodnota(hodnota):
     import pandas as pd
 
@@ -109,8 +95,6 @@ def _radky(spojeni: sqlite3.Connection, sql: str) -> list[dict]:
     return [dict(zip(sloupce, radek)) for radek in kurzor]
 
 
-# Ruční kontrola: které stanice nejnovějšího katalogu mimo vymezení leží v povodí Odry (ty by
-# kolo přidalo) a jestli stanice z vymezení leží podle svých souřadnic ve svém povodí. Jen čte.
 def main(cesta_databaze: str = db.VYCHOZI_DATABAZE, vrstva: str = VRSTVA) -> int:
     for cesta, co in ((cesta_databaze, "databáze"), (vrstva, "vrstva rozvodnic")):
         if not os.path.isfile(cesta):
@@ -131,7 +115,7 @@ def main(cesta_databaze: str = db.VYCHOZI_DATABAZE, vrstva: str = VRSTVA) -> int
     except ImportError as chyba:
         print(f"CHYBA: chybí knihovna geopandas ({chyba}). Nainstalujte ji: python -m pip install -r requirements.txt")
         return 1
-    except ValueError as chyba:                            # vrstva bez souřadnicového systému nebo bez chp_2
+    except ValueError as chyba:
         print(f"CHYBA: {chyba}")
         return 1
 
