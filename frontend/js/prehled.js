@@ -48,18 +48,18 @@ export class Prehled {
     this.prvek.innerHTML = `
       <div class="stranka-hlava">
         <h2>${t("Přehled povodí", "Basin overview")}</h2>
-        <p>${t("Co se teď děje na stanicích české části povodí Odry. Klepnutím na stanici ji otevřete na mapě.",
-      "What is happening now at the stations in the Czech part of the Odra basin. Tap a station to open it on the map.")}</p>
+        <p>${t("Aktuální hydrologická situace na stanicích české části povodí Odry. Výběrem stanice zobrazíte její detail a polohu na mapě.",
+      "Current hydrological situation at gauging stations in the Czech part of the Odra basin. Select a station to view its detail and location on the map.")}</p>
       </div>
       <div class="mrizka">
         ${this.#kartaStavu()}
         ${this.#kartaStoupani()}
         <section class="karta karta-predpovedi" aria-label="${t("Předpovědi ČHMÚ", "CHMI forecasts")}">
-          <div class="karta-hlava">${ikona("predpoved")}<h3>${t("Očekávání předpovědí ČHMÚ", "CHMI forecasts expectations")}</h3></div>
+          <div class="karta-hlava">${ikona("predpoved")}<h3>${t("Výhled podle předpovědí ČHMÚ", "CHMI forecast outlook")}</h3></div>
           <div class="obsah"></div>
         </section>
         <section class="karta siroka karta-zaver" aria-label="Bohumín">
-          <div class="karta-hlava">${ikona("vlny")}<h3>${t("Bohumín: stanice, kde Odra opouští Česko", "Bohumín: the station, where the Odra leaves Czechia")}</h3></div>
+          <div class="karta-hlava">${ikona("vlny")}<h3>${t("Závěrový profil Bohumín (Odra)", "Outlet station Bohumín (Odra)")}</h3></div>
           <div class="obsah"></div>
         </section>
       </div>`;
@@ -78,12 +78,12 @@ export class Prehled {
 
     const naStanicich = f.pocet(vaznych, ["stanici", "stanicích", "stanicích"], ["station", "stations"]);
     const hlavni = vaznych
-      ? t(`Na ${naStanicich} voda dosáhla stupně povodňové aktivity.`, `At ${naStanicich} the water has reached a flood level.`)
-      : t("Na žádné stanici voda nedosáhla stupně povodňové aktivity.", "No station has reached a flood level.");
+      ? t(`Stupeň povodňové aktivity je dosažen na ${naStanicich}.`, `A flood activity level has been reached at ${naStanicich}.`)
+      : t("Na žádné stanici není dosažen stupeň povodňové aktivity.", "No station has reached a flood activity level.");
     const sucho = pocet("sucho");
-    const vSuchu = f.pocet(sucho, ["stanice", "stanice", "stanic"], ["station is", "stations are"]);
-    const vetaSucho = !sucho ? t("Sucho nehlásí žádná stanice.", "No station is in drought.")
-      : t(`V suchu ${sucho >= 2 && sucho <= 4 ? "jsou" : "je"} ${vSuchu}.`, `${vSuchu} in drought.`);
+    const vSuchu = f.pocet(sucho, ["stanici", "stanicích", "stanicích"], ["station", "stations"]);
+    const vetaSucho = !sucho ? t("Hydrologické sucho není zaznamenáno na žádné stanici.", "Hydrological drought is not recorded at any station.")
+      : t(`Hydrologické sucho je zaznamenáno na ${vSuchu}.`, `Hydrological drought is recorded at ${vSuchu}.`);
 
     const skupiny = SKUPINY.filter((kod) => pocet(kod)).map((kod) => `
       <div class="skupina-stavu" style="${stylBarvy(kod)}">
@@ -117,8 +117,8 @@ export class Prehled {
   #cerstvost() {
     const info = this.info;
     if (!info?.posledni_mereni) {
-      return `<p class="cerstvost">${ikona("varovani")}<span>${t("V databázi zatím nejsou žádná měření.",
-        "There are no measurements in the database yet.")}</span></p>`;
+      return `<p class="cerstvost">${ikona("varovani")}<span>${t("V databázi nejsou k dispozici žádná měření.",
+        "No measurements are available in the database.")}</span></p>`;
     }
     const stare = Date.now() - new Date(info.posledni_mereni).getTime() > STARA_DATA;
     const predpoved = info.posledni_predpoved
@@ -141,15 +141,15 @@ export class Prehled {
     } else {
       const nejvic = this.prvky.filter((p) => (p.properties.zmena_3h ?? 0) > 0)
         .sort((a, b) => b.properties.zmena_3h - a.properties.zmena_3h)[0];
-      obsah = `<p class="veta">${t("Nikde voda výrazně nestoupá: za poslední 3 hodiny nikde o víc než 15 cm.",
-        "The water is not rising significantly anywhere: nowhere by more than 15 cm in the last 3 hours.")}</p>
-        ${nejvic ? `<p class="popis">${t("Nejvíc stoupá", "Rising most")}: <button type="button" class="stanice-cip"
+      obsah = `<p class="veta">${t("Výrazný vzestup vodní hladiny (> 15 cm za poslední 3 hodiny) není zaznamenán na žádné stanici.",
+        "No significant rise in water level (> 15 cm over the last 3 hours) is recorded at any station.")}</p>
+        ${nejvic ? `<p class="popis">${t("Největší zaznamenaný vzestup", "Largest recorded rise")}: <button type="button" class="stanice-cip"
           data-stanice="${f.bezpecne(nejvic.id)}" style="${stylBarvy(nejvic.properties.stav)}">${f.bezpecne(nejvic.properties.nazev)}
           <small>${f.znamenko(nejvic.properties.zmena_3h, "H")} cm</small></button></p>` : ""}`;
     }
     return `
-      <section class="karta karta-stoupani" aria-label="${t("Kde voda stoupá", "Where the water is rising")}">
-        <div class="karta-hlava">${ikona("stoupa")}<h3>${t("Kde voda stoupá", "Where the water is rising")}</h3></div>
+      <section class="karta karta-stoupani" aria-label="${t("Stanice se stoupající hladinou", "Stations with rising water levels")}">
+        <div class="karta-hlava">${ikona("stoupa")}<h3>${t("Stanice se stoupající hladinou", "Stations with rising water levels")}</h3></div>
         ${obsah}
       </section>`;
   }
@@ -196,8 +196,8 @@ export class Prehled {
       return stanice && p.nejvyssi && (!posledni || p.konec >= posledni);
     });
     if (!platne.length) {
-      misto.innerHTML = `<p class="prazdna-karta">${t("V databázi teď nejsou platné předpovědi ČHMÚ.",
-        "There are no valid CHMI forecasts in the database right now.")}</p>`;
+      misto.innerHTML = `<p class="prazdna-karta">${t("V databázi nejsou aktuálně k dispozici žádné platné předpovědi ČHMÚ.",
+        "No valid CHMI forecasts are currently available in the database.")}</p>`;
       return;
     }
     const vazne = platne.filter((p) => VAZNE.includes(p.nejvyssi.stav))
@@ -207,24 +207,24 @@ export class Prehled {
 
     const naStanicich = f.pocet(vazne.length, ["stanici", "stanicích", "stanicích"], ["station", "stations"]);
     const veta = vazne.length
-      ? t(`Podle předpovědí dosáhne voda stupně povodňové aktivity na ${naStanicich}.`,
-        `According to the forecasts, the water will reach a flood level at ${naStanicich}.`)
-      : t("Podle předpovědí voda nikde nedosáhne stupně povodňové aktivity.",
-        "According to the forecasts, the water will not reach a flood level anywhere.");
+      ? t(`Dosažení stupně povodňové aktivity je předpovězeno na ${naStanicich}.`,
+        `A flood activity level is forecast at ${naStanicich}.`)
+      : t("Podle dostupných předpovědí nebude na žádné stanici dosažen stupeň povodňové aktivity.",
+        "According to available forecasts, no station is expected to reach a flood activity level.");
     const radky = vazne.map((p) => {
       const n = p.nejvyssi;
       return this.#radek(podleId.get(p.stanice), `${f.cislo(n.hodnota, p.velicina)} ${f.jednotka(p.jednotka)}`,
-        f.denACas(n.cas), n.stav, t(`nejvýš ${stav(n.stav).nazev}`, `up to ${stav(n.stav).nazev}`));
+        f.denACas(n.cas), n.stav, t(`max. ${stav(n.stav).nazev}`, `up to ${stav(n.stav).nazev}`));
     }).join("");
     misto.innerHTML = `
       <p class="veta">${veta}</p>
       ${radky ? `<ul class="seznam">${radky}</ul>` : ""}
-      ${sucho.length ? `<div class="skupina-cipu"><p class="popis">${t("V suchu podle předpovědi zůstane", "Staying in drought according to the forecast")}:</p>
+      ${sucho.length ? `<div class="skupina-cipu"><p class="popis">${t("Předpovězené setrvání v hydrologickém suchu", "Forecast to remain in hydrological drought")}:</p>
         <div class="cipy-stanic">${sucho.map((p) => this.#cip(podleId.get(p.stanice), "sucho")).join("")}</div></div>` : ""}
-      <p class="popis t-body-sm">${t(`Předpovědních stanic: ${platne.length}. Předpovědi sahají do ${f.denACas(konec)}. U stanice
-        je nejvyšší předpovězená hodnota a stupeň, kterého by podle limitů stanice dosáhla.`,
-      `Forecast stations: ${platne.length}. The forecasts run until ${f.denACas(konec)}. Each station shows the highest
-        forecast value and the flood level it would reach under the station limits.`)}</p>`;
+      <p class="popis t-body-sm">${t(`Počet předpovědních profilů: ${platne.length}, horizont předpovědi do ${f.denACas(konec)}.
+        U jednotlivých stanic je uvedeno očekávané maximum a odpovídající stupeň podle platných limitů.`,
+      `Forecast profiles: ${platne.length}, forecast horizon until ${f.denACas(konec)}.
+        Each station displays the expected maximum and the corresponding level according to valid thresholds.`)}</p>`;
     if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
 
@@ -281,15 +281,15 @@ export class Prehled {
         ${tend ? `<span class="tendence">${ikona(tend.ikona)}${f.bezpecne(tend.nazev)}</span>` : ""}
         <span class="casove-razitko">${ikona("cas")}${f.denACas(a.cas)}</span>
       </div>
-      <div class="graf-obal"><canvas role="img" aria-label="${t("Graf posledních dní stanice Bohumín",
-      "Chart of the last days at Bohumín")}"></canvas></div>
+      <div class="graf-obal"><canvas role="img" aria-label="${t("Časová řada posledních dní stanice Bohumín",
+      "Time series of recent days at Bohumín")}"></canvas></div>
       <div class="graf-legenda t-body-sm">
         <span><b style="color:var(--md-sys-color-primary)">━</b> ${f.bezpecne(f.nazevVeliciny(velicina))} [${jednotka}]</span>
         ${platna ? `<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ČHMÚ od ${f.denACas(predpoved.pocatek)}`,
         `CHMI forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
       </div>
       <button type="button" class="btn btn-tonal btn-sm ripple focus-ring-outer odkaz-tlacitko" data-stanice="${f.bezpecne(prvek.id)}">
-        ${ikona("mapa")}${t("Otevřít stanici na mapě", "Open the station on the map")}</button>`;
+        ${ikona("mapa")}${t("Otevřít stanici na mapě", "Open station on map")}</button>`;
     this.graf = new GrafRady(misto.querySelector("canvas"));
     const od = rada.od ? new Date(rada.od).getTime() : undefined;
     let doCas = rada.do ? new Date(rada.do).getTime() : undefined;

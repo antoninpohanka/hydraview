@@ -338,7 +338,7 @@ export function grafKrivky(canvas, krivka, aktualni, limityH) {
     }];
     if (aktualni?.H !== null && aktualni?.H !== undefined && aktualni?.Q !== null && aktualni?.Q !== undefined) {
       datasety.push({
-        id: "ted", label: t("Teď", "Now"), data: [{ x: aktualni.Q, y: aktualni.H }], pointRadius: 6, pointHoverRadius: 7,
+        id: "ted", label: t("Aktuální stav", "Current state"), data: [{ x: aktualni.Q, y: aktualni.H }], pointRadius: 6, pointHoverRadius: 7,
         backgroundColor: barva("--md-sys-color-tertiary"), borderColor: barva("--md-sys-color-surface"), borderWidth: 2,
         showLine: false,
       });
@@ -378,7 +378,7 @@ export function grafPresnosti(canvas, presnost) {
         { id: "chmu", label: t("Předpověď ČHMÚ", "CHMI forecast"), data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
           borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
           borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 },
-        { id: "setrvalost", label: t("Bez předpovědi", "No forecast"), data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
+        { id: "setrvalost", label: t("Model setrvalosti", "Persistence baseline"), data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
           borderColor: barva("--md-sys-color-outline"), backgroundColor: barva("--md-sys-color-outline"),
           borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4 },
       ] },
@@ -386,9 +386,9 @@ export function grafPresnosti(canvas, presnost) {
         parsing: false,
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { type: "linear", title: { display: true, text: t("na kolik hodin dopředu", "hours ahead") },
+          x: { type: "linear", title: { display: true, text: t("předstih předpovědi [h]", "forecast lead time [h]") },
                ticks: { stepSize: 12 } },
-          y: { beginAtZero: true, title: { display: true, text: t(`průměrná odchylka [${jednotka}]`, `mean error [${jednotka}]`) },
+          y: { beginAtZero: true, title: { display: true, text: t(`průměrná absolutní chyba (MAE) [${jednotka}]`, `mean absolute error (MAE) [${jednotka}]`) },
                ticks: { callback: (h) => f.cislo(h, presnost.velicina) } },
         },
         plugins: {
@@ -404,9 +404,9 @@ export function grafPresnosti(canvas, presnost) {
 }
 
 export function nazevPredstihu(hodin) {
-  if (hodin === 0) return t("Začátek předpovědi", "Start of the forecast");
-  const kolik = f.pocet(hodin, ["hodinu", "hodiny", "hodin"], ["hour", "hours"]);
-  return t(`Na ${kolik} dopředu`, `${kolik} ahead`);
+  if (hodin === 0) return t("Počátek předpovědi (0 h)", "Forecast origin (0 h)");
+  const kolik = f.pocet(hodin, ["hodina", "hodiny", "hodin"], ["hour", "hours"]);
+  return t(`Předstih ${kolik}`, `Lead time: ${kolik}`);
 }
 
 export const MESICE = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září",
@@ -429,7 +429,7 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
           { label: t("Průměrný denní průtok", "Mean daily discharge"), data: mesicni.map((m) => m.prumer),
             backgroundColor: zvyrazneni,
             borderRadius: 6, order: 2 },
-          { type: "line", label: t("Nejmenší denní průtok", "Lowest daily discharge"), data: mesicni.map((m) => m.min),
+          { type: "line", label: t("Nejnižší denní průtok", "Lowest daily discharge"), data: mesicni.map((m) => m.min),
             showLine: false,
             pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"), order: 1 },
         ],
@@ -442,7 +442,7 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
         plugins: { tooltip: { callbacks: {
           title: (p) => (p.length ? nazevMesice(mesicni[p[0].dataIndex].mesic) : ""),
           label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, "Q")} m³/s`,
-          afterBody: (p) => `${t("Největší denní průtok", "Highest daily discharge")}: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
+          afterBody: (p) => `${t("Nejvyšší denní průtok", "Highest daily discharge")}: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
         } } },
       },
     };
@@ -476,7 +476,7 @@ export function grafUplnosti(canvas, roky) {
         label: (p) => `${p.dataset.label}: ${dni(p.parsed.y)}`,
         footer: (p) => {
           const r = roky[p[0].dataIndex];
-          return r.probiha ? t(`rok právě běží (${dni(r.dni_v_roce)} od 1. 1.)`, `the year is in progress (${dni(r.dni_v_roce)} since 1 Jan)`)
+          return r.probiha ? t(`probíhající rok (${dni(r.dni_v_roce)} od 1. 1.)`, `ongoing year (${dni(r.dni_v_roce)} since 1 Jan)`)
                            : t(`z ${dni(r.dni_v_roce)} roku`, `of ${dni(r.dni_v_roce)} in the year`);
         },
       } } },
@@ -487,8 +487,8 @@ export function grafUplnosti(canvas, roky) {
 export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
   return new JednoduchyGraf(canvas, () => {
     const nazvy = mesice.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
-    const pasmoNazev = pasmo === "p10_p90" ? t("obvyklé rozpětí (8 z 10 let)", "usual range (8 years out of 10)")
-                                          : t("rozpětí ostatních let", "range of the other years");
+    const pasmoNazev = pasmo === "p10_p90" ? t("10.–90. percentil", "10th–90th percentile")
+                                          : t("rozpětí min–max", "min–max range");
     return {
       type: "line",
       data: {
@@ -498,7 +498,7 @@ export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
             pointHoverRadius: 0, fill: false },
           { id: "horni", label: pasmoNazev, data: mesice.map((m) => m.horni), borderWidth: 0, pointRadius: 0,
             pointHoverRadius: 0, fill: "-1", backgroundColor: barva("--md-sys-color-primary", 0.16) },
-          { id: "median", label: t("medián (obvyklá hodnota)", "median (typical value)"), data: mesice.map((m) => m.median),
+          { id: "median", label: t("medián referenčních let", "reference median"), data: mesice.map((m) => m.median),
             borderColor: barva("--md-sys-color-outline"), borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
           { id: "letos", label: String(rok), data: mesice.map((m) => m.letos), borderColor: barva("--md-sys-color-primary"),
             backgroundColor: barva("--md-sys-color-primary"), borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 5,
@@ -542,7 +542,7 @@ export function grafRoku(canvas, roky, { velicina, jednotka, klic }) {
         datasets: [
           { id: "rok", label: nazev, data: roky.map((r) => r[klic]), backgroundColor: sloupce, order: 2,
             barPercentage: 1, categoryPercentage: 0.85 },
-          { id: "klouzavy", type: "line", label: t("průměr posledních 10 let", "mean of the last 10 years"),
+          { id: "klouzavy", type: "line", label: t("10letý klouzavý průměr", "10-year moving average"),
             data: roky.map((r) => r.klouzavy?.[klic] ?? null), borderColor: barva("--md-sys-color-primary"),
             backgroundColor: barva("--md-sys-color-primary"), borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4,
             spanGaps: false, order: 1 },

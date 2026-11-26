@@ -147,8 +147,8 @@ export class Seznam {
   nastavCerstvost(info) {
     const cerstvost = this.prvek.querySelector(".cerstvost");
     if (!info?.posledni_mereni) {
-      cerstvost.innerHTML = `${ikona("varovani")}<span>${t("V databázi zatím nejsou žádná měření.",
-        "There are no measurements in the database yet.")}</span>`;
+      cerstvost.innerHTML = `${ikona("varovani")}<span>${t("V databázi nejsou k dispozici žádná měření.",
+        "No measurements are available in the database.")}</span>`;
       return;
     }
     const stari = Date.now() - new Date(info.posledni_mereni).getTime();
@@ -197,8 +197,8 @@ export class Seznam {
 
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.seznamPrvek.innerHTML = viditelne.length ? viditelne.map((s) => this.#polozka(s)).join("")
-      : `<li class="prazdny-seznam">${t("Žádná stanice neodpovídá hledání nebo filtrům.",
-        "No station matches the search or filters.")}</li>`;
+      : `<li class="prazdny-seznam">${t("Zadanému dotazu nebo zvoleným filtrům neodpovídá žádná stanice.",
+        "No station matches the search query or selected filters.")}</li>`;
     if (posun !== undefined) this.prvek.closest(".pohled").scrollTop = posun;
     this.priZmeneFiltru(viditelne.length === this.stanice.length ? null : new Set(viditelne.map((s) => s.id)));
   }

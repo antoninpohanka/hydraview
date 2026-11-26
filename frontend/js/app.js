@@ -131,8 +131,8 @@ function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
   plocha.classList.toggle("bez-animace", !animovat);
   plocha.classList.toggle("panel-schovany", !otevreny);
   nastavOvladatelnost();
-  const popis = otevreny ? t("Schovat panel se stanicemi", "Hide the station panel")
-    : t("Zobrazit panel se stanicemi", "Show the station panel");
+  const popis = otevreny ? t("Skrýt panel se stanicemi", "Hide station panel")
+    : t("Zobrazit panel se stanicemi", "Show station panel");
   if (UZKY.matches) {
     prvky.prepinac.innerHTML = otevreny ? ikona("doleva", popis) : `${ikona("seznam")}<span>${t("Stanice", "Stations")}</span>`;
   } else {
@@ -551,8 +551,8 @@ async function obnovData() {
     else if (stav.zalozka === "analyza") await analyza.obnov();
     await detail.obnov();
   } catch {
-    zprava(t("Data se nepodařilo obnovit. Další pokus proběhne za pět minut.",
-      "The data could not be refreshed. The next attempt will be in five minutes."));
+    zprava(t("Obnovení dat se nezdařilo. Další pokus proběhne za 5 minut.",
+      "Failed to refresh data. The next attempt will occur in 5 minutes."));
   } finally {
     prvky.prubeh.classList.remove("aktivni");
   }
@@ -567,9 +567,9 @@ function chybaPriStartu(chyba) {
   const obal = document.querySelector(".chyba-cela");
   obal.innerHTML = `
     <div class="karta zvyraznena">
-      <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data jsou momentálně nedostupná", "The data are unavailable")}</h3></div>
-      <p>${t("Omlouváme se za komplikace. Hydrologická data jsou momentálně nedostupná nebo se nepodařilo spojit se serverem. Zkuste to prosím později.",
-    "We apologize for the inconvenience. Hydrological data are currently unavailable or the server could not be reached. Please try again later.")}</p>
+      <div class="karta-hlava">${ikona("chyba")}<h3>${t("Data jsou momentálně nedostupná", "Data currently unavailable")}</h3></div>
+      <p>${t("Hydrologická data nejsou v tuto chvíli dostupná nebo se nepodařilo navázat spojení se serverem. Zkuste prosím požadavek zopakovat později.",
+    "Hydrological data are currently unavailable or the connection to the server could not be established. Please try again later.")}</p>
       <div class="dialog-akce"><button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer">${t("Zkusit znovu", "Try again")}</button></div>
     </div>`;
   obal.classList.remove("skryte");

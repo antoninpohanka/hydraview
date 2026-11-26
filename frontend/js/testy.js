@@ -112,8 +112,8 @@ const BOHUMIN = [[30, 88.6], [60, 58.3], [90, 45.5], [120, 37.3], [150, 31.2], [
   .map(([m, q]) => ({ m, q }));
 
 test("dny překročení mezi M-denními průtoky", () => {
-  rovno(dnyPrekroceni(26.8, BOHUMIN), "asi 180 dní v roce");
-  rovno(dnyPrekroceni(9.0, BOHUMIN), "asi 350 dní v roce");
+  rovno(dnyPrekroceni(26.8, BOHUMIN), "přibližně 180 dní v roce");
+  rovno(dnyPrekroceni(9.0, BOHUMIN), "přibližně 350 dní v roce");
   rovno(dnyPrekroceni(100, BOHUMIN), "méně než 30 dní v roce");
   rovno(dnyPrekroceni(5, BOHUMIN), "více než 364 dní v roce");
   rovno(dnyPrekroceni(5, []), null);
@@ -136,10 +136,10 @@ test("osa y: okraj nahoře i dole, průtok ne pod nulu", () => {
 test("celé názvy měsíců a předstih předpovědi slovy", () => {
   rovno(MESICE.length, 12);
   rovno([MESICE[0], MESICE[6], MESICE[11]], ["leden", "červenec", "prosinec"]);
-  rovno(nazevPredstihu(0), "Začátek předpovědi");
-  rovno(nazevPredstihu(1), "Na 1 hodinu dopředu");
-  rovno(nazevPredstihu(3), "Na 3 hodiny dopředu");
-  rovno(nazevPredstihu(24), "Na 24 hodin dopředu");
+  rovno(nazevPredstihu(0), "Počátek předpovědi (0 h)");
+  rovno(nazevPredstihu(1), "Předstih 1 hodina");
+  rovno(nazevPredstihu(3), "Předstih 3 hodiny");
+  rovno(nazevPredstihu(24), "Předstih 24 hodin");
 });
 
 test("název stavu uprostřed věty: zkratka SPA zůstane velkými", () => {
@@ -173,10 +173,10 @@ anglicky("anglicky: datum se zkratkou měsíce", () => {
 anglicky("anglicky: tvar podle počtu, předstih, dny překročení", () => {
   rovno(f.pocet(1, ["stanice", "stanice", "stanic"], ["station", "stations"]), "1 station");
   rovno(f.pocet(83, ["stanice", "stanice", "stanic"], ["station", "stations"]), "83 stations");
-  rovno(nazevPredstihu(0), "Start of the forecast");
-  rovno(nazevPredstihu(1), "1 hour ahead");
-  rovno(nazevPredstihu(24), "24 hours ahead");
-  rovno(dnyPrekroceni(26.8, BOHUMIN), "about 180 days a year");
+  rovno(nazevPredstihu(0), "Forecast origin (0 h)");
+  rovno(nazevPredstihu(1), "Lead time: 1 hour");
+  rovno(nazevPredstihu(24), "Lead time: 24 hours");
+  rovno(dnyPrekroceni(26.8, BOHUMIN), "approx. 180 days a year");
   rovno(dnyPrekroceni(100, BOHUMIN), "less than 30 days a year");
 });
 

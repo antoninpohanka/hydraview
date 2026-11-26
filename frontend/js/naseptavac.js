@@ -84,7 +84,7 @@ export class Naseptavac {
         <span class="text"><strong>${f.bezpecne(s.nazev)}</strong>
           <span>${f.bezpecne(s.tok ?? t("tok neuveden", "river not given"))} · ${f.bezpecne(stav(s.stav).nazev)}</span></span>
       </li>`).join("")
-      : `<li class="prazdny" role="presentation">${t("Žádná stanice tomu neodpovídá.", "No station matches.")}</li>`;
+      : `<li class="prazdny" role="presentation">${t("Zadanému dotazu neodpovídá žádná stanice.", "No station matches the query.")}</li>`;
     this.seznam.hidden = false;
     this.pole.setAttribute("aria-expanded", "true");
     this.#oznac();

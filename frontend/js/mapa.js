@@ -361,12 +361,12 @@ export class Mapa {
     const obal = this.obalLegendy;
     const otevrit = obal.querySelector(".legenda-tlacitko");
     otevrit.title = t("Legenda", "Legend");
-    otevrit.innerHTML = ikona("napoveda", t("Zobrazit legendu", "Show the legend"));
+    otevrit.innerHTML = ikona("napoveda", t("Zobrazit legendu", "Show legend"));
     obal.querySelector(".legenda").setAttribute("aria-label", t("Legenda stavů", "Status legend"));
     obal.querySelector(".legenda-hlava strong").textContent = t("Stav stanic", "Station status");
     const zavrit = obal.querySelector(".legenda-hlava button");
-    zavrit.title = t("Schovat legendu", "Hide the legend");
-    zavrit.innerHTML = ikona("zavrit", t("Schovat legendu", "Hide the legend"));
+    zavrit.title = t("Skrýt legendu", "Hide legend");
+    zavrit.innerHTML = ikona("zavrit", t("Skrýt legendu", "Hide legend"));
   }
 
   #aktualizujLegendu() {

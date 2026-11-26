@@ -100,58 +100,57 @@
     <div class="dialog-obsah">
       <h2 id="o-platforme-nadpis" data-en="About the platform">O platformě</h2>
       <div data-jazyk="cs">
-        <p>Vodní stavy, průtoky, teplota vody a předpovědi na stanicích české části povodí Odry.
+        <p>Přehled vodních stavů, průtoků, teplot vody a hydrologických předpovědí na stanicích české části povodí Odry.
           Semestrální práce, VUT FEKT, 2026.</p>
         <h3>Zdroj dat</h3>
         <p>Český hydrometeorologický ústav (ČHMÚ), otevřená data <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
           licence <a href="https://creativecommons.org/licenses/by/4.0/deed.cs">CC BY 4.0</a>. Provozní data (now, recent)
-          nejsou ověřená; ověřená data ze sekce historical mají v grafech přednost. Předpovědi jsou modelové předpovědi ČHMÚ.</p>
-        <h3>Jak se určuje stav stanice</h3>
+          jsou neověřená; ověřené řady ze sekce historical mají v grafech a analýzách přednost. Předpovědi vycházejí z hydrologických modelů ČHMÚ.</p>
+        <h3>Metodika určování stavu stanice</h3>
         <ul>
-          <li>Stupně povodňové aktivity podle limitů z katalogu stanic ČHMÚ, podle vodního stavu, nebo průtoku (podle stanice).
-            Stupeň platí od chvíle, kdy hodnota limitu dosáhne.</li>
-          <li>Extrémní povodeň: 3. SPA a zároveň úroveň padesátileté vody (Q50).</li>
-          <li>Sucho: průtok pod limitem sucha (Q355); kde průtok chybí nebo limit nemá, vodní stav nejvýš na limitu sucha.</li>
-          <li>Bez aktuálních dat: poslední měření je o víc než 6 hodin starší než nejnovější měření v území.</li>
-          <li>Tendence: změna vodního stavu za 3 hodiny (meze jako na stránkách HPPS ČHMÚ).</li>
+          <li>Stupně povodňové aktivity (1.–3. SPA) jsou vyhodnocovány podle limitů z katalogu stanic ČHMÚ na základě vodního stavu nebo průtoku (dle definice profilu).
+            Příslušný stupeň je dosažen při nabytí nebo překročení limitní hodnoty.</li>
+          <li>Extrémní povodeň: současné dosažení 3. SPA a úrovně padesátileté vody (Q50).</li>
+          <li>Hydrologické sucho: průtok pod limitem sucha (Q355); v případě absence průtoku nebo jeho limitu je hodnocen vodní stav na úrovni limitu sucha či pod ním.</li>
+          <li>Bez aktuálních dat: poslední dostupné měření stanice je o více než 6 hodin starší než nejnovější záznam v celém území.</li>
+          <li>Tendence: změna vodního stavu za poslední 3 hodiny (prahové hodnoty odpovídají metodice HPPS ČHMÚ).</li>
         </ul>
-        <p>Barvy stavů zvolil autor platformy. Časy jsou v místním čase prohlížeče.</p>
-        <h3>Použité knihovny a podklady</h3>
+        <p>Barevné kódování stavů bylo zvoleno autorem platformy. Časové údaje jsou zobrazeny v místním čase prohlížeče.</p>
+        <h3>Použité knihovny a mapové podklady</h3>
         <ul>
-          <li>Mapa: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), podklad ©
+          <li>Mapa: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), mapový podklad ©
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), rozvodnice ČHMÚ (CC BY 4.0).</li>
           <li>Grafy: <a href="https://www.chartjs.org">Chart.js</a> 4.5.1 (MIT).</li>
-          <li>Vzhled: Material 3 Expressive, tokeny a součástky z @material/web 2.5.0, část labs/gb (Apache 2.0),
+          <li>Uživatelské rozhraní: Material 3 Expressive, tokeny a komponenty z @material/web 2.5.0, část labs/gb (Apache 2.0),
             ikony Material Symbols (Apache 2.0), písmo Roboto Flex (SIL OFL 1.1).</li>
         </ul>
       </div>
       <div data-jazyk="en">
-        <p>Water levels, discharges, water temperature and forecasts at gauging stations in the Czech part of the
+        <p>Overview of water levels, discharges, water temperatures and hydrological forecasts at gauging stations in the Czech part of the
           Odra (Oder) basin. Semester project, Brno University of Technology, Faculty of Electrical Engineering and
           Communication, 2026.</p>
         <h3>Data source</h3>
         <p>Czech Hydrometeorological Institute (CHMI), open data at <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
           licence <a href="https://creativecommons.org/licenses/by/4.0/deed.en">CC BY 4.0</a>. Operational data (now, recent)
-          are not verified; verified data from the historical section take precedence in the charts. Forecasts are CHMI
-          model forecasts.</p>
-        <h3>How the station status is determined</h3>
+          are unverified; verified time series from the historical section take precedence in charts and analyses. Forecasts are derived from CHMI hydrological models.</p>
+        <h3>Methodology for station status classification</h3>
         <ul>
-          <li>Flood levels 1 to 3 are the Czech flood activity levels (stupně povodňové aktivity, SPA), from the limits in the
-            CHMI station catalogue, based on water level or discharge (depending on the station). A level applies from the
-            moment the value reaches its limit.</li>
-          <li>Extreme flood: flood level 3 and at the same time the 50-year flood level (Q50).</li>
-          <li>Drought: discharge below the drought limit (Q355); where discharge or its limit is missing, water level at or
-            below the drought limit.</li>
-          <li>No current data: the last measurement is more than 6 hours older than the newest measurement in the area.</li>
-          <li>Trend: change in water level over 3 hours (thresholds as on the CHMI flood forecasting service pages, HPPS).</li>
+          <li>Flood activity levels (levels 1 to 3, Czech SPA) are evaluated against limits from the
+            CHMI station catalogue based on water level or discharge (depending on the gauging profile). A level applies once
+            the value reaches or exceeds the corresponding threshold.</li>
+          <li>Extreme flood: flood level 3 reached simultaneously with the 50-year flood threshold (Q50).</li>
+          <li>Hydrological drought: discharge below the drought threshold (Q355); where discharge or its threshold is unavailable, water level at or
+            below the drought threshold is evaluated instead.</li>
+          <li>No current data: the latest available station measurement is more than 6 hours older than the newest record across the basin.</li>
+          <li>Trend: change in water level over the last 3 hours (thresholds follow the CHMI flood forecasting service methodology, HPPS).</li>
         </ul>
-        <p>The status colours were chosen by the author of the platform. Times are in your browser's local time.</p>
+        <p>Status colour coding was chosen by the platform author. Timestamps are displayed in the browser's local time zone.</p>
         <h3>Libraries and base data</h3>
         <ul>
           <li>Map: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), base map ©
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), CHMI basin boundaries (CC BY 4.0).</li>
           <li>Charts: <a href="https://www.chartjs.org">Chart.js</a> 4.5.1 (MIT).</li>
-          <li>Design: Material 3 Expressive, tokens and components from @material/web 2.5.0, labs/gb part (Apache 2.0),
+          <li>User interface: Material 3 Expressive, tokens and components from @material/web 2.5.0, labs/gb part (Apache 2.0),
             Material Symbols icons (Apache 2.0), Roboto Flex font (SIL OFL 1.1).</li>
         </ul>
       </div>
