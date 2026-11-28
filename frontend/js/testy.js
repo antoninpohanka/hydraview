@@ -3,9 +3,9 @@
 
 import { median, procento, tridaProcent, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
-import { dnyPrekroceni, prvniMalym } from "./detail.js";
+import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
-import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy } from "./graf.js";
+import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy, vyberBezPrekryvu } from "./graf.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
 import { Naseptavac } from "./naseptavac.js";
 import { STAVY, TENDENCE } from "./stavy.js";
@@ -145,6 +145,42 @@ test("celé názvy měsíců a předstih předpovědi slovy", () => {
 test("název stavu uprostřed věty: zkratka SPA zůstane velkými", () => {
   rovno(prvniMalym("2. SPA – pohotovost"), "2. SPA – pohotovost");
   rovno(prvniMalym("Normální stav"), "normální stav");
+});
+
+test("krátké období pro starší předpovědi (do jednoho měsíce)", () => {
+  rovno(jeKratkeObdobi({ obdobi: "3d" }), true);
+  rovno(jeKratkeObdobi({ obdobi: "7d" }), true);
+  rovno(jeKratkeObdobi({ obdobi: "30d" }), true);
+  rovno(jeKratkeObdobi({ obdobi: "1r" }), false);
+  rovno(jeKratkeObdobi({ obdobi: "10r" }), false);
+  rovno(jeKratkeObdobi({ obdobi: "vse" }), false);
+  rovno(jeKratkeObdobi({ obdobi: "vlastni", od: "2026-10-01", do: "2026-10-31" }), true);
+  rovno(jeKratkeObdobi({ obdobi: "vlastni", od: "2026-10-01", do: "2026-11-01" }), false);
+  rovno(jeKratkeObdobi({ obdobi: "vlastni", od: null, do: null }), false);
+});
+
+test("vyřazení překrývajících se popisků na časové ose (přednost major)", () => {
+  const nazvy = (p) => p.map((x) => x.id);
+  rovno(nazvy(vyberBezPrekryvu([
+    { id: "29.10.", major: false, levy: 25, pravy: 65 },
+    { id: "listopad 2026", major: true, levy: 30, pravy: 114 },
+    { id: "9.11.", major: false, levy: 135, pravy: 165 },
+  ], 16)), ["listopad 2026", "9.11."]);
+  rovno(nazvy(vyberBezPrekryvu([
+    { id: "prosinec 2025", major: false, levy: 12, pravy: 92 },
+    { id: "2026", major: true, levy: 64, pravy: 96 },
+    { id: "květen 2026", major: false, levy: 160, pravy: 230 },
+  ], 16)), ["2026", "květen 2026"]);
+  rovno(nazvy(vyberBezPrekryvu([
+    { id: "m1", major: true, levy: 10, pravy: 70 },
+    { id: "m2", major: true, levy: 60, pravy: 120 },
+    { id: "n1", major: false, levy: 100, pravy: 140 },
+  ], 12)), ["m1", "n1"]);
+  rovno(nazvy(vyberBezPrekryvu([
+    { id: "a", major: false, levy: 0, pravy: 50 },
+    { id: "b", major: false, levy: 40, pravy: 90 },
+    { id: "c", major: false, levy: 70, pravy: 110 },
+  ], 12)), ["a", "c"]);
 });
 
 // Angličtina

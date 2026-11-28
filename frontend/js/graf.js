@@ -114,6 +114,56 @@ const pluginTed = {
   },
 };
 
+// Vyřadí překrývající se popisky na časové ose; přednost mají hlavní (major) popisky.
+export function vyberBezPrekryvu(polozky, mezera = 12) {
+  const vybrane = [];
+  for (const p of polozky) {
+    const posledni = vybrane[vybrane.length - 1];
+    if (!posledni || p.levy >= posledni.pravy + mezera) {
+      vybrane.push(p);
+      continue;
+    }
+    if (!p.major) continue;
+    let k = vybrane.length;
+    while (k > 0 && vybrane[k - 1].pravy + mezera > p.levy) k--;
+    if (vybrane.slice(k).some((v) => v.major)) continue;
+    vybrane.length = k;
+    vybrane.push(p);
+  }
+  return vybrane;
+}
+
+// Chart.js při jednom major ticku nechává těsně vedle něj i první popisek osy; po layoutu kolize vyčistíme.
+const pluginBezPrekryvu = {
+  id: "bezPrekryvu",
+  afterLayout(chart) {
+    for (const osa of Object.values(chart.scales)) {
+      if (!osa.isHorizontal() || osa.type !== "time" || !osa.ticks?.length) continue;
+      const ctx = osa.ctx;
+      const mezera = osa.options.ticks?.autoSkipPadding ?? 12;
+      ctx.save();
+      const polozky = osa.ticks.map((tick, i) => {
+        ctx.font = osa._resolveTickFontOptions(i).string;
+        const radky = Array.isArray(tick.label) ? tick.label : [String(tick.label ?? "")];
+        const sirka = Math.max(0, ...radky.map((r) => ctx.measureText(r).width));
+        const x = osa.getPixelForTick(i);
+        return { tick, major: Boolean(tick.major), levy: x - sirka / 2, pravy: x + sirka / 2 };
+      });
+      ctx.restore();
+      const vybrane = vyberBezPrekryvu(polozky, mezera);
+      if (vybrane.length !== osa.ticks.length) {
+        osa.ticks = vybrane.map((p) => {
+          delete p.tick.$context;
+          return p.tick;
+        });
+        osa._labelSizes = null;
+        osa._labelItems = null;
+        osa._gridLineItems = null;
+      }
+    }
+  },
+};
+
 // Hlavní graf časové řady
 
 // maximální mezera pro spojení bodů čarou (delší mezera se vykreslí jako výpadek)
@@ -208,7 +258,7 @@ export class GrafRady {
     return {
       type: "line",
       data: { datasets: datasety },
-      plugins: [pluginLimity, pluginTed],
+      plugins: [pluginLimity, pluginTed, pluginBezPrekryvu],
       options: {
         parsing: false,
         normalized: true,
@@ -608,6 +658,7 @@ export function grafSrovnani(canvas, serie, { velicina, jednotka }) {
     const barvy = ["--md-sys-color-primary", "--md-sys-color-tertiary"];
     return {
       type: "line",
+      plugins: [pluginBezPrekryvu],
       data: { datasets: serie.map((s, i) => ({
         label: s.nazev, data: s.body.map((b) => ({ x: new Date(b.cas).getTime(), y: b.hodnota })),
         borderColor: barva(barvy[i]), backgroundColor: barva(barvy[i]), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,

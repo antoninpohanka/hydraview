@@ -53,6 +53,7 @@ export class Detail {
   async otevri(id, nastaveni = {}) {
     const stejna = id === this.id && this.detail;
     this.nastaveni = { ...VYCHOZI, ...nastaveni };
+    if (!jeKratkeObdobi(this.nastaveni)) this.nastaveni.starsi = false;
     if (stejna) { // jen změna období nebo veličiny
       this.#doplnVelicinu();
       this.#nastavOvladani();
@@ -367,6 +368,7 @@ export class Detail {
 
   #zmen(zmena) {
     this.nastaveni = { ...this.nastaveni, ...zmena };
+    if (!jeKratkeObdobi(this.nastaveni)) this.nastaveni.starsi = false;
     this.priZmene(this.nastaveni);
     this.#nastavOvladani();
     this.#nactiGraf();
@@ -385,7 +387,7 @@ export class Detail {
     const maLimity = ["H", "Q"].includes(n.velicina) && Object.values(d.limity?.[n.velicina] ?? {})
       .some((h) => typeof h === "number");
     const maPredpoved = ["H", "Q"].includes(n.velicina) && !!d.predpovedi[n.velicina];
-    const kratke = n.obdobi !== "vlastni" && (OBDOBI[n.obdobi]?.dni ?? 99999) <= 30;
+    const kratke = jeKratkeObdobi(n);
     const povolene = {
       predpoved: maPredpoved,
       starsi: maPredpoved && kratke,
@@ -433,7 +435,7 @@ export class Detail {
         maPredpoved && n.predpoved ? api.predpoved(this.id, n.velicina, signal) : null,
       ]);
       let behy = null;
-      if (maPredpoved && n.starsi && rada.od) {
+      if (maPredpoved && n.starsi && jeKratkeObdobi(n) && rada.od) {
         behy = (await api.behy(this.id, { velicina: n.velicina, od: rada.od, do: rada.do, pocet: 40 }, signal)).behy;
         if (predpoved) behy = behy.filter((b) => b.pocatek !== predpoved.pocatek);
       }
@@ -724,6 +726,16 @@ export class Detail {
         </details>
       </section>`;
   }
+}
+
+// Starší předpovědi mají smysl jen pro období do jednoho měsíce (včetně vlastního výběru).
+export function jeKratkeObdobi(n) {
+  if (n.obdobi === "vlastni") {
+    if (!n.od || !n.do) return false;
+    const dny = (new Date(`${n.do}T00:00:00Z`) - new Date(`${n.od}T00:00:00Z`)) / 864e5 + 1;
+    return dny >= 1 && dny <= 31;
+  }
+  return (OBDOBI[n.obdobi]?.dni ?? Infinity) <= 31;
 }
 
 // Lineární interpolace počtu dní překročení mezi M-denními průtoky (s rostoucím M průtok klesá).
