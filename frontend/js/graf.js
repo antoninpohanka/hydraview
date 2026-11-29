@@ -27,6 +27,8 @@ function nastavVychozi() {
   Chart.defaults.borderColor = barva("--md-sys-color-outline-variant", 0.45);
   Chart.defaults.animation = false;
   Chart.defaults.maintainAspectRatio = false;
+  // Dotyky řeší vlastní pluginDotyk (směrový zámek + podržení), aby přejíždění nekolidovalo se scrollováním.
+  Chart.defaults.events = ["mousemove", "mouseout", "click"];
   Chart.defaults.plugins.legend.display = false;
   const bublina = Chart.defaults.plugins.tooltip;
   bublina.backgroundColor = barva("--md-sys-color-inverse-surface");
@@ -39,6 +41,204 @@ function nastavVychozi() {
   bublina.titleFont = { weight: "600" };
 }
 nastavVychozi();
+
+// Dotykové ovládání grafů (směrový zámek + podržení prstu ~200 ms + ťuknutí)
+
+export const DOTYK = { prah: 7, drzeni: 200, potlaceni: 450, tolerancePlochy: 12 };
+
+export function pripojDotyk(prvek, { ukaz, uvnitr = () => true }, volby = {}) {
+  const prah = volby.prah ?? DOTYK.prah;
+  const drzeni = volby.drzeni ?? DOTYK.drzeni;
+  const potlaceni = volby.potlaceni ?? DOTYK.potlaceni;
+  const nastavCasovac = volby.nastavCasovac ?? ((fn, prodleva) => setTimeout(fn, prodleva));
+  const zrusCasovacFn = volby.zrusCasovac ?? ((id) => clearTimeout(id));
+  const ted = volby.ted ?? (() => Date.now());
+  const ac = new AbortController();
+  const { signal } = ac;
+
+  let rezim = null;     // null | "ceka" | "graf" | "scroll"
+  let start = null;     // { x, y }
+  let posledni = null;  // { x, y }
+  let casovac = null;
+  let potlacMysDo = 0;
+
+  const zrusCasovac = () => {
+    if (casovac !== null) {
+      zrusCasovacFn(casovac);
+      casovac = null;
+    }
+  };
+
+  const reset = (potlacit = false) => {
+    zrusCasovac();
+    rezim = null;
+    start = null;
+    posledni = null;
+    if (potlacit) potlacMysDo = ted() + potlaceni;
+  };
+
+  prvek.addEventListener("touchstart", (u) => {
+    if (u.touches.length !== 1) {
+      reset(rezim !== null);
+      return;
+    }
+    zrusCasovac();
+    const d = u.touches[0];
+    start = { x: d.clientX, y: d.clientY };
+    posledni = { ...start };
+    rezim = "ceka";
+    if (uvnitr(start.x, start.y)) {
+      casovac = nastavCasovac(() => {
+        casovac = null;
+        if (rezim !== "ceka" || !posledni) return;
+        rezim = "graf";
+        ukaz(posledni.x, posledni.y, true);
+      }, drzeni);
+    }
+  }, { passive: true, signal });
+
+  prvek.addEventListener("touchmove", (u) => {
+    if (!rezim || u.touches.length !== 1) {
+      if (rezim) reset(true);
+      return;
+    }
+    const d = u.touches[0];
+    const x = d.clientX, y = d.clientY;
+    posledni = { x, y };
+    if (rezim === "ceka") {
+      const dx = x - start.x, dy = y - start.y;
+      if (Math.hypot(dx, dy) < prah) return;
+      zrusCasovac();
+      if (Math.abs(dx) > Math.abs(dy)) {
+        rezim = "graf";
+      } else {
+        rezim = "scroll";
+        return;
+      }
+    }
+    if (rezim === "graf") {
+      if (u.cancelable) u.preventDefault();
+      ukaz(x, y, true);
+    }
+  }, { passive: false, signal });
+
+  const konec = (u) => {
+    if (!rezim) return;
+    if (u.type === "touchend" && rezim === "ceka" && posledni) {
+      const { x, y } = posledni;
+      reset(true);
+      ukaz(x, y, false);
+      return;
+    }
+    reset(true);
+  };
+  prvek.addEventListener("touchend", konec, { passive: true, signal });
+  prvek.addEventListener("touchcancel", konec, { passive: true, signal });
+
+  // dlouhé podržení prstu na plátně nemá otevírat kontextové menu obrázku (pravý klik myší zůstane)
+  prvek.addEventListener("contextmenu", (u) => {
+    if (rezim === "graf" || rezim === "ceka" || ted() < potlacMysDo) u.preventDefault();
+  }, { signal });
+
+  return {
+    potlacenaMys: () => rezim !== null || ted() < potlacMysDo,
+    znic: () => {
+      zrusCasovac();
+      ac.abort();
+      rezim = null;
+      start = null;
+      posledni = null;
+    },
+  };
+}
+
+const dotyky = new Map();
+
+function skryjBublinu(chart) {
+  chart.canvas?.dispatchEvent(Object.assign(new Event("mouseout"), { clientX: -1, clientY: -1 }));
+}
+
+function uvnitrPlochy(chart, clientX, clientY) {
+  const plocha = chart.chartArea;
+  if (!plocha || !chart.canvas) return false;
+  const rect = chart.canvas.getBoundingClientRect();
+  const x = clientX - rect.left, y = clientY - rect.top;
+  const tol = DOTYK.tolerancePlochy;
+  return x >= plocha.left - tol && x <= plocha.right + tol
+    && y >= plocha.top - tol && y <= plocha.bottom + tol;
+}
+
+function maBublinu(chart) {
+  return Boolean(chart.tooltip?.getActiveElements?.().length || chart.tooltip?.opacity > 0);
+}
+
+function posliBod(chart, clientX, clientY, omezit) {
+  const canvas = chart.canvas;
+  if (!canvas) return;
+  for (const jiny of dotyky.keys()) {
+    if (jiny !== chart && maBublinu(jiny)) skryjBublinu(jiny);
+  }
+  if (!omezit && !uvnitrPlochy(chart, clientX, clientY)) {
+    if (maBublinu(chart)) skryjBublinu(chart);
+    return;
+  }
+  let x = clientX, y = clientY;
+  const plocha = chart.chartArea;
+  if (plocha && plocha.right > plocha.left && plocha.bottom > plocha.top) {
+    const rect = canvas.getBoundingClientRect();
+    const minX = rect.left + Math.ceil(plocha.left);
+    const maxX = rect.left + Math.floor(plocha.right);
+    const minY = rect.top + Math.ceil(plocha.top);
+    const maxY = rect.top + Math.floor(plocha.bottom);
+    if (minX <= maxX) x = Math.max(minX, Math.min(maxX, x));
+    if (minY <= maxY) y = Math.max(minY, Math.min(maxY, y));
+  }
+  canvas.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: x, clientY: y }));
+}
+
+// ťuknutí mimo graf zavře otevřenou bublinu i na iOS Safari, které neposílá mouseout na neklikací prvky
+let vnejsiDotyk = null;
+document.addEventListener("touchstart", (u) => {
+  if (u.touches.length !== 1 || !dotyky.size) { vnejsiDotyk = null; return; }
+  const d = u.touches[0];
+  vnejsiDotyk = { cil: u.target, x: d.clientX, y: d.clientY };
+}, { passive: true });
+document.addEventListener("touchmove", (u) => {
+  if (!vnejsiDotyk) return;
+  const d = u.touches[0];
+  if (!d || Math.hypot(d.clientX - vnejsiDotyk.x, d.clientY - vnejsiDotyk.y) > DOTYK.prah) vnejsiDotyk = null;
+}, { passive: true });
+document.addEventListener("touchend", () => {
+  if (!vnejsiDotyk) return;
+  const { cil } = vnejsiDotyk;
+  vnejsiDotyk = null;
+  for (const chart of dotyky.keys()) {
+    if (chart.canvas !== cil && maBublinu(chart)) skryjBublinu(chart);
+  }
+}, { passive: true });
+document.addEventListener("touchcancel", () => { vnejsiDotyk = null; }, { passive: true });
+
+const pluginDotyk = {
+  id: "dotyk",
+  afterInit(chart) {
+    if (!chart.canvas) return;
+    dotyky.set(chart, pripojDotyk(chart.canvas, {
+      ukaz: (x, y, omezit) => posliBod(chart, x, y, omezit),
+      uvnitr: (x, y) => uvnitrPlochy(chart, x, y),
+    }));
+  },
+  beforeEvent(chart, { event }) {
+    const stav = dotyky.get(chart);
+    if (stav && event.native?.isTrusted && event.native.type !== "mouseout" && stav.potlacenaMys()) {
+      return false;
+    }
+  },
+  beforeDestroy(chart) {
+    dotyky.get(chart)?.znic();
+    dotyky.delete(chart);
+  },
+};
+Chart.register(pluginDotyk);
 
 // evidence běžících grafů pro hromadné překreslení při změně motivu/jazyka
 const aktivni = new Set();
@@ -485,6 +685,7 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
         ],
       },
       options: {
+        interaction: { mode: "index", intersect: false },
         scales: {
           x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
           y: { beginAtZero: true, title: { display: true, text: "m³/s" }, ticks: { callback: (h) => f.cislo(h, "Q") } },

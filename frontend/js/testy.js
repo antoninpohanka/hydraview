@@ -5,7 +5,7 @@ import { median, procento, tridaProcent, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
-import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy, vyberBezPrekryvu } from "./graf.js";
+import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy, pripojDotyk, vyberBezPrekryvu } from "./graf.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
 import { Naseptavac } from "./naseptavac.js";
 import { STAVY, TENDENCE } from "./stavy.js";
@@ -181,6 +181,96 @@ test("vyřazení překrývajících se popisků na časové ose (přednost major
     { id: "b", major: false, levy: 40, pravy: 90 },
     { id: "c", major: false, levy: 70, pravy: 110 },
   ], 12)), ["a", "c"]);
+});
+
+test("dotykové ovládání grafu: směrový zámek, podržení, ťuknutí a potlačení myši", () => {
+  const platno = document.createElement("canvas");
+  const ukazano = [];
+  let cas = 1000;
+  let naplanovano = null;
+  let uvnitrVysledek = true;
+  const ovladani = pripojDotyk(platno, {
+    ukaz: (x, y, omezit) => ukazano.push([x, y, omezit]),
+    uvnitr: () => uvnitrVysledek,
+  }, {
+    prah: 7,
+    drzeni: 200,
+    potlaceni: 450,
+    ted: () => cas,
+    nastavCasovac: (fn) => { naplanovano = fn; return 1; },
+    zrusCasovac: () => { naplanovano = null; },
+  });
+  const dotyk = (typ, body) => {
+    const u = Object.assign(new Event(typ, { cancelable: true }), {
+      touches: body.map(([clientX, clientY]) => ({ clientX, clientY })),
+    });
+    platno.dispatchEvent(u);
+    return u;
+  };
+  try {
+    // 1. vodorovný tah zamkne scroll i při následném uhnutí nahoru/dolů
+    dotyk("touchstart", [[100, 100]]);
+    rovno(dotyk("touchmove", [[103, 100]]).defaultPrevented, false);
+    rovno(ukazano.length, 0);
+    rovno(dotyk("touchmove", [[112, 102]]).defaultPrevented, true);
+    rovno(dotyk("touchmove", [[114, 145]]).defaultPrevented, true);
+    rovno(ukazano, [[112, 102, true], [114, 145, true]]);
+    rovno(naplanovano, null);
+    dotyk("touchend", []);
+    rovno(ovladani.potlacenaMys(), true);
+    cas += 500;
+    rovno(ovladani.potlacenaMys(), false);
+
+    // 2. svislý tah nechá stránku scrollovat a nespustí bublinu ani podržení
+    ukazano.length = 0;
+    dotyk("touchstart", [[100, 100]]);
+    rovno(dotyk("touchmove", [[102, 112]]).defaultPrevented, false);
+    rovno(dotyk("touchmove", [[140, 118]]).defaultPrevented, false);
+    rovno([ukazano.length, naplanovano], [0, null]);
+    dotyk("touchend", []);
+
+    // 3. podržení prstu na ploše grafu zamkne scroll i pro svislý tah
+    ukazano.length = 0;
+    dotyk("touchstart", [[50, 60]]);
+    dotyk("touchmove", [[52, 61]]);
+    const spustit = naplanovano;
+    naplanovano = null;
+    spustit();
+    rovno(ukazano, [[52, 61, true]]);
+    rovno(dotyk("touchmove", [[52, 110]]).defaultPrevented, true);
+    rovno(ukazano, [[52, 61, true], [52, 110, true]]);
+    const menuPriDotyku = new Event("contextmenu", { cancelable: true });
+    platno.dispatchEvent(menuPriDotyku);
+    rovno(menuPriDotyku.defaultPrevented, true);
+    dotyk("touchend", []);
+
+    // 4. podržení mimo plochu grafu nezamkne scroll; krátké ťuknutí ukáže bod bez ořezu
+    ukazano.length = 0;
+    uvnitrVysledek = false;
+    dotyk("touchstart", [[10, 10]]);
+    rovno(naplanovano, null);
+    dotyk("touchend", []);
+    rovno(ukazano, [[10, 10, false]]);
+    uvnitrVysledek = true;
+
+    // 5. touchcancel a druhý prst (pinch-zoom) neotevřou bublinu a nezablokují gesto
+    ukazano.length = 0;
+    dotyk("touchstart", [[80, 80]]);
+    dotyk("touchcancel", []);
+    rovno(ukazano.length, 0);
+    dotyk("touchstart", [[80, 80]]);
+    dotyk("touchstart", [[80, 80], [120, 120]]);
+    rovno(dotyk("touchmove", [[85, 80], [130, 120]]).defaultPrevented, false);
+    rovno(ukazano.length, 0);
+
+    // 6. pravý klik myší mimo dotyk zůstane povolený
+    cas += 500;
+    const menuMysi = new Event("contextmenu", { cancelable: true });
+    platno.dispatchEvent(menuMysi);
+    rovno(menuMysi.defaultPrevented, false);
+  } finally {
+    ovladani.znic();
+  }
 });
 
 // Angličtina
