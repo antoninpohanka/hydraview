@@ -1,5 +1,6 @@
-# --- venv ---
+# --- Virtuální prostředí ---
 .venv/
+venv/
 
 # --- Stažená a vygenerovaná data ---
 data/*
@@ -9,11 +10,19 @@ data-zkouska/
 
 # --- Python ---
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
 # --- Editor a operační systém ---
 .vscode/
 .idea/
+*.swp
+*~
 Thumbs.db
 desktop.ini
 .DS_Store

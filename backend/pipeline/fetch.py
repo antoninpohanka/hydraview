@@ -23,7 +23,7 @@ CASOVY_LIMIT = 60              # s
 POKUSY = 3
 CEKANI_MEZI_POKUSY = (3, 10)   # s
 PAUZA = 0.2                    # min. rozestup mezi dotazy (s)
-IDENTIFIKACE = "private-oder-hydrology/1.0 (studentska prace, VUT FEKT)"
+IDENTIFIKACE = "hydraview/1.0 (studentska prace, VUT FEKT)"
 
 OPAKOVAT_PRI_KODU = (408, 429, 500, 502, 503, 504)
 

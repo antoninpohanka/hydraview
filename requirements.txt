@@ -1,5 +1,5 @@
 # Knihovny, které program potřebuje. Instalace ve složce projektu se zapnutým .venv:
-#   pip install -r requirements.txt
+#   python -m pip install -r requirements.txt
 # Přesné verze, se kterými program běží, jsou v requirements-lock.txt (ten potřebuje Python 3.12+).
 
 geopandas        # průnik stanic s rozvodnicemi: vymez_povodi.py a kontrola nových stanic při stahování
