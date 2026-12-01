@@ -3,10 +3,10 @@
 Webová platforma pro stahování, ukládání, analýzu a vizualizaci hydrologických dat české části povodí řeky Odry.
 Semestrální práce, VUT FEKT, 2026 — Antonín Pohanka (vedoucí: Ing. Matěj Ištvánek, Ph.D.).
 
-Platforma stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro vodoměrné stanice v povodí Odry (83 stanic podle výchozího vymezení ze 17. 9. 2026, aktuálně 84; případné nově vzniklé stanice v povodí program při aktualizaci katalogu sám připíše do `data/stanice_povodi_odry.csv`), ukládá je do lokální databáze SQLite a zobrazuje je ve webovém rozhraní ve třech záložkách:
+Platforma stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro hydrologické stanice v povodí Odry (83 stanic podle výchozího vymezení ze 17. 9. 2026, aktuálně 84; případné nové stanice v povodí program při aktualizaci katalogu sám připíše do `data/stanice_povodi_odry.csv`), ukládá je do lokální databáze SQLite a zobrazuje je ve webovém rozhraní ve třech záložkách:
 
 - **Mapa** — interaktivní mapa stanic obarvených podle aktuálního stavu (normální stav, sucho, 1.–3. SPA, extrémní povodeň), detail stanice s grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ včetně vyhodnocení jejich přesnosti, dlouhodobé hydrologické charakteristiky, měrné křivky a export řad do CSV a XLSX.
-- **Přehled** — stav celého povodí na jedné obrazovce (souhrn stavů, stoupající profily, výhled předpovědí a graf závěrového profilu Bohumín).
+- **Přehled** — stav celého povodí (souhrn stavů, stoupající profily, výhled předpovědí a graf závěrového profilu Bohumín, kde Odra opouští Česko).
 - **Analýza** — dlouhodobé denní a měsíční řady (úplnost dat, sezónnost, meziroční vývoj, povodně a sucha, srovnání stanic a aktuální průtok v povodí proti dlouhodobému normálu).
 
 ```text
@@ -19,9 +19,9 @@ Zdroj dat: Český hydrometeorologický ústav (ČHMÚ), [opendata.chmi.cz](http
 
 - **Python 3.10 nebo novější** (vyzkoušeno 3.10–3.14; přesné verze knihoven v `requirements-lock.txt` vyžadují Python 3.12+), ke stažení na [python.org](https://www.python.org/downloads/).
 - **Git** pro stažení repozitáře (případně lze repozitář stáhnout z GitHubu jako ZIP).
-- **Webový prohlížeč** (Firefox, Chrome, Edge).
+- **Webový prohlížeč** pro otevření platformy (Firefox, Chrome, Edge).
 - **Připojení k internetu** pro stahování dat z ČHMÚ a načítání mapového podkladu OpenStreetMap.
-- **Místo na disku**: pro aktuální rok a denní/měsíční historii stačí nižší stovky MB; při volitelném stažení hodinových historických dat (`--hodinova`) naroste složka `data` přibližně na 3–4 GB.
+- **Místo na disku**: pro aktuální rok a denní/měsíční historii stačí nižší stovky MB, při volitelném stažení hodinových historických dat (`--hodinova`) naroste složka `data` v tuto chvíli přibližně na 3–4 GB.
 
 ## Spuštění na novém počítači
 
@@ -32,7 +32,7 @@ git clone https://github.com/antoninpohanka/hydraview.git
 cd hydraview
 ```
 
-### 2. Virtuální prostředí a instalace knihoven
+### 2. Virtuální prostředí a instalace závislostí
 
 Složka `.venv` v repozitáři záměrně není — obsahuje soubory vázané na konkrétní operační systém a verzi Pythonu. Na novém počítači vytvořte nové prostředí a nainstalujte závislosti z `requirements.txt`:
 
@@ -44,7 +44,7 @@ py -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-- Pokud PowerShell hlásí, že spouštění skriptů je zakázané (*running scripts is disabled*), povolte lokální skripty pro svůj účet a aktivaci opakujte:
+- V případě, pokud PowerShell hlásí, že spouštění skriptů je zakázané (*running scripts is disabled*), povolte lokální skripty pro svůj účet a aktivaci opakujte:
   ```powershell
   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
   ```
@@ -66,7 +66,7 @@ python -m pip install -r requirements.txt
 python -m unittest
 ```
 
-Testy (450 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`; bez ní se automaticky přeskočí (`OK (skipped=…)`).
+Testy (450 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
 
 Testy klientského JavaScriptu lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
 
@@ -76,7 +76,7 @@ Složka `data` obsahuje v repozitáři pouze podklady pro vymezení povodí (`da
 
 #### Možnost A — Stáhnout data ze serveru ČHMÚ (nová instalace)
 
-Nejdřív načtěte výchozí katalog stanic ze 17. 9. 2026:
+Nejdříve načtěte výchozí katalog stanic ze 17. 9. 2026:
 
 ```bash
 python -m backend.pipeline.load data-input
@@ -94,8 +94,8 @@ python -m backend.pipeline.run --historie
 
 - **Rychlé zprovoznění celého povodí (za ~2–3 minuty):** nechcete-li při prvním vyzkoušení stahovat celý letošní rok sekce `recent`, zadejte nedávné datum z aktuálního roku, např. `python -m backend.pipeline.run --od 2026-11-25`. Zbytek roku i historii lze kdykoli dostahovat později.
 - **Zkušební běh stahování bez plnění hlavní databáze:** `python -m backend.pipeline.run --zkouska` stáhne jen jednu stanici (Bohumín) za poslední dva dny do oddělené složky `data-zkouska/`.
-- **Přerušení a navázání:** stahování lze kdykoli bezpečně zastavit klávesami `Ctrl+C` a stejným příkazem později navázat — již stažené soubory se znovu nestahují.
-- **Volitelná hodinová historie:** přepínač `--hodinova` (pouze spolu s `--historie`) stáhne i ověřené hodinové řady. Výrazně prodlouží první běh a zvětší data na 3–4 GB; pro provoz aplikace a záložku Analýza není nutný.
+- **Přerušení a navázání:** stahování lze kdykoli bezpečně zastavit klávesami `Ctrl+C` a stejným příkazem později navázat — již stažené soubory se znovu nestahují, ale přeskakují.
+- **Volitelná hodinová historie:** přepínač `--hodinova` (pouze spolu s `--historie`) stáhne i ověřené hodinové řady. Výrazně prodlouží první běh a zvětší data na 3–4 GB (pro provoz aplikace a záložku Analýza není nutný).
 - **Poznámka k předpovědím:** starší ranní běhy předpovědí ČHMÚ zpětně nearchivuje, takže po novém stažení budou k dispozici až běhy zachycené od prvního spuštění. Kdyby seznam `data/stanice_povodi_odry.csv` chyběl, lze jej znovu vytvořit příkazem `python vymez_povodi.py`.
 
 #### Možnost B — Přenést hotovou složku `data` z jiného počítače
@@ -111,7 +111,7 @@ python -m backend.api
 V prohlížeči otevřete:
 
 - **Webová aplikace:** http://127.0.0.1:8000/
-- **Dokumentace API (OpenAPI / Swagger):** http://127.0.0.1:8000/docs
+- **Dokumentace API (OpenAPI):** http://127.0.0.1:8000/docs
 - **Testy frontendu:** http://127.0.0.1:8000/testy.html
 
 Server ukončíte klávesami `Ctrl+C`. Stahování (`backend.pipeline.run`) a webový server mohou běžet zároveň (SQLite používá režim WAL).
@@ -130,7 +130,7 @@ schtasks /Create /TN "HydraView stahovani" /SC HOURLY /ST 00:35 /TR "<cesta k pr
 ```
 
 - Skript `stahovani.pyw` spouští stahování přes `pythonw.exe` bez vyskakujícího okna konzole.
-- Takto založenou úlohu Windows spouští pouze při napájení ze sítě; na notebooku, který má stahovat i na baterii, tuto volbu vypněte ve vlastnostech úlohy na kartě *Podmínky*.
+- Takto založenou úlohu Windows spouští pouze při napájení ze sítě. (Na notebooku, který má stahovat i na baterii, tuto volbu vypněte ve vlastnostech úlohy na kartě *Podmínky*).
 - Dočasné pozastavení úlohy (např. před kopírováním databáze): `schtasks /Change /TN "HydraView stahovani" /DISABLE`.
 
 **Linux / macOS (`cron`):**
@@ -209,5 +209,3 @@ python -m pip freeze | Set-Content -Encoding ascii requirements-lock.txt
 </details>
 
 ---
-
-Část kódu vznikla s pomocí generativní AI (Claude, Anthropic); podrobnosti uvádí text práce.
