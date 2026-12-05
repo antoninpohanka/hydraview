@@ -15,6 +15,8 @@ opendata.chmi.cz ──▶ stahování (backend/pipeline) ──▶ data/hydro.s
 
 Zdroj dat: Český hydrometeorologický ústav (ČHMÚ), [opendata.chmi.cz](https://opendata.chmi.cz/hydrology/), licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.cs).
 
+Kód platformy je volně k použití pod [licencí MIT](#licence).
+
 ## Požadavky
 
 - **Python 3.10 nebo novější** (vyzkoušeno 3.10–3.14; přesné verze knihoven v `requirements-lock.txt` vyžadují Python 3.12+), ke stažení na [python.org](https://www.python.org/downloads/).
@@ -188,7 +190,8 @@ hydraview/
 ├── obrys_povodi.py                generování zjednodušeného obrysu povodí pro mapu
 ├── stahovani.pyw                  spouštěč stahování bez okna konzole pro Plánovač úloh Windows
 ├── requirements.txt               seznam přímých Python závislostí
-└── requirements-lock.txt          přesné otestované verze všech balíčků (Python 3.12+)
+├── requirements-lock.txt          přesné otestované verze všech balíčků (Python 3.12+)
+└── LICENSE                        text licence MIT
 ```
 
 ## Knihovny, licence a podklady
@@ -207,5 +210,11 @@ python -m pip freeze | Set-Content -Encoding ascii requirements-lock.txt
 ```
 
 </details>
+
+## Licence
+
+Zdrojový kód platformy je šířen pod licencí MIT, jejíž plné znění je v souboru [`LICENSE`](LICENSE). Program tedy může kdokoli zdarma stáhnout, provozovat, upravovat i šířit dál, pokud u kódu ponechá jméno autora a text licence. Program se poskytuje tak, jak je, bez jakékoli záruky.
+
+Licence MIT se vztahuje jen na vlastní kód tohoto repozitáře. Knihovny třetích stran ve složce `frontend/vendor/` mají vlastní licence uvedené v oddílu výše. Data ČHMÚ v repozitáři (vrstva rozvodnic, katalog stanic a z nich odvozené soubory vymezení a obrysu povodí) zůstávají pod licencí CC BY 4.0.
 
 ---
