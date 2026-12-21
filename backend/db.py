@@ -7,14 +7,16 @@ import sys
 
 VYCHOZI_DATABAZE = os.path.join("data", "hydro.sqlite")
 
-# verze schématu v PRAGMA user_version (2 -> 3 jen přibyla characteristic a rating_curve)
-VERZE_STAVBY = 3
-PREVODITELNE = (2,)
+# verze schématu v PRAGMA user_version (3: characteristic + rating_curve, 4: station.provider + station_imgw,
+# 5: station_imgw.basin)
+VERZE_STAVBY = 5
+PREVODITELNE = (2, 3, 4)
 
 TABULKY = {
     "indicator": "číselník ukazatelů",
     "station": "stanice",
     "station_limit": "limity",
+    "station_imgw": "údaje stanic IMGW",
     "observation": "měření",
     "forecast": "předpovědi",
     "characteristic": "charakteristiky",
@@ -32,8 +34,8 @@ CREATE TABLE IF NOT EXISTS indicator (
 );
 
 CREATE TABLE IF NOT EXISTS station (
-    station_id      TEXT NOT NULL PRIMARY KEY,   -- WIGOS ID
-    dbc             TEXT NOT NULL,               -- číslo stanice ČHMÚ
+    station_id      TEXT NOT NULL PRIMARY KEY,   -- WIGOS ID (u IMGW "IMGW-" + číslo)
+    dbc             TEXT NOT NULL,               -- číslo stanice ČHMÚ nebo IMGW
     name            TEXT NOT NULL,
     stream          TEXT,
     lat             REAL,                        -- WGS 84 (GEOGR1)
@@ -43,7 +45,9 @@ CREATE TABLE IF NOT EXISTS station (
     area_km2        REAL,
     hlgp4           TEXT,
     chp_2           TEXT,                        -- povodí II. řádu (NULL = mimo zájmové území)
-    source_created  TEXT NOT NULL
+    source_created  TEXT NOT NULL,               -- u IMGW čas stažení
+    -- až na konci kvůli shodě pořadí sloupců po ALTER TABLE při migraci
+    provider        TEXT NOT NULL DEFAULT 'CHMU' CHECK (provider IN ('CHMU', 'IMGW'))
 );
 
 CREATE TABLE IF NOT EXISTS station_limit (
@@ -95,6 +99,17 @@ CREATE TABLE IF NOT EXISTS rating_curve (
     valid_to    TEXT,
     PRIMARY KEY (station_id, h)
 ) WITHOUT ROWID;
+
+-- doplňkové údaje polských stanic (české SPA zůstávají v station_limit)
+CREATE TABLE IF NOT EXISTS station_imgw (
+    station_id      TEXT NOT NULL PRIMARY KEY REFERENCES station (station_id),
+    river_km        REAL,                        -- říční kilometr od ústí
+    gauge_zero_m    REAL,                        -- nula vodočtu (m n. m., polský výškový systém)
+    warning_cm      REAL,                        -- stan ostrzegawczy
+    alarm_cm        REAL,                        -- stan alarmowy
+    source_created  TEXT NOT NULL,               -- čas stažení
+    basin           TEXT                         -- dílčí povodí podle stanice_imgw.csv (NULL = mimo seznam nebo ještě nenastaveno)
+);
 """
 
 
@@ -124,6 +139,8 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
         if cesta != ":memory:":
             # WAL dovolí číst z API a zároveň zapisovat z pipeline
             spojeni.execute("PRAGMA journal_mode = WAL")
+        if pocet_tabulek > 0 and verze in PREVODITELNE:
+            _preved(spojeni)
         spojeni.executescript(SCHEMA)
         if verze != VERZE_STAVBY:
             # zapisovat jen při migraci, zbytečně by to jinak zamykalo DB
@@ -132,6 +149,19 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
         spojeni.close()
         raise
     return spojeni
+
+
+# migrace staršího schématu (nové tabulky založí SCHEMA, tady jen idempotentní ALTER)
+def _preved(spojeni: sqlite3.Connection) -> None:
+    sloupce = {radek[1] for radek in spojeni.execute("PRAGMA table_info(station)")}
+    if sloupce and "provider" not in sloupce:
+        spojeni.execute("ALTER TABLE station ADD COLUMN provider TEXT NOT NULL DEFAULT 'CHMU' "
+                        "CHECK (provider IN ('CHMU', 'IMGW'))")
+    # ve verzi 2 a 3 tabulka station_imgw není a SCHEMA ji vytvoří i se sloupcem basin
+    sloupce = {radek[1] for radek in spojeni.execute("PRAGMA table_info(station_imgw)")}
+    if sloupce and "basin" not in sloupce:
+        # povodí doplní nejbližší kolo stahování IMGW podle seznamu stanic
+        spojeni.execute("ALTER TABLE station_imgw ADD COLUMN basin TEXT")
 
 
 def pocet_radku(spojeni: sqlite3.Connection, tabulka: str = "observation") -> int:
@@ -146,8 +176,9 @@ def pocty(spojeni: sqlite3.Connection) -> dict:
 
 
 def prehled_stanic(spojeni: sqlite3.Connection) -> tuple:
+    # u IMGW je source_created čas stažení, ne datum katalogu
     pocet, nejnovejsi = spojeni.execute(
-        "SELECT COUNT(*), MAX(source_created) FROM station").fetchone()
+        "SELECT COUNT(*), MAX(CASE WHEN provider = 'CHMU' THEN source_created END) FROM station").fetchone()
     povodi = spojeni.execute("""
         SELECT chp_2, COUNT(*)
         FROM station
@@ -156,6 +187,18 @@ def prehled_stanic(spojeni: sqlite3.Connection) -> tuple:
         ORDER BY chp_2
     """).fetchall()
     return pocet, nejnovejsi, povodi
+
+
+def prehled_imgw(spojeni: sqlite3.Connection) -> tuple:
+    pocet, stazeno = spojeni.execute(
+        "SELECT COUNT(*), MAX(source_created) FROM station WHERE provider = 'IMGW'").fetchone()
+    povodi = spojeni.execute("""
+        SELECT basin, COUNT(*)
+        FROM station_imgw
+        GROUP BY basin
+        ORDER BY basin IS NULL, basin
+    """).fetchall()
+    return pocet, stazeno, povodi
 
 
 def prehled(spojeni: sqlite3.Connection) -> list[tuple]:
@@ -232,6 +275,7 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
     try:
         pocet = pocty(spojeni)
         stanic, nejnovejsi, povodi = prehled_stanic(spojeni)
+        stanic_imgw, stazeno_imgw, povodi_imgw = prehled_imgw(spojeni)
         mereni = prehled(spojeni)
         predpovedi = prehled_predpovedi(spojeni)
         hodiny = pocatky_podle_hodiny(spojeni)
@@ -245,7 +289,13 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
     if stanic == 0:
         print("stanice (tabulka station), stanic: 0 (načtěte katalog stanic)")
     else:
-        print(f"stanice (tabulka station), stanic: {stanic}, nejnovější katalog: {nejnovejsi}")
+        print(f"stanice (tabulka station), stanic: {stanic}, nejnovější katalog: "
+              f"{nejnovejsi or 'zatím žádný (načtěte katalog stanic)'}")
+    if stanic_imgw:
+        print(f"  z toho polských stanic IMGW: {stanic_imgw}, poslední stažení: {stazeno_imgw} "
+              f"(údaje v tabulce station_imgw: {pocet['station_imgw']})")
+        rozpis = ", ".join(f"{kod or 'bez povodí'}: {n}" for kod, n in povodi_imgw)
+        print(f"  dílčí povodí polských stanic: {rozpis}")
     if povodi:
         rozpis = ", ".join(f"{chp}: {n}" for chp, n in povodi)
         print(f"  povodí II. řádu: {rozpis} (celkem {sum(n for _, n in povodi)})")

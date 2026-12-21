@@ -4,6 +4,7 @@ Běží v samostatném vlákně na 127.0.0.1 (náhodný port) a napodobuje chov�
 serveru ČHMÚ: Last-Modified / 304 Not Modified, nginx výpisy složek ("Index of")
 a 404. Navíc umožňuje pro konkrétní cesty injektovat chyby (500, 503, 403,
 pád spojení, zpoždění, HTML místo JSONu, zkrácený nebo rozbitý gzip).
+S předponou /api/data/hydro/ poslouží i jako API IMGW (celý seznam stanic je soubor s cestou "").
 """
 
 import email.utils
@@ -20,7 +21,8 @@ VYCHOZI_CAS = datetime(2026, 10, 10, 0, 20, 7, tzinfo=timezone.utc)
 
 class ServerCHMU:
 
-    def __init__(self):
+    def __init__(self, predpona: str = "/hydrology/"):
+        self.predpona = predpona
         self.soubory = {}  # cesta -> (bytes, mtime)
         self.poruchy = {}  # cesta -> fronta poruch pro další dotazy
         self.dotazy = []   # (cesta, hlavičky)
@@ -56,7 +58,7 @@ class ServerCHMU:
 
     @property
     def adresa(self) -> str:
-        return f"http://127.0.0.1:{self._server.server_address[1]}/hydrology/"
+        return f"http://127.0.0.1:{self._server.server_address[1]}{self.predpona}"
 
     def start(self) -> None:
         server_chmu = self
@@ -88,16 +90,17 @@ class ServerCHMU:
 
     def _obsluz(self, obsluha) -> None:
         cesta = obsluha.path.split("?", 1)[0]
-        if not cesta.startswith("/hydrology/"):
+        if not cesta.startswith(self.predpona):
             obsluha.send_error(404)
             return
-        cesta = cesta[len("/hydrology/"):]
+        cesta = cesta[len(self.predpona):]
         with self.zamek:
             self.dotazy.append((cesta, dict(obsluha.headers)))
             fronta = self.poruchy.get(cesta)
             porucha = fronta.pop(0) if fronta else None
             soubor = self.soubory.get(cesta)
-            vypis = self._vypis(cesta) if cesta.endswith("/") or cesta == "" else None
+            # soubor přidaný přímo na cestu složky (API IMGW) má přednost před výpisem
+            vypis = self._vypis(cesta) if (cesta.endswith("/") or cesta == "") and soubor is None else None
 
         if porucha in ("500", "503", "403"):
             obsluha.send_response(int(porucha))
@@ -162,8 +165,8 @@ class ServerCHMU:
                 soubory[zbytek] = (cas, len(obsah))
         if not soubory and not podslozky:
             return False
-        radky = [f'<html>\r\n<head><title>Index of /hydrology/{slozka}</title></head>\r\n<body>\r\n'
-                 f'<h1>Index of /hydrology/{slozka}</h1><hr><pre><a href="../">../</a>']
+        radky = [f'<html>\r\n<head><title>Index of {self.predpona}{slozka}</title></head>\r\n<body>\r\n'
+                 f'<h1>Index of {self.predpona}{slozka}</h1><hr><pre><a href="../">../</a>']
         for jmeno, cas in sorted(podslozky.items()):
             radky.append(f'<a href="{jmeno}">{jmeno}</a>{" " * (51 - len(jmeno))}{_cas(cas)}{"-":>20}')
         for jmeno, (cas, velikost) in sorted(soubory.items()):

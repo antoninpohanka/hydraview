@@ -6,6 +6,9 @@ venv/
 data/*
 !data/rozvodnice.geojson
 !data/stanice_povodi_odry.csv
+!data/stanice_imgw.csv
+!data/povodi_imgw.csv
+!data/stanice_imgw_rucne.csv
 data-zkouska/
 
 # --- Python ---

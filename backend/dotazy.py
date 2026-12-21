@@ -835,7 +835,8 @@ def info(spojeni) -> dict:
     return {
         "posledni_mereni": nejnovejsi_mereni(spojeni),
         "posledni_predpoved": posledni_predpoved,
-        "katalog_stanic": spojeni.execute("SELECT MAX(source_created) FROM station").fetchone()[0],
+        "katalog_stanic": spojeni.execute(
+            "SELECT MAX(source_created) FROM station WHERE provider = 'CHMU'").fetchone()[0],
         "stanic": sum(n for _, n in povodi),
         "povodi": [{"kod": kod, "nazev": POVODI.get(kod, kod), "stanic": n} for kod, n in povodi],
         "veliciny": [{"kod": v, "nazev": n, "jednotka": jednotky.get(PROVOZNI[v])}

@@ -7,6 +7,7 @@ Bez nainstalovaného geopandas se testy přeskočí.
 import importlib.util
 import io
 import os
+import sqlite3
 import tempfile
 import unittest
 import warnings
@@ -15,8 +16,9 @@ from unittest import mock
 
 from backend import db
 from backend.pipeline import load, povodi
-from backend.pipeline.parse import rozeber_metadata
-from tests.test_parse import vzorek_katalog
+from backend.pipeline.parse import rozeber_imgw, rozeber_metadata
+from tests.test_imgw import obal_imgw
+from tests.test_parse import vzorek_ciselnik, vzorek_katalog
 
 BOHUMIN = "0-203-1-294000"
 SANCE = "0-203-1-277000"
@@ -125,6 +127,41 @@ class TestPovodi(unittest.TestCase):
             kod = povodi.main(os.path.join(self.slozka, "neni.sqlite"), self.vrstva)
         self.assertEqual(kod, 1)
         self.assertIn("neexistuje", vystup.getvalue())
+
+
+class TestStaniceMimoVymezeni(unittest.TestCase):
+    # jen dotaz do databáze, geopandas není potřeba
+
+    def setUp(self):
+        self.spojeni = db.pripoj(":memory:")
+        self.addCleanup(self.spojeni.close)
+        load.zapis_ciselniku(self.spojeni, rozeber_metadata(vzorek_ciselnik()))
+        load.zapis_katalogu(self.spojeni, rozeber_metadata(vzorek_katalog()))
+        load.zapis_vymezeni(self.spojeni, [{"station_id": BOHUMIN, "chp_2": "2-03"}])
+
+    def test_polske_stanice_nezakryji_ceske(self):
+        # stanice IMGW nemají povodí a čas stažení mají pozdější než katalog
+        load.zapis(self.spojeni, rozeber_imgw(obal_imgw()))
+        self.assertEqual([s["station_id"] for s in povodi.stanice_mimo_vymezeni(self.spojeni)],
+                         [HRACHOLUSKY, SANCE, STRAZ, SUMPERK])
+        self.assertEqual([s["station_id"] for s in povodi._radky(self.spojeni, povodi.SQL_VE_VYMEZENI)], [BOHUMIN])
+
+    def test_rucni_kontrola_stare_databaze(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as slozka:
+            databaze = os.path.join(slozka, "hydro.sqlite")
+            db.pripoj(databaze).close()
+            stara = sqlite3.connect(databaze)
+            stara.execute("PRAGMA user_version = 3")
+            stara.close()
+            vrstva = os.path.join(slozka, "rozvodnice.geojson")
+            with open(vrstva, "w", encoding="utf-8") as soubor:
+                soubor.write('{"type": "FeatureCollection", "features": []}')
+            vystup = io.StringIO()
+            with redirect_stdout(vystup):
+                kod = povodi.main(databaze, vrstva)
+        self.assertEqual(kod, 1)
+        self.assertIn(f"má stavbu verze 3, program čeká {db.VERZE_STAVBY}. Převeďte ji příkazem python -m backend.db",
+                      vystup.getvalue())
 
 
 class TestPopis(unittest.TestCase):

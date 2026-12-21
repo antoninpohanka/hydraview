@@ -1,4 +1,4 @@
-# Zápis naparsovaných dat a metadat ČHMÚ do SQLite databáze.
+# Zápis naparsovaných dat a metadat ČHMÚ a IMGW do SQLite databáze.
 # Ruční import: python -m backend.pipeline.load <soubory nebo složky>
 
 import glob
@@ -12,10 +12,13 @@ from backend import db
 from backend.pipeline import parse
 
 PRIPONA_PREDPOVEDI = "_F"
-PRIPONY = (".json", ".csv")
+PRIPONY = (".json", ".json.zip", ".json.gz", ".csv")   # .json.zip a starší .json.gz jsou archiv IMGW
+# seznamy stanic IMGW v data/ čte stahování, ve složce je import přeskočí (zadané jménem ne)
+NEIMPORTOVAT = ("stanice_imgw.csv", "povodi_imgw.csv", "stanice_imgw_rucne.csv")
 
-# pořadí zápisu kvůli cizím klíčům
-PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data")
+# pořadí zápisu kvůli cizím klíčům (IMGW sdílí číselník ukazatelů ČHMÚ)
+PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data",
+                "imgw_hydro")
 
 SQL_UKAZATEL = """
 INSERT INTO indicator (tscon_id, name, unit_id, unit, source_created)
@@ -62,6 +65,26 @@ INSERT INTO observation (station_id, tscon_id, ts, value)
 VALUES (:station_id, :tscon_id, :ts, :value)
 ON CONFLICT (station_id, tscon_id, ts)
 DO UPDATE SET value = excluded.value
+"""
+
+# nepřepíše českou stanici ani novější stažení
+SQL_STANICE_IMGW = """
+INSERT INTO station (station_id, dbc, name, stream, lat, lon, has_forecast, source_created, provider)
+VALUES (:station_id, :dbc, :name, :stream, :lat, :lon, 0, :source_created, 'IMGW')
+ON CONFLICT (station_id) DO UPDATE SET
+    dbc = excluded.dbc, name = excluded.name, stream = excluded.stream,
+    lat = excluded.lat, lon = excluded.lon, source_created = excluded.source_created
+WHERE station.provider = 'IMGW' AND excluded.source_created >= station.source_created
+"""
+
+SQL_UDAJE_IMGW = """
+INSERT INTO station_imgw (station_id, river_km, gauge_zero_m, warning_cm, alarm_cm, source_created)
+VALUES (:station_id, :river_km, :gauge_zero_m, :warning_cm, :alarm_cm, :source_created)
+ON CONFLICT (station_id) DO UPDATE SET
+    river_km = excluded.river_km, gauge_zero_m = excluded.gauge_zero_m,
+    warning_cm = excluded.warning_cm, alarm_cm = excluded.alarm_cm,
+    source_created = excluded.source_created
+WHERE excluded.source_created >= station_imgw.source_created
 """
 
 SQL_PREDPOVED = """
@@ -113,6 +136,9 @@ def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
         zmena = f" (nahradila křivku č. {predchozi})" if predchozi not in (None, obsah["curve_id"]) else ""
         return (f"měrná křivka stanice {obsah['station_id']} č. {obsah['curve_id']}: "
                 f"zapsáno bodů: {zapsano}{zmena}")
+    if druh == "imgw_hydro":
+        stanic, mereni, nove = zapis_imgw(spojeni, obsah)
+        return f"data IMGW stažená {obsah['stazeno']}: stanic: {stanic}, měření: {mereni} (nových: {nove})"
     mereni, predpovedi = zapis_zaznamy(spojeni, obsah["zaznamy"])
     return f"zapsáno měření: {mereni}, hodnot předpovědi: {predpovedi}"
 
@@ -199,20 +225,57 @@ def zapis_zaznamy(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> tuple[int
 
 def _zkontroluj_proti_databazi(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> None:
     zname_stanice = {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}
-    jednotky = dict(spojeni.execute("SELECT tscon_id, unit_id FROM indicator").fetchall())
 
     problemy = []
     for station_id in sorted({z["station_id"] for z in zaznamy}):
         if station_id not in zname_stanice:
             problemy.append(f"stanice {station_id} není v tabulce stanic "
                             "(není v žádném načteném denním katalogu stanic meta1)")
+    problemy.extend(_problemy_ukazatelu(spojeni, zaznamy))
+    if problemy:
+        raise NesouladSDatabazi("soubor se nezapsal: " + "; ".join(problemy))
+
+
+def _problemy_ukazatelu(spojeni: sqlite3.Connection, zaznamy: list[dict]) -> list[str]:
+    jednotky = dict(spojeni.execute("SELECT tscon_id, unit_id FROM indicator").fetchall())
+    problemy = []
     for tscon_id, unit in sorted({(z["tscon_id"], z["unit"]) for z in zaznamy}):
         if tscon_id not in jednotky:
             problemy.append(f"ukazatel {tscon_id} není v číselníku ukazatelů (načtěte číselník meta2)")
         elif unit != jednotky[tscon_id]:
             problemy.append(f"řada {tscon_id} má jednotku {unit}, číselník uvádí {jednotky[tscon_id]}")
+    return problemy
+
+
+def zapis_imgw(spojeni: sqlite3.Connection, obsah: dict) -> tuple[int, int, int]:
+    problemy = _problemy_ukazatelu(spojeni, obsah["mereni"])
+    for udaje in obsah["stanice"]:
+        radek = spojeni.execute("SELECT provider FROM station WHERE station_id = ?", (udaje["station_id"],)).fetchone()
+        if radek is not None and radek[0] != "IMGW":
+            problemy.append(f"stanice {udaje['station_id']} už v tabulce stanic je, ale od jiného zdroje ({radek[0]})")
     if problemy:
         raise NesouladSDatabazi("soubor se nezapsal: " + "; ".join(problemy))
+
+    nove = sum(1 for m in obsah["mereni"] if spojeni.execute(
+        "SELECT 1 FROM observation WHERE station_id = ? AND tscon_id = ? AND ts = ?",
+        (m["station_id"], m["tscon_id"], m["ts"])).fetchone() is None)
+    stanice = [dict(udaje, source_created=obsah["stazeno"]) for udaje in obsah["stanice"]]
+    with spojeni:
+        spojeni.executemany(SQL_STANICE_IMGW, stanice)
+        spojeni.executemany(SQL_UDAJE_IMGW, stanice)
+        spojeni.executemany(SQL_MERENI, obsah["mereni"])
+    return len(stanice), len(obsah["mereni"]), nove
+
+
+# Dílčí povodí polských stanic ({station_id: kód nebo None}). Stanice, které v přiřazení nejsou, dostanou
+# NULL. Mění jen řádky, kde se hodnota liší, a vrátí jejich počet.
+def zapis_povodi_imgw(spojeni: sqlite3.Connection, prirazeni: dict) -> int:
+    with spojeni:
+        zmeny = [(prirazeni.get(station_id), station_id)
+                 for station_id, basin in spojeni.execute("SELECT station_id, basin FROM station_imgw").fetchall()
+                 if prirazeni.get(station_id) != basin]
+        spojeni.executemany("UPDATE station_imgw SET basin = ? WHERE station_id = ?", zmeny)
+    return len(zmeny)
 
 
 def _dopln_pocatek(predpovedi: list[dict]) -> list[dict]:
@@ -250,7 +313,7 @@ def rozbal_cesty(argumenty: list[str]) -> list[str]:
             for cesta in nalezene:
                 if os.path.isdir(cesta):
                     soubory.extend(_soubory_ve_slozce(cesta))
-                elif cesta.lower().endswith(PRIPONY):
+                elif _importovat(os.path.basename(cesta)):
                     soubory.append(cesta)
         else:
             soubory.append(argument)
@@ -266,11 +329,16 @@ def rozbal_cesty(argumenty: list[str]) -> list[str]:
     return jedinecne
 
 
+def _importovat(jmeno: str) -> bool:
+    jmeno = jmeno.lower()
+    return jmeno.endswith(PRIPONY) and jmeno not in NEIMPORTOVAT
+
+
 def _soubory_ve_slozce(slozka: str) -> list[str]:
     nalezene = []
     for koren, _, jmena in os.walk(slozka):
         for jmeno in jmena:
-            if jmeno.lower().endswith(PRIPONY):
+            if _importovat(jmeno):
                 nalezene.append(os.path.join(koren, jmeno))
     return sorted(nalezene)
 
@@ -281,7 +349,7 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
         return 2
     soubory = rozbal_cesty(argumenty)
     if not soubory:
-        print("V zadaných složkách není žádný soubor .json ani .csv.")
+        print("V zadaných složkách není žádný soubor .json, .json.zip, .json.gz ani .csv.")
         return 1
 
     try:
@@ -322,6 +390,8 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
                 print(f"  CHYBA při zápisu do databáze: {chyba}")
                 nepodarilo += 1
 
+        if not _povodi_imgw(spojeni):
+            nepodarilo += 1
         po = db.pocty(spojeni)
     finally:
         spojeni.close()
@@ -330,6 +400,22 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
     for tabulka, popis in db.TABULKY.items():
         print(f"  {popis}: řádků před zápisem: {pred[tabulka]}, po zápisu: {po[tabulka]}")
     return 1 if nepodarilo else 0
+
+
+# Dílčí povodí polských stanic nejsou v souborech, ale v seznamu stanic (data/stanice_imgw.csv),
+# podle kterého je nastavuje každé kolo. Po zápisu se nastaví stejně, ať je obnovená databáze úplná.
+def _povodi_imgw(spojeni: sqlite3.Connection) -> bool:
+    if not spojeni.execute("SELECT 1 FROM station_imgw LIMIT 1").fetchone():
+        return True
+    from backend.pipeline import imgw   # až tady, imgw.py importuje load.py
+    try:
+        stanice = imgw.nacti_seznam(imgw.SEZNAM_STANIC)
+        zmen = zapis_povodi_imgw(spojeni, {parse.PREDPONA_IMGW + cislo: povodi for cislo, povodi in stanice.items()})
+    except (OSError, parse.ChybaFormatu, sqlite3.Error) as chyba:
+        print(f"CHYBA: dílčí povodí polských stanic se nenastavila ({imgw.SEZNAM_STANIC}): {_popis_chyby(chyba)}")
+        return False
+    print(f"dílčí povodí polských stanic podle seznamu stanic: nastaveno nebo změněno u stanic: {zmen}")
+    return True
 
 
 def _popis_chyby(chyba: Exception) -> str:

@@ -19,6 +19,9 @@ X = "0-203-1-100000"  # Q: ověřené 2001-2004 + provozní 2026
 Y = "0-203-1-100100"  # jen provozní H
 Z = "0-203-1-100200"  # mimo zájmové území
 DNES = date(2026, 2, 10)
+# vyjmenované sloupce, aby testy nerozbilo přidání dalších (např. provider)
+SLOUPCE_STANICE = "station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast, area_km2, hlgp4, chp_2, source_created"
+VLOZ_STANICI = f"INSERT INTO station ({SLOUPCE_STANICE}) VALUES ({', '.join(['?'] * 12)})"
 
 
 def dny(od: date, do: date):
@@ -59,7 +62,7 @@ def postav_databazi(cesta: str) -> None:
             ("QD", "Průměrné denní průtoky", "M3_S", "m3/s", vytvoreno),
             ("HD", "Průměrné denní vodní stavy", "CM", "cm", vytvoreno),
         ])
-        spojeni.executemany("INSERT INTO station VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        spojeni.executemany(VLOZ_STANICI, [
             (X, "100000", "Řeka u Mostu", "Řeka", 49.9, 18.3, "Q", 1, 100.0, None, "2-01", vytvoreno),
             (Y, "100100", "Potok", "Potok", 49.8, 18.1, "H", 1, None, None, "2-02", vytvoreno),
             (Z, "100200", "Jinde", "Labe", 50.7, 15.6, "H", 1, None, None, None, vytvoreno),

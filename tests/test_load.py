@@ -11,7 +11,9 @@ from contextlib import redirect_stdout
 
 from backend import db
 from backend.pipeline import load
-from backend.pipeline.parse import rozeber, rozeber_charakteristiky, rozeber_metadata, rozeber_mernou_krivku
+from backend.pipeline.parse import (rozeber, rozeber_charakteristiky, rozeber_imgw, rozeber_metadata,
+                                    rozeber_mernou_krivku)
+from tests.test_imgw import obal_imgw
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
                               vzorek_ciselnik_historical, vzorek_katalog, vzorek_krivka, vzorek_mdq,
                               vzorek_mesicni, vzorek_metadata_stanic, vzorek_monq, vzorek_ny, vzorek_recent,
@@ -42,6 +44,34 @@ def priprav(spojeni):
     data = vzorek_katalog()
     data["data"]["data"]["values"] += [umely_radek_katalogu("X"), umely_radek_katalogu("Y")]
     load.zapis_katalogu(spojeni, rozeber_metadata(data))
+
+
+# původní schéma station z verze 3 (před přidáním provider)
+STANICE_VERZE_3 = """
+CREATE TABLE station (
+    station_id      TEXT NOT NULL PRIMARY KEY,
+    dbc             TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    stream          TEXT,
+    lat             REAL,
+    lon             REAL,
+    spa_typ         TEXT,
+    has_forecast    INTEGER,
+    area_km2        REAL,
+    hlgp4           TEXT,
+    chp_2           TEXT,
+    source_created  TEXT NOT NULL
+)"""
+
+STANICE_IMGW_VERZE_4 = """
+CREATE TABLE station_imgw (
+    station_id      TEXT NOT NULL PRIMARY KEY REFERENCES station (station_id),
+    river_km        REAL,                        -- kilometr toku od ústí
+    gauge_zero_m    REAL,                        -- nula vodočtu, m n. m. v polském výškovém systému
+    warning_cm      REAL,                        -- stan ostrzegawczy (výstražný stav)
+    alarm_cm        REAL,                        -- stan alarmowy (poplachový stav)
+    source_created  TEXT NOT NULL                -- čas stažení souboru, ze kterého údaje jsou
+)"""
 
 
 class TestSDatabaziVPameti(unittest.TestCase):
@@ -324,7 +354,7 @@ class TestStaniceALimity(TestSDatabaziVPameti):
         self.assertEqual(db.pocet_radku(self.spojeni, "station"), 7)
         self.assertEqual(self.stanice("0-203-1-294000"), (
             "0-203-1-294000", "294000", "Bohumín", "Odra", 49.9211635, 18.3281217, "H", 1,
-            None, None, None, "2026-09-17T23:00:04Z"))
+            None, None, None, "2026-09-17T23:00:04Z", "CHMU"))
 
     def test_limity_z_katalogu(self):
         self.assertEqual(db.pocet_radku(self.spojeni, "station_limit"), 14)
@@ -419,6 +449,14 @@ class TestStaniceALimity(TestSDatabaziVPameti):
                                            {"station_id": "0-203-1-294000", "chp_2": "2-03"}])
         self.assertEqual(db.prehled_stanic(self.spojeni),
                          (7, "2026-09-17T23:00:04Z", [("2-01", 2), ("2-03", 1)]))
+
+    def test_prehled_stanic_s_polskymi(self):
+        # čas katalogu zůstává z ČHMÚ, i když IMGW má novější stažení
+        load.zapis(self.spojeni, rozeber_imgw(obal_imgw()))
+        self.assertEqual(db.prehled_stanic(self.spojeni), (8, "2026-09-17T23:00:04Z", []))
+        self.assertEqual(db.prehled_imgw(self.spojeni), (1, "2026-10-10T12:05:00Z", [(None, 1)]))
+        load.zapis_povodi_imgw(self.spojeni, {"IMGW-149180020": "PL-01"})
+        self.assertEqual(db.prehled_imgw(self.spojeni), (1, "2026-10-10T12:05:00Z", [("PL-01", 1)]))
 
 
 # Charakteristiky a měrné křivky
@@ -561,7 +599,7 @@ class TestStavbaDatabaze(unittest.TestCase):
     def test_nova_databaze_je_prazdna(self):
         spojeni = db.pripoj(self.databaze)
         self.addCleanup(spojeni.close)
-        self.assertEqual(db.pocty(spojeni), {"indicator": 0, "station": 0, "station_limit": 0,
+        self.assertEqual(db.pocty(spojeni), {"indicator": 0, "station": 0, "station_limit": 0, "station_imgw": 0,
                                              "observation": 0, "forecast": 0, "characteristic": 0,
                                              "rating_curve": 0})
 
@@ -623,7 +661,7 @@ class TestStavbaDatabaze(unittest.TestCase):
                              "INSERT INTO observation VALUES ('X', 'H', '', '2025-01-01T00:00:00Z', 1.5)"], verze=0)
         with self.assertRaises(db.StaraDatabaze) as zachycena:
             db.pripoj(self.databaze)
-        self.assertIn("má stavbu verze 0, program čeká verzi 3", str(zachycena.exception))
+        self.assertIn(f"má stavbu verze 0, program čeká verzi {db.VERZE_STAVBY}", str(zachycena.exception))
         self.assertIn("Smažte ten soubor", str(zachycena.exception))
 
         kontrola = sqlite3.connect(self.databaze)
@@ -638,7 +676,7 @@ class TestStavbaDatabaze(unittest.TestCase):
                             verze=1)
         with self.assertRaises(db.StaraDatabaze) as zachycena:
             db.pripoj(self.databaze)
-        self.assertIn("má stavbu verze 1, program čeká verzi 3", str(zachycena.exception))
+        self.assertIn(f"má stavbu verze 1, program čeká verzi {db.VERZE_STAVBY}", str(zachycena.exception))
 
     def test_databaze_z_verze_2_se_prevede(self):
         # verze 2 neměla tabulky characteristic a rating_curve
@@ -653,15 +691,101 @@ class TestStavbaDatabaze(unittest.TestCase):
         stara.close()
 
         spojeni = db.pripoj(self.databaze)
-        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
         self.assertEqual(db.pocty(spojeni)["indicator"], 1)
         self.assertEqual(db.pocty(spojeni)["characteristic"], 0)
+        self.assertEqual(db.pocty(spojeni)["station_imgw"], 0)
         spojeni.close()
         with open(self.databaze, "rb") as soubor:
             pred = soubor.read()
         db.pripoj(self.databaze).close()
         with open(self.databaze, "rb") as soubor:
             self.assertEqual(soubor.read(), pred)
+
+    def stavba_3(self):
+        # přestavba bez DROP COLUMN, starší SQLite (3.45) ho nezvládne na posledním sloupci za komentářem
+        db.pripoj(self.databaze).close()
+        stara = sqlite3.connect(self.databaze)
+        try:
+            stara.executescript(f"DROP TABLE station_imgw; DROP TABLE station; {STANICE_VERZE_3};")
+            stara.execute("INSERT INTO station (station_id, dbc, name, chp_2, source_created) "
+                          "VALUES ('0-203-1-294000', '294000', 'Bohumín', '2-03', '2026-12-19T23:00:04Z')")
+            stara.execute("PRAGMA user_version = 3")
+            stara.commit()
+        except BaseException:
+            stara.close()
+            raise
+        return stara
+
+    def test_databaze_z_verze_3_se_prevede(self):
+        self.stavba_3().close()
+        spojeni = db.pripoj(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
+        self.assertEqual(spojeni.execute("SELECT station_id, chp_2, provider FROM station").fetchall(),
+                         [("0-203-1-294000", "2-03", "CHMU")])
+        self.assertEqual(db.pocty(spojeni)["station_imgw"], 0)
+        # převedená databáze má sloupce ve stejném pořadí jako nová
+        nova = db.pripoj(":memory:")
+        self.addCleanup(nova.close)
+        for tabulka in ("station", "station_imgw"):
+            self.assertEqual(spojeni.execute(f"PRAGMA table_info({tabulka})").fetchall(),
+                             nova.execute(f"PRAGMA table_info({tabulka})").fetchall())
+
+    def test_prevod_jde_dokoncit_i_po_padu(self):
+        # simulace pádu uprostřed migrace: sloupec už existuje, ale user_version je pořád 3
+        stara = self.stavba_3()
+        stara.execute("ALTER TABLE station ADD COLUMN provider TEXT NOT NULL DEFAULT 'CHMU' "
+                      "CHECK (provider IN ('CHMU', 'IMGW'))")
+        stara.commit()
+        stara.close()
+        spojeni = db.pripoj(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
+        self.assertEqual(spojeni.execute("SELECT provider FROM station").fetchall(), [("CHMU",)])
+
+    def stavba_4(self):
+        # verze 4 = dnešní stavba s tabulkou station_imgw bez sloupce basin (zase bez DROP COLUMN)
+        db.pripoj(self.databaze).close()
+        stara = sqlite3.connect(self.databaze)
+        try:
+            stara.executescript(f"DROP TABLE station_imgw; {STANICE_IMGW_VERZE_4};")
+            stara.execute("INSERT INTO station (station_id, dbc, name, stream, source_created, provider) "
+                          "VALUES ('IMGW-149180020', '149180020', 'Chałupki', 'Odra', '2026-12-20T15:05:00Z', 'IMGW')")
+            stara.execute("INSERT INTO station_imgw VALUES ('IMGW-149180020', 725.82, 192.727, 300, 420, "
+                          "'2026-12-20T15:05:00Z')")
+            stara.execute("PRAGMA user_version = 4")
+            stara.commit()
+        except BaseException:
+            stara.close()
+            raise
+        return stara
+
+    def test_databaze_z_verze_4_se_prevede(self):
+        self.stavba_4().close()
+        spojeni = db.pripoj(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
+        # údaje zůstanou, dílčí povodí doplní nejbližší kolo stahování IMGW
+        self.assertEqual(spojeni.execute("SELECT * FROM station_imgw").fetchall(),
+                         [("IMGW-149180020", 725.82, 192.727, 300, 420, "2026-12-20T15:05:00Z", None)])
+        nova = db.pripoj(":memory:")
+        self.addCleanup(nova.close)
+        self.assertEqual(spojeni.execute("PRAGMA table_info(station_imgw)").fetchall(),
+                         nova.execute("PRAGMA table_info(station_imgw)").fetchall())
+        self.assertEqual(load.zapis_povodi_imgw(spojeni, {"IMGW-149180020": "PL-01"}), 1)
+
+    def test_prevod_z_verze_4_jde_dokoncit_i_po_padu(self):
+        # sloupec basin už přidaný, ale verze pořád 4
+        stara = self.stavba_4()
+        stara.execute("ALTER TABLE station_imgw ADD COLUMN basin TEXT")
+        stara.commit()
+        stara.close()
+        spojeni = db.pripoj(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
+        self.assertEqual(spojeni.execute("SELECT station_id, basin FROM station_imgw").fetchall(),
+                         [("IMGW-149180020", None)])
 
     def test_soubor_ktery_neni_databaze(self):
         os.makedirs(os.path.dirname(self.databaze))
@@ -815,7 +939,21 @@ class TestPrikazovaRadka(unittest.TestCase):
         os.makedirs(os.path.join(self.slozka, "prazdna"))
         kod, text = self.spust([os.path.join(self.slozka, "prazdna")])
         self.assertEqual(kod, 1)
-        self.assertIn("není žádný soubor .json ani .csv", text)
+        self.assertIn("není žádný soubor .json, .json.zip, .json.gz ani .csv", text)
+
+    # seznamy stanic IMGW leží v data/ vedle českého vymezení, import celé složky je nesmí brát jako vymezení
+    def test_seznamy_imgw_ve_slozce_preskoci(self):
+        slozka = os.path.join(self.slozka, "data")
+        os.makedirs(slozka)
+        for jmeno in load.NEIMPORTOVAT + ("hybas_eu_lev01-12_v1c.zip",):
+            with open(os.path.join(slozka, jmeno), "w", encoding="utf-8") as soubor:
+                soubor.write("id_stacji,povodi\n")
+        kod, text = self.spust([slozka])
+        self.assertEqual(kod, 1)
+        self.assertIn("není žádný soubor", text)
+        self.assertEqual(load.rozbal_cesty([os.path.join(slozka, "*")]), [])
+        jmenem = os.path.join(slozka, "stanice_imgw.csv")
+        self.assertEqual(load.rozbal_cesty([jmenem]), [jmenem])
 
     def test_stara_databaze_se_ohlasi_srozumitelne(self):
         stara = sqlite3.connect(self.databaze)
@@ -871,6 +1009,40 @@ class TestPrikazovaRadka(unittest.TestCase):
         self.assertIn("  QM: stanic: 1, hodnot: 13", prehled)
         self.assertIn("měrné křivky (tabulka rating_curve), stanic: 1, bodů: 10, "
                       "začátky platnosti od 2025-07-28 do 2025-07-28", prehled)
+
+    def test_prehled_s_polskymi_stanicemi(self):
+        kod, _ = self.spust(self.uloz_metadata() + [self.uloz_json("20261010T120500Z.json", obal_imgw())])
+        self.assertEqual(kod, 0)
+        vystup = io.StringIO()
+        with redirect_stdout(vystup):
+            db.main(self.databaze)
+        text = vystup.getvalue()
+        self.assertIn("stanice (tabulka station), stanic: 6, nejnovější katalog: 2026-09-17T23:00:04Z", text)
+        self.assertIn("  z toho polských stanic IMGW: 1, poslední stažení: 2026-10-10T12:05:00Z "
+                      "(údaje v tabulce station_imgw: 1)", text)
+        self.assertIn("  dílčí povodí polských stanic: PL-01: 1\n", text)
+        self.assertIn("IMGW-149180020 H: hodnot: 1, chybějících: 0, od 2026-10-10T11:20:00Z", text)
+
+    def test_prehled_polske_stanice_bez_povodi(self):
+        # po převodu z verze 4 mají stanice povodí prázdné, dokud ho nenastaví kolo IMGW
+        kod, _ = self.spust(self.uloz_metadata() + [self.uloz_json("20261010T120500Z.json", obal_imgw())])
+        self.assertEqual(kod, 0)
+        spojeni = sqlite3.connect(self.databaze)
+        with spojeni:
+            spojeni.execute("UPDATE station_imgw SET basin = NULL")
+        spojeni.close()
+        vystup = io.StringIO()
+        with redirect_stdout(vystup):
+            db.main(self.databaze)
+        self.assertIn("  dílčí povodí polských stanic: bez povodí: 1\n", vystup.getvalue())
+
+    def test_jen_polske_stanice_bez_katalogu(self):
+        soubory = [self.uloz_json("meta2.json", vzorek_ciselnik()), self.uloz_json("imgw.json", obal_imgw())]
+        self.assertEqual(self.spust(soubory)[0], 0)
+        vystup = io.StringIO()
+        with redirect_stdout(vystup):
+            db.main(self.databaze)
+        self.assertIn("stanic: 1, nejnovější katalog: zatím žádný (načtěte katalog stanic)", vystup.getvalue())
 
     def test_prehled_predpovedi_z_prikazove_radky(self):
         self.spust(self.uloz_metadata() + [self.uloz_json("recent.json", vzorek_recent())])

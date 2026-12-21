@@ -15,17 +15,19 @@ log = logging.getLogger(__name__)
 VRSTVA = os.path.join("data", "rozvodnice.geojson")
 PREFIX_ODRA = "2-"   # povodí II. řádu Odry mají prefix 2-
 
+# jen ČHMÚ, polské stanice mají v source_created čas stažení a přebily by nejnovější katalog
 SQL_MIMO_VYMEZENI = """
 SELECT station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast
 FROM station
-WHERE chp_2 IS NULL AND source_created = (SELECT MAX(source_created) FROM station)
+WHERE provider = 'CHMU' AND chp_2 IS NULL
+  AND source_created = (SELECT MAX(source_created) FROM station WHERE provider = 'CHMU')
 ORDER BY station_id
 """
 
 SQL_VE_VYMEZENI = """
 SELECT station_id, dbc, name, stream, lat, lon, chp_2
 FROM station
-WHERE chp_2 IS NOT NULL
+WHERE provider = 'CHMU' AND chp_2 IS NOT NULL
 ORDER BY station_id
 """
 
@@ -103,6 +105,12 @@ def main(cesta_databaze: str = db.VYCHOZI_DATABAZE, vrstva: str = VRSTVA) -> int
     try:
         spojeni = sqlite3.connect(Path(cesta_databaze).absolute().as_uri() + "?mode=ro", uri=True)
         try:
+            # v režimu mode=ro migrace nejde, starší verzi musí převést backend.db
+            verze = spojeni.execute("PRAGMA user_version").fetchone()[0]
+            if verze != db.VERZE_STAVBY:
+                print(f"CHYBA: databáze {cesta_databaze} má stavbu verze {verze}, program čeká {db.VERZE_STAVBY}. "
+                      "Převeďte ji příkazem python -m backend.db")
+                return 1
             mimo = stanice_mimo_vymezeni(spojeni)
             ve_vymezeni = _radky(spojeni, SQL_VE_VYMEZENI)
         finally:

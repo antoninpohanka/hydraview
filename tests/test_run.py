@@ -1,11 +1,13 @@
 """Testy celého kola stahování (backend/pipeline/run.py) proti lokálnímu mock serveru.
 
 V dočasné složce simuluje vymezení se dvěma stanicemi (Bohumín, Budišov) a pevně
-nastavený čas TED, aby výsledky nezávisely na aktuálním datu.
+nastavený čas TED, aby výsledky nezávisely na aktuálním datu. API IMGW běží na druhém
+mock serveru. Seznam polských stanic mají jen testy IMGW, ostatní kola krok IMGW vynechají.
 """
 
 import csv
 import io
+import itertools
 import json
 import logging
 import os
@@ -23,8 +25,9 @@ from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 from backend import db
-from backend.pipeline import fetch, load, parse, run
+from backend.pipeline import fetch, imgw, load, parse, run
 from tests.server_chmu import ServerCHMU
+from tests.test_imgw import CHALUPKI, CIZI_ZAZNAM, POVODI, SIENIAWKA, zaznam_imgw
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
                               vzorek_ciselnik_historical, vzorek_denni, vzorek_katalog, vzorek_krivka,
                               vzorek_mdq, vzorek_mesicni, vzorek_monq, vzorek_ny, HLAVICKA_METADAT_STANIC)
@@ -115,6 +118,20 @@ class TestKola(unittest.TestCase):
         self.addCleanup(slozka.cleanup)
         self.koren = os.path.join(slozka.name, "data")
         os.makedirs(self.koren)
+        # druhý mock server pro IMGW (celý seznam je na cestě ""), seznam stanic zakládají až testy přes seznam_imgw
+        self.server_imgw = ServerCHMU(predpona="/api/data/hydro/")
+        self.server_imgw.start()
+        self.addCleanup(self.server_imgw.stop)
+        self.seznam = os.path.join(slozka.name, "stanice_imgw.csv")
+        for jmeno, hodnota in {"ADRESA": self.server_imgw.adresa, "SEZNAM_STANIC": self.seznam}.items():
+            zaplata = mock.patch.object(imgw, jmeno, hodnota)
+            zaplata.start()
+            self.addCleanup(zaplata.stop)
+        # v testech posouváme čas stažení IMGW každé kolo o minutu (od TED + 5 min)
+        zaplata = mock.patch.object(imgw, "datetime", wraps=datetime)
+        self.hodiny_imgw = zaplata.start()
+        self.addCleanup(zaplata.stop)
+        self.nastav_hodiny_imgw(TED + timedelta(minutes=5))
         with open(os.path.join(self.koren, run.VYMEZENI), "w", encoding="utf-8", newline="") as soubor:
             soubor.write(VYMEZENI_CSV)
         self.naplnit_server()
@@ -161,8 +178,23 @@ class TestKola(unittest.TestCase):
         cizi["objID"] = "0-203-1-001000"
         s.pridej(f"{CHARAKTERISTIKY}CHAR_MDQ_0-203-1-001000.json", cizi, cas=cas_char)
         s.pridej(f"{KRIVKY}RC_{BOHUMIN}.json", vzorek_krivka(), cas=CAS_KRIVKY)
+        self.odpoved_imgw()
 
     # Pomocné metody
+
+    # Celý seznam stanic IMGW: Chałupki, Sieniawka a stanice, která v seznamu ke stahování není.
+    def odpoved_imgw(self, **zmeny_chalupek):
+        self.server_imgw.pridej("", [zaznam_imgw(CHALUPKI, **zmeny_chalupek), zaznam_imgw(SIENIAWKA),
+                                     zaznam_imgw(CIZI_ZAZNAM)])
+
+    def seznam_imgw(self, *cisla):
+        with open(self.seznam, "w", encoding="utf-8") as soubor:
+            soubor.write("id_stacji,povodi,nazev,tok,poznamka\n"
+                         + "".join(f"{cislo},{POVODI.get(cislo, '')},,,\n" for cislo in cisla))
+
+    def nastav_hodiny_imgw(self, prvni):
+        casy = (prvni + timedelta(minutes=i) for i in itertools.count())
+        self.hodiny_imgw.now.side_effect = lambda *_: next(casy)
 
     def kolo(self, **volby):
         volby.setdefault("ted", TED)
@@ -766,7 +798,7 @@ class TestPoruchy(TestKola):
         spojeni.execute("CREATE TABLE observation (station_id TEXT, ts TEXT, value REAL)")
         spojeni.close()
         self.assertEqual(self.kolo(), 2)
-        self.assertIn("program čeká verzi 3", self.zpravy())
+        self.assertIn(f"program čeká verzi {db.VERZE_STAVBY}", self.zpravy())
         self.assertEqual(self.server.dotazy, [])
 
     def test_bez_vymezeni(self):
@@ -1190,6 +1222,21 @@ class TestNoveStanice(TestKola):
         self.kolo(zkouska=True, recent_od=None, ted=TED + timedelta(days=1))
         self.assertEqual(self.kontrola.call_count, 1)
 
+    def test_polske_stanice_nezakryji_nove_ceske(self):
+        # stažení IMGW dá novější source_created než katalog z 23:00, kontrola přesto musí brát jen ČHMÚ
+        self.seznam_imgw(CHALUPKI)
+        self.kolo()
+        self.nastav_hodiny_imgw(datetime(2026, 10, 10, 23, 5, tzinfo=UTC))
+        self.assertEqual(self.kolo(jen_imgw=True, ted=datetime(2026, 10, 10, 23, 5, tzinfo=UTC)), 0)
+        self.assertEqual(self.dotaz("SELECT MAX(source_created) FROM station"), [("2026-10-10T23:05:00Z",)])
+        self.v_povodi[NOVA] = OSTRAVICE
+        self.v_povodi["IMGW-" + CHALUPKI] = OSTRAVICE   # pojistka: kdyby prošla do kontroly, přidala by se
+        ted = self.novy_katalog(umely_radek_katalogu(NOVA))
+        self.assertEqual(self.kolo(ted=ted, recent_od=None), 0)
+        self.assertEqual(self.chp_2(NOVA), "2-03")
+        self.assertIsNone(self.chp_2("IMGW-" + CHALUPKI))
+        self.assertNotIn("IMGW-", self.obsah_vymezeni().decode("utf-8"))
+
     def test_pri_vypadku_recent_se_nedostahuje(self):
         self.kolo()
         self.v_povodi[NOVA] = OSTRAVICE
@@ -1217,6 +1264,163 @@ class TestNoveStanice(TestKola):
         self.assertEqual(self.chp_2(NOVA), "2-03")
 
 
+# Polská data IMGW v kole
+
+class TestIMGW(TestKola):
+
+    def setUp(self):
+        super().setUp()
+        self.seznam_imgw(CHALUPKI, SIENIAWKA)
+
+    def soubory_imgw(self, *casti):
+        slozka = os.path.join(self.koren, "raw", "imgw", *casti)
+        return sorted(os.listdir(slozka)) if os.path.isdir(slozka) else []
+
+    def stanic_imgw(self):
+        return self.dotaz("SELECT COUNT(*) FROM station WHERE provider = 'IMGW'")[0][0]
+
+    def test_kolo_stahne_i_polska_data(self):
+        self.assertEqual(self.kolo(), 0)
+        self.assertEqual([cesta for cesta, _ in self.server_imgw.dotazy], [""])   # jeden dotaz na celý seznam
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip"])
+        self.assertEqual(self.soubory_imgw("k_zapisu"), [])
+        self.assertEqual(self.dotaz("SELECT station_id, dbc, chp_2, provider FROM station WHERE provider = 'IMGW' "
+                                    "ORDER BY 1"), [("IMGW-149180020", CHALUPKI, None, "IMGW"),
+                                                    ("IMGW-150140020", SIENIAWKA, None, "IMGW")])
+        self.assertEqual(self.dotaz("SELECT station_id, basin FROM station_imgw ORDER BY 1"),
+                         [("IMGW-149180020", "PL-01"), ("IMGW-150140020", "PL-07")])
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE station_id LIKE 'IMGW-%'"), [(5,)])
+        # česká data stejná jako bez IMGW (test_prvni_kolo)
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM observation WHERE station_id NOT LIKE 'IMGW-%'"),
+                         [(2 * 6 + 5 * 144,)])
+        zpravy = self.zpravy()
+        self.assertLess(zpravy.index("charakteristiky discharge_rating_curve"),
+                        zpravy.index("IMGW: stanic v seznamu: 2, v odpovědi: 2 (z 3 záznamů)"))
+        self.assertIn("IMGW: zapsáno souborů: 1, měření: 5 (nových: 5)", zpravy)
+        self.assertIn("IMGW: dílčí povodí nastaveno nebo změněno u stanic: 2", zpravy)
+        self.assertIn("databáze, údaje stanic IMGW: 0 -> 2 (+2)", zpravy)
+
+    def test_kazde_kolo_novy_soubor(self):
+        self.kolo()
+        self.odpoved_imgw(stan_wody="150", stan_wody_data_pomiaru="2026-10-10 12:20:00")
+        self.vymaz_zpravy()
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 0)
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip",
+                                                                  "20261010T120600Z.json.zip"])
+        self.assertIn("IMGW: zapsáno souborů: 1, měření: 5 (nových: 1)", self.zpravy())
+        self.assertNotIn("dílčí povodí", self.zpravy())   # beze změny seznamu se nic nepřepisuje
+
+    def test_vypadek_imgw_neovlivni_chmu(self):
+        self.server_imgw.porucha("", "spadni", "spadni", "spadni")
+        with mock.patch.object(run, "NEPOVEDLO_ZA_SEBOU", 1):
+            self.assertEqual(self.kolo(), 1)
+        self.assertNotIn("souborů za sebou se nepodařilo", self.zpravy())
+        self.assertIn("IMGW: data nejde stáhnout, v tomhle kole polská data chybí", self.zpravy())
+        self.assertEqual(self.stav(), "2026-10-09")
+        self.assertEqual(self.pocty()["observation"], 2 * 6 + 5 * 144)
+        self.assertEqual(self.soubory_imgw("k_zapisu"), [])
+
+    def test_vypadek_chmu_nezastavi_imgw(self):
+        self.kolo()
+        puvodni = fetch._dotaz
+
+        def dotaz(url, *argumenty, **volby):
+            if url.startswith(self.server.adresa):
+                raise fetch.ChybaStahovani(f"{url}: server neodpovídá", sit=True)
+            return puvodni(url, *argumenty, **volby)
+
+        with mock.patch.object(fetch, "_dotaz", side_effect=dotaz):
+            self.assertEqual(self.kolo(ted=TED + timedelta(days=1), recent_od=None), 1)
+        self.assertIn("souborů za sebou se nepodařilo", self.zpravy())
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip",
+                                                                  "20261010T120600Z.json.zip"])
+
+    def test_imgw_i_kdyz_kolo_chmu_nemuze_zacit(self):
+        self.server.porucha("recent/metadata/meta1-20261009.json", "403", "403")
+        self.assertEqual(self.kolo(), 2)
+        self.assertIn("tabulka stanic je prázdná", self.zpravy())
+        self.assertEqual(self.stanic_imgw(), 2)
+        # s polskými stanicemi v databázi musí kolo pořád poznat, že chybí české
+        self.vymaz_zpravy()
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 2)
+        self.assertIn("tabulka stanic je prázdná", self.zpravy())
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=2), recent_od=None), 0)
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip",
+                                                                  "20261010T120600Z.json.zip",
+                                                                  "20261010T120700Z.json.zip"])
+
+    def test_imgw_i_po_neocekavane_chybe_chmu(self):
+        with mock.patch.object(run, "stahni_now", side_effect=RuntimeError("chyba v programu")):
+            with self.assertRaises(RuntimeError):
+                self.kolo()
+        self.assertIn("polská data se stáhnou i tak", self.zpravy())
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip"])
+        self.assertEqual(self.stanic_imgw(), 2)
+
+    def test_cekajici_soubor_se_zapise_pozdeji(self):
+        with mock.patch.object(load, "zapis_imgw", side_effect=sqlite3.OperationalError("database is locked")):
+            self.assertEqual(self.kolo(), 1)
+        self.assertEqual(self.soubory_imgw("k_zapisu"), ["20261010T120500Z.json"])
+        self.assertEqual(self.stanic_imgw(), 0)
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 0)
+        self.assertEqual(self.soubory_imgw("k_zapisu"), [])
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip",
+                                                                  "20261010T120600Z.json.zip"])
+        self.assertIn("IMGW: zapsáno souborů: 2, měření: 10 (nových: 5)", self.zpravy())
+        self.assertEqual(self.dotaz("SELECT COUNT(*) FROM station_imgw WHERE basin IS NOT NULL"), [(2,)])
+
+    def test_jen_imgw(self):
+        self.kolo()
+        self.server.dotazy.clear()
+        self.vymaz_zpravy()
+        self.assertEqual(self.kolo(jen_imgw=True, ted=TED + timedelta(minutes=10)), 0)
+        self.assertEqual(self.server.dotazy, [])
+        self.assertEqual(self.soubory_imgw("hydro", "2026-10"), ["20261010T120500Z.json.zip",
+                                                                  "20261010T120600Z.json.zip"])
+        self.assertIn("kolo stahování, jen IMGW", self.zpravy())
+        self.assertNotIn("databáze, ", self.zpravy())
+
+    def test_bez_imgw(self):
+        self.assertEqual(self.kolo(bez_imgw=True), 0)
+        self.assertEqual(self.server_imgw.dotazy, [])
+        self.assertFalse(self.existuje("raw", "imgw"))
+        self.assertNotIn("IMGW", self.zpravy())
+
+    def test_databaze_jde_postavit_znovu_ze_souboru(self):
+        # i z komprimovaného archivu; dílčí povodí v souborech nejsou, load je vezme ze seznamu stanic
+        self.kolo()
+        self.odpoved_imgw(stan_wody="150", stan_wody_data_pomiaru="2026-10-10 12:20:00")
+        self.kolo(ted=TED + timedelta(hours=1), recent_od=None)
+        nova = os.path.join(os.path.dirname(self.koren), "obnova.sqlite")
+        with redirect_stdout(io.StringIO()) as vypis:
+            kod = load.main([self.koren], cesta_databaze=nova)
+        self.assertEqual(kod, 0, vypis.getvalue())
+        spojeni = db.pripoj(nova)
+        try:
+            self.assertEqual(db.pocty(spojeni), self.pocty())
+            self.assertEqual(spojeni.execute("SELECT * FROM station_imgw ORDER BY 1").fetchall(),
+                             self.dotaz("SELECT * FROM station_imgw ORDER BY 1"))
+        finally:
+            spojeni.close()
+        self.assertIn("dílčí povodí polských stanic podle seznamu stanic: nastaveno nebo změněno u stanic: 2",
+                      vypis.getvalue())
+
+    def test_smazana_databaze_s_archivem_imgw(self):
+        self.kolo()
+        os.remove(os.path.join(self.koren, "hydro.sqlite"))
+        for slozka in ("metadata", os.path.join("raw", "now"), os.path.join("raw", "recent"),
+                       os.path.join("raw", "characteristic")):
+            shutil.rmtree(os.path.join(self.koren, slozka))
+        self.assertEqual(self.kolo(ted=TED + timedelta(hours=1), recent_od=None), 2)
+        self.assertIn(f"ve složce {os.path.join(self.koren, 'raw', 'imgw', 'hydro')}", self.zpravy())
+        self.assertEqual(self.server_imgw.dotazy[1:], [])
+
+    def test_zkouska_stahne_chalupki(self):
+        self.assertEqual(self.kolo(zkouska=True, recent_od=None), 0)
+        self.assertEqual([cesta for cesta, _ in self.server_imgw.dotazy], [""])
+        self.assertEqual(self.dotaz("SELECT station_id, basin FROM station_imgw"), [("IMGW-149180020", "PL-01")])
+
+
 # Příkazová řádka a spouštěč pro Plánovač úloh
 
 class TestPrikazovaRadka(TestKola):
@@ -1233,6 +1437,28 @@ class TestPrikazovaRadka(TestKola):
         self.assertIn("předpovědi (tabulka forecast)", vypis.getvalue())
         self.assertTrue(os.path.exists(os.path.join(koren, "hydro.sqlite")))
         self.assertTrue(os.listdir(os.path.join(koren, "logs")))
+
+    def test_jen_imgw_z_prikazove_radky(self):
+        self.seznam_imgw(CHALUPKI)
+        with mock.patch.object(run, "SLOZKA_DAT", self.koren), redirect_stdout(io.StringIO()), \
+                mock.patch.object(run, "datetime", wraps=datetime) as hodiny:
+            hodiny.now.return_value = TED
+            self.assertEqual(run.main(["--jen-imgw"]), 1)   # prázdná DB bez číselníku
+            self.assertEqual(run.main([]), 0)              # běžné kolo načte číselník a zapíše čekající soubor
+            self.assertEqual(run.main(["--jen-imgw"]), 0)
+        self.assertEqual(self.server.pocet_dotazu("recent/metadata/"), 1)
+        self.assertEqual(len(os.listdir(os.path.join(self.koren, "raw", "imgw", "hydro", "2026-10"))), 3)
+
+    def test_volby_imgw_spolu_nejdou(self):
+        pripady = ((["--bez-imgw", "--jen-imgw"], "--bez-imgw a --jen-imgw nejdou použít spolu"),
+                   (["--jen-imgw", "--historie"], "--jen-imgw nejde použít se --historie, --od ani --zkouska"),
+                   (["--jen-imgw", "--zkouska"], "--jen-imgw nejde použít se --historie, --od ani --zkouska"))
+        for argumenty, zprava in pripady:
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()) as chyby:
+                with self.assertRaises(SystemExit) as konec:
+                    run.main(argumenty)
+            self.assertEqual(konec.exception.code, 2)
+            self.assertIn(zprava, chyby.getvalue())
 
     def test_spatne_datum(self):
         with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()) as chyby:
@@ -1335,6 +1561,8 @@ class TestPrikazovaRadka(TestKola):
                                   env=prostredi)
         self.assertEqual(vysledek.returncode, 0, vysledek.stderr)
         self.assertIn("Stáhne nová data ČHMÚ", vysledek.stdout)
+        # spouštěč přeposílá argumenty (pro úlohu stahovani.pyw --jen-imgw)
+        self.assertIn("--jen-imgw", vysledek.stdout)
 
 
 if __name__ == "__main__":

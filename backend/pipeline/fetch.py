@@ -1,5 +1,5 @@
-# Stahování souborů z otevřených dat ČHMÚ (https://opendata.chmi.cz/hydrology/).
-# Řeší jen HTTP, retry a atomické ukládání; logiku celého běhu má run.py.
+# Stahování z otevřených dat ČHMÚ (https://opendata.chmi.cz/hydrology/) a z API IMGW.
+# Řeší jen HTTP, retry a atomické ukládání; logiku běhu mají run.py a imgw.py.
 
 import email.utils
 import gzip
@@ -91,6 +91,30 @@ def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = N
         _smaz(docasny)
         raise
     return ZMENENY if existuje else NOVY
+
+
+# stažení JSONu jen do paměti pro API IMGW (soubor za celé kolo ukládá až imgw.py)
+def json_z_adresy(url: str):
+    kod, data, _ = _dotaz(url)
+    if kod != 200:
+        raise ChybaStahovani(f"{url}: server odpověděl {kod}" + (" (adresa neexistuje)" if kod == 404 else ""))
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError) as chyba:
+        raise ChybaStahovani(f"{url}: server poslal obsah, který není platný JSON ({chyba})") from None
+
+
+def zapis_naraz(cesta: str, data: bytes) -> None:
+    docasny = cesta + ".part"
+    try:
+        with open(docasny, "wb") as soubor:
+            soubor.write(data)
+            soubor.flush()
+            os.fsync(soubor.fileno())
+        nahrad_soubor(docasny, cesta)
+    except BaseException:
+        _smaz(docasny)
+        raise
 
 
 def nahrad_soubor(zdroj: str, cil: str) -> None:

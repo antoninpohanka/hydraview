@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from backend import api, db, dotazy, export
 from backend.pipeline import load, parse
+from tests.test_imgw import obal_imgw, zaznam_imgw
 from tests.test_parse import vzorek_krivka, vzorek_mdq, vzorek_monq, vzorek_ny
 
 A = "0-203-1-294000"  # Bohumín: SPA podle H, předpověď, historická data
@@ -29,6 +30,9 @@ G = "0-203-1-888888"  # umělá: poslední měření přesně 6 h před nejnově
 K = "0-203-1-777777"  # umělá: poslední měření 6 h 10 min před nejnovějším
 
 NEJNOVEJSI = "2026-10-18T12:00:00Z"
+# vyjmenované sloupce, aby testy nerozbilo přidání dalších (např. provider)
+SLOUPCE_STANICE = "station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast, area_km2, hlgp4, chp_2, source_created"
+VLOZ_STANICI = f"INSERT INTO station ({SLOUPCE_STANICE}) VALUES ({', '.join(['?'] * 12)})"
 
 
 def casy(od: str, do: str, minut: int = 10) -> list[str]:
@@ -67,7 +71,7 @@ def postav_databazi(cesta: str) -> None:
             ("TD", "Průměrné denní teploty vody", "0C", "°C", vytvoreno),
             ("TM", "Průměrné měsíční teploty vody", "0C", "°C", vytvoreno),
         ])
-        spojeni.executemany("INSERT INTO station VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        spojeni.executemany(VLOZ_STANICI, [
             (A, "294000", "Bohumín", "Odra", 49.9211635, 18.3281217, "H", 1, 4662.0, "2-03-02-0110", "2-03", vytvoreno),
             (B, "277000", "Šance pod nádrží", "Ostravice", 49.51, 18.42, "Q", 0, 146.0, None, "2-03", vytvoreno),
             (C, "247900", "Odry náhon", "Odra", 49.66, 17.83, "H", 0, None, None, "2-01", vytvoreno),
@@ -611,8 +615,8 @@ class TestPredpovedi(SPokusnouDatabazi):
                 with spojeni:
                     spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'CM', 'cm', '2026-10-17T23:00:04Z')",
                                         [("H", "Vodní stav"), ("H_F", "Modelová předpověď vodního stavu")])
-                    spojeni.execute("INSERT INTO station VALUES (?, '294000', 'Bohumín', 'Odra', 49.9, 18.3, 'H', 1, "
-                                    "NULL, NULL, '2-03', '2026-10-17T23:00:04Z')", (A,))
+                    spojeni.execute(VLOZ_STANICI, (A, "294000", "Bohumín", "Odra", 49.9, 18.3, "H", 1, None, None,
+                                                   "2-03", "2026-10-17T23:00:04Z"))
                     # 1. běh: v 4:50 naměřeno 100 (5:00 při vydání ještě nebylo známé); 2. běh: předchozí měření je starší než 1 h
                     spojeni.executemany("INSERT INTO observation VALUES (?, 'H', ?, ?)", [
                         (A, "2026-10-10T04:50:00Z", 100.0), (A, "2026-10-10T05:00:00Z", 200.0),
@@ -806,6 +810,31 @@ class TestCteniDatabaze(unittest.TestCase):
         odpoved = self.klient().get("/api/stanice")
         self.assertEqual(odpoved.status_code, 503)
         self.assertIn("python -m backend.db", odpoved.json()["detail"])
+
+    def test_starsi_databaze_poradi_prevod(self):
+        for verze in (3, 4):
+            with self.subTest(verze=verze):
+                spojeni = sqlite3.connect(self.databaze)
+                spojeni.execute(f"PRAGMA user_version = {verze}")
+                spojeni.close()
+                odpoved = self.klient().get("/api/info")
+                self.assertEqual(odpoved.status_code, 503)
+                self.assertIn(f"má stavbu verze {verze}, program čeká {db.VERZE_STAVBY}. Převede ji příští kolo "
+                              "stahování", odpoved.json()["detail"])
+
+    def test_polske_stanice_prehled_nezmeni(self):
+        # polské stanice se zatím nezobrazují, API vrací jen české
+        pred = self.klient().get("/api/info").json()
+        spojeni = db.pripoj(self.databaze)
+        try:
+            pozdeji = zaznam_imgw(stan_wody_data_pomiaru="2026-10-19 11:20:00", przeplyw_data="2026-10-19 11:30:00")
+            load.zapis(spojeni, parse.rozeber_imgw(obal_imgw(pozdeji, stazeno="2026-10-19T12:05:00Z")))
+        finally:
+            spojeni.close()
+        klient = self.klient()
+        self.assertEqual(klient.get("/api/info").json(), pred)
+        stanice = {p["id"] for p in klient.get("/api/stanice").json()["features"]}
+        self.assertEqual(stanice, {A, B, C, E, F, G, K})
 
     def test_soubor_neni_databaze(self):
         cesta = os.path.join(self.slozka, "text.sqlite")

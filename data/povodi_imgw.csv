@@ -1,0 +1,17 @@
+﻿kod,nazev,nazev_pl,hydrobasins,toky
+PL-01,Horní Odra po Kladskou Nisu,Odra do Nysy Kłodzkiej,242229,"Odra, Olza, Ruda, Kłodnica, Mała Panew, Osobłoga"
+PL-02,Kladská Nisa,Nysa Kłodzka,242228,"Nysa Kłodzka, Biała Lądecka, Ścinawka, Biała Głuchołaska"
+PL-03,Odra od Kladské Nisy po Barycz,Odra od Nysy Kłodzkiej do Baryczy,242227,"Odra, Stobrawa, Oława, Ślęza, Bystrzyca, Widawa, Kaczawa"
+PL-04,Barycz,Barycz,242226,"Barycz, Orla"
+PL-05,Odra od řeky Barycz po Bobr,Odra od Baryczy do Bobru,242225,"Odra, Obrzyca"
+PL-06,Bobr,Bóbr,242224,"Bóbr, Kwisa, Kamienna"
+PL-07,Lužická Nisa,Nysa Łużycka,242222,"Nysa Łużycka, Miedzianka, Witka, Skroda, Lubsza"
+PL-08,Odra od Bobru po Vartu,Odra od Bobru do Warty,242223 242221,"Odra, Pliszka, Ilanka"
+PL-09,Horní Varta po Prosnu,Warta do Prosny,242290,"Warta, Liswarta, Widawka, Ner"
+PL-10,Prosna,Prosna,242280,Prosna
+PL-11,Varta od Prosny po Obru,Warta od Prosny do Obry,242270,"Warta, Wełna"
+PL-12,Obra,Obra,242260,Obra
+PL-13,Noteć,Noteć,242240,"Noteć, Gwda, Drawa"
+PL-14,Dolní Varta od Obry po ústí,Warta od Obry do ujścia,242250 242230,Warta
+PL-15,Dolní Odra od Varty po Štětínský záliv,Odra od Warty do Zalewu Szczecińskiego,242210,"Odra, Myśla, Płonia, Ina"
+PL-16,Ústí Odry do Baltu,Ujście Odry,,"Zalew Szczeciński, Świna, Dziwna"

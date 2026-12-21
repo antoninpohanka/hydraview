@@ -1,6 +1,6 @@
-# Hlavní skript stahovací pipeline: stáhne nová data ČHMÚ a zapíše je do SQLite.
-# Spuštění: python -m backend.pipeline.run [--historie [--hodinova] | --od RRRR-MM-DD | --zkouska]
-# Průběh kola: metadata -> seznam stanic (+ kontrola nových v povodí) -> now -> recent -> charakteristiky -> historical.
+# Hlavní skript stahovací pipeline: stáhne nová data ČHMÚ a IMGW a zapíše je do SQLite.
+# Spuštění: python -m backend.pipeline.run [--historie [--hodinova] | --od RRRR-MM-DD | --zkouska] [--bez-imgw | --jen-imgw]
+# Průběh kola: metadata -> stanice (+ nové v povodí) -> now -> recent -> charakteristiky -> historical -> IMGW.
 
 import argparse
 import csv
@@ -16,7 +16,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from backend import db
-from backend.pipeline import fetch, load, parse, povodi
+from backend.pipeline import fetch, imgw, load, parse, povodi
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,8 @@ class KoloUzBezi(KoloNemuzeZacit):
 
 
 def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None = None,
-         zkouska: bool = False, ted: datetime | None = None, hodinova: bool = False) -> int:
+         zkouska: bool = False, ted: datetime | None = None, hodinova: bool = False,
+         bez_imgw: bool = False, jen_imgw: bool = False) -> int:
     ted = ted or datetime.now(timezone.utc)
     s = slozky(koren)
     zacatek = time.monotonic()
@@ -72,9 +73,25 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
                 raise KoloNemuzeZacit(f"databázi nejde otevřít: {chyba}") from None
             try:
                 prubeh = Prubeh(spojeni, s)
-                pred = db.pocty(spojeni)
-                _kolo(prubeh, historie, recent_od, zkouska, ted, hodinova)
-                po = db.pocty(spojeni)
+                # při --jen-imgw (každých 10 min) nepočítáme řádky ve všech velkých tabulkách
+                pred = {} if jen_imgw else db.pocty(spojeni)
+                chyba_chmu = None
+                if jen_imgw:
+                    log.info("kolo stahování, jen IMGW: složka %s", s["koren"])
+                else:
+                    try:
+                        _kolo(prubeh, historie, recent_od, zkouska, ted, hodinova)
+                    except Exception as chyba:
+                        # zápisy běží přes with spojeni, po chybě nezůstane otevřená transakce
+                        chyba_chmu = chyba
+                # stáhneme IMGW i po chybě ČHMÚ (API nedává data zpětně)
+                if not bez_imgw:
+                    if chyba_chmu is not None:
+                        log.info("kroky ČHMÚ skončily chybou (popis je níž), polská data se stáhnou i tak")
+                    imgw.krok(prubeh, zkouska)
+                if chyba_chmu is not None:
+                    raise chyba_chmu
+                po = {} if jen_imgw else db.pocty(spojeni)
                 _uloz_do_hlavniho_souboru(spojeni)
             except sqlite3.Error as chyba:
                 log.error("chyba databáze, kolo končí: %s", chyba)
@@ -89,7 +106,7 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
         return 2
 
     for tabulka, popis in db.TABULKY.items():
-        if po[tabulka] != pred[tabulka]:
+        if tabulka in po and po[tabulka] != pred[tabulka]:
             log.info("databáze, %s: %d -> %d (+%d)", popis, pred[tabulka], po[tabulka], po[tabulka] - pred[tabulka])
     log.info("kolo skončilo za %.0f s, chyb: %d", time.monotonic() - zacatek, prubeh.chyb)
     return 1 if prubeh.chyb else 0
@@ -136,9 +153,9 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
 def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
     if os.path.exists(s["databaze"]):
         return
-    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"], s["charakteristiky"]):
+    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"], s["charakteristiky"], s["imgw_hydro"]):
         for _, _, jmena in os.walk(slozka):
-            if any(jmeno.endswith(".json") for jmeno in jmena):
+            if any(jmeno.endswith((".json", ".json.zip", ".json.gz")) for jmeno in jmena):
                 if zkouska:
                     rada = f"Smažte celou zkušební složku {s['koren']} a spusťte zkoušku znovu."
                 else:
@@ -191,7 +208,7 @@ def stahni_metadata(prubeh, ted: datetime) -> bool:
 
 
 def _vsechny_stanice(spojeni: sqlite3.Connection) -> set:
-    return {radek[0] for radek in spojeni.execute("SELECT station_id FROM station")}
+    return {radek[0] for radek in spojeni.execute("SELECT station_id FROM station WHERE provider = 'CHMU'")}
 
 
 def stahni_historicka_metadata(prubeh) -> None:
@@ -216,13 +233,13 @@ def stahni_historicka_metadata(prubeh) -> None:
 
 def stanice_z_databaze(prubeh) -> list[str]:
     s = prubeh.s
-    dotaz = "SELECT station_id FROM station WHERE chp_2 IS NOT NULL ORDER BY station_id"
+    dotaz = "SELECT station_id FROM station WHERE provider = 'CHMU' AND chp_2 IS NOT NULL ORDER BY station_id"
     stanice = [radek[0] for radek in prubeh.spojeni.execute(dotaz)]
     if stanice:
         return stanice
 
     soubor = os.path.join(s["koren"], VYMEZENI)
-    if prubeh.spojeni.execute("SELECT 1 FROM station LIMIT 1").fetchone() is None:
+    if prubeh.spojeni.execute("SELECT 1 FROM station WHERE provider = 'CHMU' LIMIT 1").fetchone() is None:
         raise KoloNemuzeZacit(
             "tabulka stanic je prázdná: katalog stanic se nestáhl nebo nezapsal (chyba je výš). "
             "Když katalog na disku je, zapište ho: python -m backend.pipeline.load data-input " + s["koren"])
@@ -709,6 +726,8 @@ def slozky(koren: str) -> dict:
         "recent": os.path.join(koren, "raw", "recent"),
         "historical": os.path.join(koren, "raw", "historical"),
         "charakteristiky": os.path.join(koren, "raw", "characteristic"),
+        "imgw_k_zapisu": os.path.join(koren, "raw", "imgw", "k_zapisu"),
+        "imgw_hydro": os.path.join(koren, "raw", "imgw", "hydro"),
         "databaze": os.path.join(koren, "hydro.sqlite"),
         "stav": os.path.join(koren, "stav-stahovani.txt"),
         "zamek": os.path.join(koren, "stahovani.lock"),
@@ -767,20 +786,8 @@ def _uloz_stav(s: dict, stav: dict) -> None:
     _zapis_naraz(s["stav"], text.encode("utf-8"))
 
 
-def _zapis_naraz(cesta: str, data: bytes) -> None:
-    docasny = cesta + ".part"
-    try:
-        with open(docasny, "wb") as soubor:
-            soubor.write(data)
-            soubor.flush()
-            os.fsync(soubor.fileno())
-        fetch.nahrad_soubor(docasny, cesta)
-    except BaseException:
-        try:
-            os.remove(docasny)
-        except OSError:
-            pass
-        raise
+# přesunuto do fetch.py kvůli cyklickému importu s imgw.py
+_zapis_naraz = fetch.zapis_naraz
 
 
 def _rozpis(pocty: Counter) -> str:
@@ -861,9 +868,9 @@ def nastav_log(slozka: str, podrobne: bool = False) -> list:
 def main(argumenty: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m backend.pipeline.run",
-        description="Stáhne nová data ČHMÚ a zapíše je do databáze (jedno kolo).")
+        description="Stáhne nová data ČHMÚ a IMGW a zapíše je do databáze (jedno kolo).")
     parser.add_argument("--zkouska", action="store_true",
-                        help="zkušební provoz: jen Bohumín, poslední dva dny, složka data-zkouska")
+                        help="zkušební provoz: jen Bohumín (a z IMGW Chałupki), poslední dva dny, složka data-zkouska")
     parser.add_argument("--historie", action="store_true",
                         help="stáhnout i sekci historical (poprvé to trvá dlouho)")
     parser.add_argument("--hodinova", action="store_true",
@@ -871,7 +878,15 @@ def main(argumenty: list[str]) -> int:
     parser.add_argument("--od", metavar="RRRR-MM-DD",
                         help="projít sekci recent od tohoto dne (jinak od posledního kola)")
     parser.add_argument("--podrobne", action="store_true", help="vypisovat i každý zapsaný soubor")
+    parser.add_argument("--bez-imgw", action="store_true", help="nestahovat polská data IMGW")
+    parser.add_argument("--jen-imgw", action="store_true",
+                        help="stáhnout jen polská data IMGW (samostatná úloha po 10 minutách)")
     volby = parser.parse_args(argumenty)
+
+    if volby.bez_imgw and volby.jen_imgw:
+        parser.error("--bez-imgw a --jen-imgw nejdou použít spolu")
+    if volby.jen_imgw and (volby.historie or volby.od or volby.zkouska):
+        parser.error("--jen-imgw nejde použít se --historie, --od ani --zkouska")
 
     if volby.hodinova and not volby.historie:
         parser.error("--hodinova jde jen spolu se --historie")
@@ -898,7 +913,7 @@ def main(argumenty: list[str]) -> int:
     vystupy = nastav_log(slozky(koren)["logy"], volby.podrobne)
     try:
         kod = kolo(koren, historie=volby.historie, recent_od=recent_od, zkouska=volby.zkouska, ted=ted,
-                   hodinova=volby.hodinova)
+                   hodinova=volby.hodinova, bez_imgw=volby.bez_imgw, jen_imgw=volby.jen_imgw)
         if volby.zkouska and kod != 2 and sys.stdout is not None:
             print()
             db.main(slozky(koren)["databaze"])

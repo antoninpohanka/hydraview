@@ -287,6 +287,54 @@ class TestPoruchy(TestSeServerem):
 
 # Výpis složky a jména souborů
 
+class TestJsonZAdresy(TestSeServerem):
+
+    def test_json_z_adresy(self):
+        self.server.pridej("api/149180020", [{"id_stacji": "149180020"}])
+        self.assertEqual(fetch.json_z_adresy(fetch.adresa("api/149180020")), [{"id_stacji": "149180020"}])
+
+    def test_adresa_neexistuje(self):
+        with self.assertRaises(fetch.ChybaStahovani) as zachycena:
+            fetch.json_z_adresy(fetch.adresa("api/150189994"))
+        self.assertIn("server odpověděl 404 (adresa neexistuje)", str(zachycena.exception))
+        self.assertFalse(zachycena.exception.sit)
+
+    def test_obsah_neni_json(self):
+        self.server.pridej("api/149180020", [])
+        self.server.porucha("api/149180020", "nejson")
+        with self.assertRaises(fetch.ChybaStahovani) as zachycena:
+            fetch.json_z_adresy(fetch.adresa("api/149180020"))
+        self.assertIn("není platný JSON", str(zachycena.exception))
+        self.assertFalse(zachycena.exception.sit)
+
+    def test_vypadek_je_chyba_site(self):
+        self.server.pridej("api/149180020", [])
+        self.server.porucha("api/149180020", "500", "500", "500")
+        with self.assertRaises(fetch.ChybaStahovani) as zachycena, self.assertLogs(fetch.log, "WARNING"):
+            fetch.json_z_adresy(fetch.adresa("api/149180020"))
+        self.assertTrue(zachycena.exception.sit)
+
+
+class TestZapisNaraz(unittest.TestCase):
+
+    def setUp(self):
+        slozka = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(slozka.cleanup)
+        self.cesta = os.path.join(slozka.name, "soubor.json")
+
+    def test_zapis_naraz(self):
+        fetch.zapis_naraz(self.cesta, b'{"a": 1}')
+        with open(self.cesta, "rb") as soubor:
+            self.assertEqual(soubor.read(), b'{"a": 1}')
+        self.assertEqual(os.listdir(os.path.dirname(self.cesta)), ["soubor.json"])
+
+    def test_po_chybe_nezustane_part(self):
+        with mock.patch.object(fetch, "nahrad_soubor", side_effect=PermissionError("soubor drží antivirus")):
+            with self.assertRaises(PermissionError):
+                fetch.zapis_naraz(self.cesta, b"{}")
+        self.assertEqual(os.listdir(os.path.dirname(self.cesta)), [])
+
+
 class TestVypisSlozky(TestSeServerem):
 
     def test_vypis_jako_na_serveru(self):

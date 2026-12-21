@@ -1,14 +1,17 @@
-# Parsování a kontrola vstupních souborů ČHMÚ (JSON data, metadata, charakteristiky, křivky)
-# a CSV s vymezením povodí. Pro rychlou kontrolu jde spustit i samostatně z příkazové řádky.
+# Parsování a kontrola vstupních souborů ČHMÚ (JSON data, metadata, charakteristiky, křivky),
+# CSV s vymezením povodí a dat IMGW. Pro rychlou kontrolu jde spustit i samostatně z příkazové řádky.
 
 import csv
+import gzip
 import json
 import logging
 import math
 import re
 import sys
+import zipfile
+import zlib
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +35,29 @@ NAZVY_DRUHU = {
     "vymezeni": "vymezení povodí",
     "charakteristiky": "hydrologické charakteristiky",
     "merna_krivka": "měrná křivka",
+    "imgw_hydro": "hydrologická data IMGW",
 }
+
+# mapování polí z obalu IMGW (skládá ho imgw.py)
+ZDROJ_IMGW = "IMGW-PIB"
+PREDPONA_IMGW = "IMGW-"   # prefix station_id (např. IMGW-149180020)
+# pole hodnoty -> (tscon_id, pole času, jednotka)
+VELICINY_IMGW = {
+    "stan_wody": ("H", "stan_wody_data_pomiaru", "CM"),
+    "przeplyw": ("Q", "przeplyw_data", "M3_S"),
+    "temperatura_wody": ("TH", "temperatura_wody_data_pomiaru", "0C"),
+}
+# pole IMGW -> sloupec v station / station_imgw
+UDAJE_IMGW = {
+    "lat": "lat",
+    "lon": "lon",
+    "kilometr_biegu_rzeki": "river_km",
+    "rzedna_zerawodowskazu": "gauge_zero_m",
+    "stan_ostrzegawczy": "warning_cm",
+    "stan_alarmowy": "alarm_cm",
+}
+TVAR_CASU_IMGW = "%Y-%m-%d %H:%M:%S"
+REZERVA_HODIN = timedelta(minutes=10)   # tolerance rozchodu hodin mezi měřením a stažením
 
 # charType -> (první sloupec tabulky, cílové char_type v DB); QM nese navíc Qa a Pa
 TYPY_CHARAKTERISTIK = {
@@ -68,6 +93,8 @@ def rozeber_obsah(data, zdroj: str = "vstup") -> dict:
         return rozeber_charakteristiky(data, zdroj=zdroj)
     if druh == "merna_krivka":
         return rozeber_mernou_krivku(data, zdroj=zdroj)
+    if druh == "imgw_hydro":
+        return rozeber_imgw(data, zdroj=zdroj)
     return rozeber_metadata(data, zdroj=zdroj)
 
 
@@ -81,18 +108,44 @@ def precti_soubor(cesta: str) -> list[dict]:
     return rozeber(nacti_json(cesta), zdroj=cesta)
 
 
+# Archiv IMGW (.zip s jedním JSON, starší .gz) se čte rozbalený.
 def nacti_json(cesta: str):
     try:
-        with open(cesta, encoding="utf-8-sig") as soubor:
-            return json.load(soubor)
+        if cesta.lower().endswith(".zip"):
+            text = _jediny_soubor_zipu(cesta)
+        elif cesta.lower().endswith(".gz"):
+            with gzip.open(cesta, "rt", encoding="utf-8-sig") as soubor:
+                text = soubor.read()
+        else:
+            with open(cesta, encoding="utf-8-sig") as soubor:
+                text = soubor.read()
+    except (gzip.BadGzipFile, zipfile.BadZipFile, EOFError, zlib.error) as chyba:
+        raise ChybaFormatu(f"{cesta}: komprimovaný soubor je poškozený nebo neúplný ({chyba})") from chyba
+    except UnicodeDecodeError as chyba:
+        raise ChybaFormatu(f"{cesta}: není platný JSON v kódování UTF-8 ({chyba})") from chyba
+    try:
+        return json.loads(text)
     except (ValueError, RecursionError) as chyba:
         raise ChybaFormatu(f"{cesta}: není platný JSON v kódování UTF-8 ({chyba})") from chyba
+
+
+def _jediny_soubor_zipu(cesta: str) -> str:
+    with zipfile.ZipFile(cesta) as archiv:
+        jmena = [jmeno for jmeno in archiv.namelist() if not jmeno.endswith("/")]
+        if len(jmena) != 1:
+            raise ChybaFormatu(f"{cesta}: archiv má obsahovat jeden soubor JSON, obsahuje souborů: {len(jmena)}")
+        return archiv.read(jmena[0]).decode("utf-8-sig")
 
 
 def urci_druh(data, zdroj: str = "vstup") -> str:
     if not isinstance(data, dict):
         raise ChybaFormatu(f"{zdroj}: soubor má být objekt JSON, je to {type(data).__name__}")
 
+    # obal IMGW nemá objID ani datumVytvoreni
+    if data.get("zdroj") == ZDROJ_IMGW:
+        if data.get("druh") != "hydro":
+            raise ChybaFormatu(f"{zdroj}: neznámý druh dat IMGW {data.get('druh')!r}")
+        return "imgw_hydro"
     if "objID" in data and "charList" in data:
         return "charakteristiky"
     if "objID" in data and "curveData" in data:
@@ -281,6 +334,89 @@ def rozeber_mernou_krivku(data, zdroj: str = "vstup") -> dict:
         "valid_to": _datum_krivky(data.get("dtTo"), kde, "dtTo"),
         "body": body,
     }
+
+
+def rozeber_imgw(data, zdroj: str = "vstup") -> dict:
+    if urci_druh(data, zdroj) != "imgw_hydro":
+        raise ChybaFormatu(f"{zdroj}: nejsou to data IMGW")
+    stazeno = _zkontroluj_cas(_vezmi(data, "stazeno", zdroj), f"{zdroj}, stazeno")
+    chyby = data.get("chyby", [])
+    if not isinstance(chyby, list):
+        raise ChybaFormatu(f"{zdroj}: klíč 'chyby' má nečekaný typ {type(chyby).__name__}")
+    nejpozdeji = (datetime.fromisoformat(stazeno[:-1]) + REZERVA_HODIN).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    stanice = []
+    mereni = []
+    videne = {}
+    po_stazeni = []
+    for poradi, zaznam in enumerate(_vezmi(data, "stanice", zdroj, list), start=1):
+        cislo = _vezmi(zaznam, "id_stacji", f"{zdroj}, stanice č. {poradi}", str).strip()
+        if not (cislo.isascii() and cislo.isdigit()):
+            raise ChybaFormatu(f"{zdroj}, stanice č. {poradi}: id_stacji {cislo!r} není číslo stanice IMGW")
+        kde = f"{zdroj}, stanice {cislo}"
+        _hlidej_opakovani(videne, cislo, poradi, zdroj, "stanice")
+        station_id = PREDPONA_IMGW + cislo
+
+        udaje = {
+            "station_id": station_id,
+            "dbc": cislo,
+            "name": _text(_vezmi(zaznam, "stacja", kde), kde, "stacja"),
+            "stream": _volitelny_text(_vezmi(zaznam, "rzeka", kde), kde, "rzeka"),
+        }
+        for pole, sloupec in UDAJE_IMGW.items():
+            udaje[sloupec] = _cislo_imgw(_vezmi(zaznam, pole, kde), kde, pole)
+        if udaje["lat"] == 0 and udaje["lon"] == 0:
+            udaje["lat"] = udaje["lon"] = None   # IMGW posílá "0", když souřadnice stanice nemá
+        stanice.append(udaje)
+
+        for pole, (tscon_id, pole_casu, jednotka) in VELICINY_IMGW.items():
+            hodnota = _cislo_imgw(_vezmi(zaznam, pole, kde), kde, pole)
+            cas = _vezmi(zaznam, pole_casu, kde)
+            if hodnota is None:
+                continue
+            if cas is None:
+                log.warning(f"{kde}: {pole} {hodnota:g} nemá čas měření, nezapíše se")
+                continue
+            ts = cas_imgw(cas, f"{kde}, {pole_casu}")
+            if ts > nejpozdeji:
+                po_stazeni.append(f"{cislo} {tscon_id} {ts}")
+            mereni.append({"station_id": station_id, "tscon_id": tscon_id, "unit": jednotka,
+                           "ts": ts, "value": hodnota})
+
+    if po_stazeni:
+        log.warning(f"{zdroj}: hodnot s časem po stažení souboru ({stazeno}): {len(po_stazeni)} (první: "
+                    f"{po_stazeni[0]}). Časy IMGW se berou jako UTC, nejsou v místním čase?")
+    if not stanice:
+        log.warning(f"{zdroj}: soubor neobsahuje žádnou stanici")
+    return {"druh": "imgw_hydro", "stazeno": stazeno, "stanice": stanice, "mereni": mereni, "chyby": chyby}
+
+
+# převod času IMGW bez pásma na UTC ("2026-12-20 13:20:00" -> "2026-12-20T13:20:00Z")
+def cas_imgw(text, kde: str) -> str:
+    if not isinstance(text, str):
+        raise ChybaFormatu(f"{kde}: čas má být text, je to {type(text).__name__}")
+    try:
+        cas = datetime.strptime(text, TVAR_CASU_IMGW)
+    except ValueError:
+        raise ChybaFormatu(f"{kde}: čas {text!r} nemá tvar RRRR-MM-DD HH:MM:SS") from None
+    # zpětný převod, protože strptime vezme i jednociferné měsíce a hodiny
+    if cas.strftime(TVAR_CASU_IMGW) != text:
+        raise ChybaFormatu(f"{kde}: čas {text!r} nemá tvar RRRR-MM-DD HH:MM:SS")
+    return cas.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# z IMGW chodí čísla jako text ("92", "7.89"), ale vezmeme i normální číslo
+def _cislo_imgw(hodnota, kde: str, pole: str):
+    if isinstance(hodnota, str):
+        text = hodnota.strip()
+        if not text:
+            return None
+        try:
+            hodnota = float(text)
+        except ValueError:
+            log.warning(f"{kde}: {pole} {hodnota!r} není číslo, uloží se jako chybějící")
+            return None
+    return _zkontroluj_hodnotu(hodnota, f"{kde}, {pole}")
 
 
 # Pomocné funkce pro časové řady
@@ -596,6 +732,11 @@ def popis_metadat(obsah: dict) -> str:
         pocty = Counter(r["char_type"] for r in obsah["radky"])
         rozpis = ", ".join(f"{typ}: {n}" for typ, n in sorted(pocty.items()))
         return f"hydrologické charakteristiky stanice {obsah['station_id']}: {rozpis}"
+    if druh == "imgw_hydro":
+        pocty = Counter(m["tscon_id"] for m in obsah["mereni"])
+        rozpis = ", ".join(f"{kod}: {n}" for kod, n in sorted(pocty.items())) or "žádná"
+        chyby = f", stanic s chybou stažení: {len(obsah['chyby'])}" if obsah["chyby"] else ""
+        return f"data IMGW stažená {obsah['stazeno']}: stanic: {len(obsah['stanice'])}, měření {rozpis}{chyby}"
     if druh == "merna_krivka":
         stavy = [b["h"] for b in obsah["body"]]
         platnost = f", platná od {obsah['valid_from']}" if obsah["valid_from"] else ""
