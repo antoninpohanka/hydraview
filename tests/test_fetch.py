@@ -335,6 +335,42 @@ class TestZapisNaraz(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.dirname(self.cesta)), [])
 
 
+# Soubory ZIP z archivu IMGW: místo chybějícího měsíce telemetrie přijde stránka 404 s kódem 200
+
+STRANKA_404 = (b'<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\n<html><head>\n<title>404 Not Found</title>\n'
+               b'</head><body>\n<h1>Not Found</h1>\n<p>The requested URL /Arch/Telemetria/Hydro/2026/'
+               b'Hydro_2026-12.zip was not found on this server.</p>\n</body></html>\n')
+
+
+class TestStazeniZip(TestSeServerem):
+
+    def setUp(self):
+        super().setUp()
+        self.cil_zip = os.path.join(self.slozka, "Hydro_2026-11.zip")
+
+    def test_zip_se_ulozi(self):
+        obsah = b"PK\x05\x06" + bytes(18)   # prázdný ZIP
+        self.server.pridej("Hydro_2026-11.zip", obsah)
+        self.assertEqual(fetch.stahni(fetch.adresa("Hydro_2026-11.zip"), self.cil_zip), fetch.NOVY)
+        with open(self.cil_zip, "rb") as soubor:
+            self.assertEqual(soubor.read(), obsah)
+
+    def test_stranka_404_misto_zipu(self):
+        self.server.pridej("Hydro_2026-12.zip", STRANKA_404)
+        zpracuj = mock.Mock()
+        self.assertEqual(fetch.stahni(fetch.adresa("Hydro_2026-12.zip"), self.cil_zip, zpracuj=zpracuj), fetch.CHYBI)
+        zpracuj.assert_not_called()
+        self.assertEqual(os.listdir(self.slozka), [])
+
+    def test_jiny_obsah_misto_zipu(self):
+        self.server.pridej("Hydro_2026-12.zip", b"<html><body>Server je pretizeny</body></html>")
+        with self.assertRaises(fetch.ChybaStahovani) as chyba:
+            fetch.stahni(fetch.adresa("Hydro_2026-12.zip"), self.cil_zip)
+        self.assertIn("místo souboru ZIP jiný obsah", str(chyba.exception))
+        self.assertFalse(chyba.exception.sit)
+        self.assertEqual(os.listdir(self.slozka), [])
+
+
 class TestVypisSlozky(TestSeServerem):
 
     def test_vypis_jako_na_serveru(self):
@@ -351,11 +387,46 @@ class TestVypisSlozky(TestSeServerem):
 
     def test_vypis_v_jinem_tvaru(self):
         # jiný HTML formát výpisu: jména se načtou, jen bez času
-        stranka = ('<table><tr><td><a href="meta1.json">meta1.json</a></td><td>2026-02-06 11:08</td></tr>'
+        stranka = ('<table><tr><td><a href="meta1.json">meta1.json</a></td><td>6. 2. 2026 11:08</td></tr>'
                    '<tr><td><a href="nova%20data.json">nova data.json</a></td></tr></table>')
         with mock.patch.object(fetch, "_dotaz", return_value=(200, stranka.encode(), None)):
             polozky = fetch.vypis_slozky("http://kdekoli/")
         self.assertEqual(polozky, {"meta1.json": None, "nova data.json": None})
+
+    # výpis Apache jako na danepubliczne.imgw.pl: čas RRRR-MM-DD HH:MM v místním čase, nadřazená složka celou cestou
+    VYPIS_IMGW = (
+        '<tr><td valign="top"><img src="/icons/back.gif" alt="[PARENTDIR]"></td><td><a href="/data/dobowe/">'
+        'Parent Directory</a></td><td>&nbsp;</td><td align="right">  - </td><td>&nbsp;</td></tr>\n'
+        '<tr><td valign="top"><img src="/icons/folder.gif" alt="[DIR]"></td><td><a href="2025/">2025/</a></td>'
+        '<td align="right">2026-08-31 16:03  </td><td align="right">  - </td><td>&nbsp;</td></tr>\n'
+        '<tr><td valign="top"><img src="/icons/compressed.gif" alt="[   ]"></td><td><a href="codz_2025.zip">'
+        'codz_2025.zip</a></td><td align="right">2026-08-31 16:56  </td><td align="right">1.8M</td></tr>\n'
+        '<tr><td><a href="codz_2024.zip">codz_2024.zip</a></td><td align="right">2025-01-15 09:30  </td></tr>\n')
+
+    def test_vypis_imgw_v_mistnim_case(self):
+        with mock.patch.object(fetch, "_dotaz", return_value=(200, self.VYPIS_IMGW.encode(), None)):
+            polozky = fetch.vypis_slozky("http://kdekoli/", pasmo="Europe/Warsaw")
+        # letní čas je UTC+2, zimní UTC+1 (Last-Modified souboru codz_2025.zip je 31 Aug 2026 14:56:09 GMT)
+        self.assertEqual(polozky, {"codz_2025.zip": datetime(2026, 8, 31, 14, 56, tzinfo=timezone.utc),
+                                   "codz_2024.zip": datetime(2025, 1, 15, 8, 30, tzinfo=timezone.utc)})
+
+    def test_vypis_imgw_i_se_slozkami(self):
+        with mock.patch.object(fetch, "_dotaz", return_value=(200, self.VYPIS_IMGW.encode(), None)):
+            polozky = fetch.vypis_slozky("http://kdekoli/", pasmo="Europe/Warsaw", slozky=True)
+        self.assertEqual(set(polozky), {"2025", "codz_2025.zip", "codz_2024.zip"})
+        self.assertEqual(polozky["2025"], datetime(2026, 8, 31, 14, 3, tzinfo=timezone.utc))
+
+    def test_vypis_chmu_se_slozkami_bez_nadrazene(self):
+        self.server.pridej("historical/data/daily/H_0-203-1-294000_HD_2025.json", {"a": 1})
+        polozky = fetch.vypis_slozky(fetch.adresa("historical", "data", ""), slozky=True)
+        self.assertEqual(list(polozky), ["daily"])
+
+    def test_vypis_bez_pasma(self):
+        with mock.patch.object(fetch, "ZoneInfo", side_effect=fetch.ZoneInfoNotFoundError("Europe/Warsaw")), \
+                mock.patch.object(fetch, "_dotaz", return_value=(200, self.VYPIS_IMGW.encode(), None)):
+            with self.assertRaises(fetch.ChybaStahovani) as chyba:
+                fetch.vypis_slozky("http://kdekoli/", pasmo="Europe/Warsaw")
+        self.assertIn("nainstalujte balíček tzdata", str(chyba.exception))
 
     def test_slozka_neexistuje(self):
         with self.assertRaises(fetch.ChybaStahovani) as chyba:
@@ -365,6 +436,9 @@ class TestVypisSlozky(TestSeServerem):
     def test_cas_ve_vypisu(self):
         self.assertEqual(fetch._cas_ve_vypisu("   21-May-2026 11:19    32533"),
                          datetime(2026, 5, 21, 11, 19, tzinfo=timezone.utc))
+        self.assertEqual(fetch._cas_ve_vypisu("</td><td>2026-05-21 11:19  </td>"),
+                         datetime(2026, 5, 21, 11, 19, tzinfo=timezone.utc))
+        self.assertIsNone(fetch._cas_ve_vypisu("2026-02-30 11:19"))
         self.assertIsNone(fetch._cas_ve_vypisu("   31-Feb-2026 11:19"))
         self.assertIsNone(fetch._cas_ve_vypisu("   21-Mai-2026 11:19"))
         self.assertIsNone(fetch._cas_ve_vypisu("   -"))

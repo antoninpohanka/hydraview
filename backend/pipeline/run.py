@@ -1,6 +1,8 @@
 # Hlavní skript stahovací pipeline: stáhne nová data ČHMÚ a IMGW a zapíše je do SQLite.
 # Spuštění: python -m backend.pipeline.run [--historie [--hodinova] | --od RRRR-MM-DD | --zkouska] [--bez-imgw | --jen-imgw]
-# Průběh kola: metadata -> stanice (+ nové v povodí) -> now -> recent -> charakteristiky -> historical -> IMGW.
+#           [--imgw-denni ROKY] [--imgw-telemetrie ROKY]
+# Průběh kola: metadata -> stanice (+ nové v povodí) -> now -> recent -> charakteristiky -> historical -> IMGW
+# -> archiv IMGW (zadané hydrologické roky, jinak jen průběžné doplňování telemetrie).
 
 import argparse
 import csv
@@ -16,7 +18,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from backend import db
-from backend.pipeline import fetch, imgw, load, parse, povodi
+from backend.pipeline import fetch, imgw, imgw_archiv, load, parse, povodi
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +62,10 @@ class KoloUzBezi(KoloNemuzeZacit):
 
 def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None = None,
          zkouska: bool = False, ted: datetime | None = None, hodinova: bool = False,
-         bez_imgw: bool = False, jen_imgw: bool = False) -> int:
+         bez_imgw: bool = False, jen_imgw: bool = False, imgw_denni: tuple[int, int] | None = None,
+         imgw_telemetrie: tuple[int, int] | None = None) -> int:
     ted = ted or datetime.now(timezone.utc)
+    archiv = bool(imgw_denni or imgw_telemetrie)
     s = slozky(koren)
     zacatek = time.monotonic()
     try:
@@ -74,7 +78,8 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
             try:
                 prubeh = Prubeh(spojeni, s)
                 # při --jen-imgw (každých 10 min) nepočítáme řádky ve všech velkých tabulkách
-                pred = {} if jen_imgw else db.pocty(spojeni)
+                pocitat = archiv or not jen_imgw
+                pred = db.pocty(spojeni) if pocitat else {}
                 chyba_chmu = None
                 if jen_imgw:
                     log.info("kolo stahování, jen IMGW: složka %s", s["koren"])
@@ -89,9 +94,14 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
                     if chyba_chmu is not None:
                         log.info("kroky ČHMÚ skončily chybou (popis je níž), polská data se stáhnou i tak")
                     imgw.krok(prubeh, zkouska)
+                    if archiv:
+                        krok_imgw_archiv(prubeh, imgw_denni, imgw_telemetrie, zkouska, ted)
+                    elif not (jen_imgw or zkouska):
+                        doplnuj_telemetrii(prubeh, ted)
+                        doplnuj_rocni(prubeh, ted)
                 if chyba_chmu is not None:
                     raise chyba_chmu
-                po = {} if jen_imgw else db.pocty(spojeni)
+                po = db.pocty(spojeni) if pocitat else {}
                 _uloz_do_hlavniho_souboru(spojeni)
             except sqlite3.Error as chyba:
                 log.error("chyba databáze, kolo končí: %s", chyba)
@@ -149,13 +159,15 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
         log.error("%s Kolo končí, příští to zkusí znovu.", chyba)
 
 
-# Pojistka: když chybí DB, ale na disku už jsou stažené JSONy, kolo by je přeskočilo a v DB by chyběly.
+# Pojistka: když chybí DB, ale na disku už jsou stažené soubory, kolo by je přeskočilo a v DB by chyběly.
 def _zkontroluj_smazanou_databazi(s: dict, zkouska: bool) -> None:
     if os.path.exists(s["databaze"]):
         return
-    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"], s["charakteristiky"], s["imgw_hydro"]):
+    for slozka in (s["metadata"], s["now"], s["recent"], s["historical"], s["charakteristiky"], s["imgw_hydro"],
+                   s["imgw_archiv"]):
         for _, _, jmena in os.walk(slozka):
-            if any(jmeno.endswith((".json", ".json.zip", ".json.gz")) for jmeno in jmena):
+            if any(jmeno.endswith((".json", ".json.zip", ".json.gz")) or parse.druh_archivu_imgw(jmeno)
+                   for jmeno in jmena):
                 if zkouska:
                     rada = f"Smažte celou zkušební složku {s['koren']} a spusťte zkoušku znovu."
                 else:
@@ -172,6 +184,48 @@ def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
     except sqlite3.Error as chyba:
         log.warning("databázi se na konci kola nepodařilo uložit do hlavního souboru (%s); "
                     "data jsou v souboru hydro.sqlite-wal a přenesou se později", chyba)
+
+
+# Archiv IMGW (imgw_archiv.py) za zadané hydrologické roky. Denní data potřebují ukazatele HD, QD a TD
+# z historického číselníku ČHMÚ, ten se při jejich chybění stáhne (stejně jako při --historie).
+def krok_imgw_archiv(prubeh, denni: tuple[int, int] | None, telemetrie: tuple[int, int] | None, zkouska: bool,
+                     ted: datetime) -> None:
+    try:
+        if denni and imgw_archiv.chybi_ukazatele(prubeh.spojeni, imgw_archiv.UKAZATELE_DENNI):
+            log.info("IMGW denní data: v číselníku ukazatelů chybí denní ukazatele (HD, QD, TD), "
+                     "stahuji historický číselník ČHMÚ")
+            stahni_historicka_metadata(prubeh)
+        imgw_archiv.krok(prubeh, denni=denni, telemetrie=telemetrie, zkouska=zkouska, ted=ted)
+    except KoloPreruseno as chyba:
+        prubeh.chyb += 1
+        log.error("%s Stahování archivu IMGW končí, při dalším spuštění naváže.", chyba)
+    except Exception:
+        prubeh.chyb += 1
+        log.exception("IMGW archiv: neočekávaná chyba, zbytek archivu se v tomhle kole nestáhne")
+
+
+# V hodinovém kole naváže na telemetrii IMGW na disku dalším vydaným měsícem; chyby nikdy neshodí kolo.
+def doplnuj_telemetrii(prubeh, ted: datetime) -> None:
+    try:
+        imgw_archiv.doplnuj_telemetrii(prubeh, ted)
+    except KoloPreruseno as chyba:
+        prubeh.chyb += 1
+        log.error("%s Telemetrie IMGW se zkusí v příštím kole.", chyba)
+    except Exception:
+        prubeh.chyb += 1
+        log.exception("IMGW telemetrie: neočekávaná chyba při průběžném doplňování")
+
+
+# V hodinovém kole jednou za den zkontroluje roční archiv IMGW na disku; chyby nikdy neshodí kolo.
+def doplnuj_rocni(prubeh, ted: datetime) -> None:
+    try:
+        imgw_archiv.doplnuj_rocni(prubeh, ted)
+    except KoloPreruseno as chyba:
+        prubeh.chyb += 1
+        log.error("%s Roční archiv IMGW se zkusí v příštím kole.", chyba)
+    except Exception:
+        prubeh.chyb += 1
+        log.exception("IMGW roční archiv: neočekávaná chyba při průběžném doplňování")
 
 
 def stahni_metadata(prubeh, ted: datetime) -> bool:
@@ -631,9 +685,9 @@ class Prubeh:
         self.chyb += 1
         log.error("%s", zprava)
 
-    def vypis(self, url: str) -> dict:
+    def vypis(self, url: str, pasmo: str | None = None, slozky: bool = False) -> dict:
         try:
-            polozky = fetch.vypis_slozky(url)
+            polozky = fetch.vypis_slozky(url, pasmo=pasmo, slozky=slozky)
         except fetch.ChybaStahovani as chyba:
             if chyba.sit:
                 self._nepovedlo_se(str(chyba))
@@ -643,11 +697,15 @@ class Prubeh:
         self.za_sebou = 0
         return polozky
 
+    # zpracovani(docasny) -> hlášení: vlastní zápis místo souboru JSON (archiv IMGW)
     def stahni(self, url: str, cil: str, predpovedi: tuple | None = None,
-               cas_na_serveru: datetime | None = None) -> str:
+               cas_na_serveru: datetime | None = None, zpracovani=None) -> str:
         self.posledni_hlaseni = ""
 
         def zpracuj(docasny):
+            if zpracovani is not None:
+                self.posledni_hlaseni = zpracovani(docasny)
+                return
             obsah = precti_stazene(docasny, cil)
             self.posledni_hlaseni = load.zapis(self.spojeni, obsah)
             log.debug("%s: %s", cil, self.posledni_hlaseni)
@@ -728,6 +786,7 @@ def slozky(koren: str) -> dict:
         "charakteristiky": os.path.join(koren, "raw", "characteristic"),
         "imgw_k_zapisu": os.path.join(koren, "raw", "imgw", "k_zapisu"),
         "imgw_hydro": os.path.join(koren, "raw", "imgw", "hydro"),
+        "imgw_archiv": os.path.join(koren, "raw", "imgw", "archiv"),
         "databaze": os.path.join(koren, "hydro.sqlite"),
         "stav": os.path.join(koren, "stav-stahovani.txt"),
         "zamek": os.path.join(koren, "stahovani.lock"),
@@ -751,12 +810,8 @@ def _mistni_snimky(slozka: str) -> dict:
     return nejnovejsi
 
 
-# Porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí.
-def _je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
-    if not os.path.exists(cesta) or cas_na_serveru is None:
-        return False
-    na_disku = datetime.fromtimestamp(int(os.path.getmtime(cesta)), timezone.utc).replace(second=0)
-    return na_disku == cas_na_serveru
+# přesunuto do fetch.py, používá ho i imgw_archiv.py
+_je_aktualni = fetch.je_aktualni
 
 
 def _nacti_stav(s: dict) -> dict | None:
@@ -881,6 +936,13 @@ def main(argumenty: list[str]) -> int:
     parser.add_argument("--bez-imgw", action="store_true", help="nestahovat polská data IMGW")
     parser.add_argument("--jen-imgw", action="store_true",
                         help="stáhnout jen polská data IMGW (samostatná úloha po 10 minutách)")
+    parser.add_argument("--imgw-denni", metavar="ROKY",
+                        help="stáhnout i roční archiv IMGW (denní ověřená data, ledové jevy a měsíční, půlroční "
+                             "a roční charakteristiky) za hydrologické roky, např. 2025 nebo 1991-2025 "
+                             "(rok 2025 = 1. 11. 2024 až 31. 10. 2025, data jsou od roku 1951)")
+    parser.add_argument("--imgw-telemetrie", metavar="ROKY",
+                        help="stáhnout i desetiminutová data IMGW z telemetrie za hydrologické roky, např. 2027 "
+                             "(od roku 2008, v databázi asi 1,5 GB na rok)")
     volby = parser.parse_args(argumenty)
 
     if volby.bez_imgw and volby.jen_imgw:
@@ -894,6 +956,13 @@ def main(argumenty: list[str]) -> int:
         parser.error("--hodinova nejde použít se --zkouska")
 
     ted = datetime.now(timezone.utc)
+    letos = imgw_archiv.hydrologicky_rok(ted.date())
+    imgw_denni = _hydrologicke_roky(parser, "--imgw-denni", volby.imgw_denni, imgw_archiv.PRVNI_ROK_DENNI, letos)
+    imgw_telemetrie = _hydrologicke_roky(parser, "--imgw-telemetrie", volby.imgw_telemetrie,
+                                         imgw_archiv.PRVNI_MESIC_TELEMETRIE[0], letos)
+    if (imgw_denni or imgw_telemetrie) and volby.bez_imgw:
+        parser.error("--imgw-denni ani --imgw-telemetrie nejdou použít s --bez-imgw")
+
     recent_od = None
     if volby.od:
         if volby.zkouska:
@@ -913,7 +982,8 @@ def main(argumenty: list[str]) -> int:
     vystupy = nastav_log(slozky(koren)["logy"], volby.podrobne)
     try:
         kod = kolo(koren, historie=volby.historie, recent_od=recent_od, zkouska=volby.zkouska, ted=ted,
-                   hodinova=volby.hodinova, bez_imgw=volby.bez_imgw, jen_imgw=volby.jen_imgw)
+                   hodinova=volby.hodinova, bez_imgw=volby.bez_imgw, jen_imgw=volby.jen_imgw,
+                   imgw_denni=imgw_denni, imgw_telemetrie=imgw_telemetrie)
         if volby.zkouska and kod != 2 and sys.stdout is not None:
             print()
             db.main(slozky(koren)["databaze"])
@@ -928,6 +998,19 @@ def main(argumenty: list[str]) -> int:
         for vystup in vystupy:
             logging.getLogger().removeHandler(vystup)
             vystup.close()
+
+
+def _hydrologicke_roky(parser, volba: str, text: str | None, prvni: int, letos: int) -> tuple[int, int] | None:
+    if text is None:
+        return None
+    try:
+        od, do = imgw_archiv.roky(text)
+    except ValueError as chyba:
+        parser.error(f"{volba}: {chyba}")
+    if od < prvni or do > letos:
+        parser.error(f"{volba}: hydrologické roky jdou od {prvni} do {letos} (letošní hydrologický rok {letos} "
+                     f"trvá od 1. 11. {letos - 1} do 31. 10. {letos})")
+    return od, do
 
 
 if __name__ == "__main__":

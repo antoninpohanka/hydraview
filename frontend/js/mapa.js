@@ -1,27 +1,56 @@
-// Interaktivní mapa stanic nad Leafletem (podklad OSM, obrys povodí a značky podle stavu).
+// Interaktivní mapa stanic nad Leafletem (podklad OSM, obrysy povodí, zvýrazněná Odra a značky podle stavu).
+// České stanice ČHMÚ mají kulaté značky, polské stanice IMGW zaoblené čtverce. Viditelnost stanic a řeky
+// se nastavuje posuvníky v panelu vrstev a pamatuje si ji prohlížeč.
 
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
 import { t } from "./jazyk.js";
-import { PORADI, stav, znacka } from "./stavy.js";
+import { PORADI, STAVY, stav, znacka } from "./stavy.js";
 import { barva } from "./graf.js";
 
 const L = window.L;
 
-// výchozí pohled na celé povodí před načtením stanic
-const UZEMI = [[49.4, 14.7], [51.05, 18.9]];
+// výchozí pohled na celé povodí Odry (česká i polská část) před načtením stanic
+const UZEMI = [[49.3, 14.1], [54.1, 19.5]];
+
+// obrysy povodí: česká z rozvodnic ČHMÚ (v repozitáři), polská odvozená z HydroBASINS (generuje se lokálně
+// skriptem vymez_povodi_imgw.py, kvůli licenci HydroSHEDS není v Gitu, a když chybí, mapa je bez nich)
+const OBRYSY = [
+  { soubor: "data/povodi.geojson", zdroj: "chmu" },
+  { soubor: "data/povodi_imgw.geojson", zdroj: "imgw" },
+];
+const ZDROJE = ["chmu", "imgw"];
+
+// linie Odry z OpenStreetMap (ODbL, v repozitáři): hlavní tok od pramene po Štětínský záliv a východní rameno
+// Odra Wschodnia s Regalicí, na kterém leží stanice Gryfino a Regalica Szczecin. Uvedení zdroje pokrývá odkaz
+// na OpenStreetMap v atribuci podkladu.
+const REKA = "data/odra.geojson";
+
+// vrstvy s posuvníkem viditelnosti (v procentech po krocích) a klíč, pod kterým se nastavení ukládá
+const VRSTVY = ["stanice", "reka"];
+const KROK = 5;
+const KLIC_VIDITELNOSTI = "viditelnost-vrstev";
 
 export class Mapa {
   constructor(prvek, { priVyberu, priVyberuPovodi, odsazeni }) {
+    this.prvek = prvek;
     this.priVyberu = priVyberu;
     this.priVyberuPovodi = priVyberuPovodi;
     this.odsazeni = odsazeni;
     this.znacky = new Map();
     this.vlastnosti = new Map();
+    this.bezSouradnic = 0;
     this.vybrana = null;
     this.viditelne = null;
+    this.reka = new Map();
+    this.viditelnost = nactiViditelnost();
 
     this.mapa = L.map(prvek, { zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17 });
+    // řeka má vlastní vrstvu nad obrysy povodí (400) a pod značkami stanic (600), aby šla celá ztlumit.
+    // Prázdná plocha jejího SVG nesmí zakrýt povodí pod ní, samotná čára myš dál zachytí.
+    const vrstvaReky = this.mapa.createPane("reka");
+    vrstvaReky.style.zIndex = 450;
+    vrstvaReky.style.pointerEvents = "none";
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -36,35 +65,44 @@ export class Mapa {
     }).observe(pruh);
     const podleZoomu = () => prvek.classList.toggle("mapa-oddalena", this.mapa.getZoom() <= 7);
     this.mapa.on("zoomend", podleZoomu);
+    this.mapa.on("zoomend", () => this.#prestylujReku());
     this.mapa.fitBounds(UZEMI);
     podleZoomu();
     this.#priblizeni();
+    this.#vrstvy();
     this.#legenda();
     this.#dvojdotykZoom(prvek);
+    for (const vrstva of VRSTVY) this.#nastavViditelnost(vrstva, this.viditelnost[vrstva]);
   }
 
   async nactiPovodi() {
-    let data;
-    try {
-      const odpoved = await fetch("data/povodi.geojson");
-      if (!odpoved.ok) return;
-      data = await odpoved.json();
-    } catch {
-      return;
-    }
-    this.povodi = L.geoJSON(data, {
-      style: () => this.#stylPovodi(false),
-      interactive: true,
-      onEachFeature: (prvek, vrstva) => {
-        // bez toho Chrome při kliku zaostří SVG path a sticky tooltip odskočí doprostřed polygonu
-        vrstva._addFocusListeners = () => { };
-        vrstva.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
-        vrstva.on("mouseover", () => vrstva.setStyle(this.#stylPovodi(true)));
-        vrstva.on("mouseout", () => vrstva.setStyle(this.#stylPovodi(false)));
-        vrstva.on("click", () => this.priVyberuPovodi?.(prvek.properties.chp_2));
-      },
-    }).addTo(this.mapa);
-    this.povodi.bringToBack();
+    this.povodi = new Map();
+    await Promise.all(OBRYSY.map(async ({ soubor, zdroj }) => {
+      let data;
+      try {
+        const odpoved = await fetch(soubor);
+        if (!odpoved.ok) return;
+        data = await odpoved.json();
+      } catch {
+        return;
+      }
+      const vrstva = L.geoJSON(data, {
+        style: () => this.#stylPovodi(false),
+        interactive: true,
+        onEachFeature: (prvek, cast) => {
+          const kod = kodPovodi(prvek.properties);
+          // bez toho Chrome při kliku zaostří SVG path a sticky tooltip odskočí doprostřed polygonu
+          cast._addFocusListeners = () => { };
+          cast.bindTooltip(() => popisPovodi(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
+          cast.on("mouseover", () => cast.setStyle(this.#stylPovodi(true)));
+          cast.on("mouseout", () => cast.setStyle(this.#stylPovodi(false)));
+          cast.on("click", () => this.priVyberuPovodi?.(kod));
+        },
+      }).addTo(this.mapa);
+      vrstva.bringToBack();
+      this.povodi.set(zdroj, vrstva);
+    }));
+    this.#atribuce();
   }
 
   #stylPovodi(zvyraznene) {
@@ -76,13 +114,65 @@ export class Mapa {
     };
   }
 
+  // Odra jako dvě čáry nad sebou: širší lem v barvě povrchu ji oddělí od podkladu a užší jádro nese barvu řeky.
+  // Když soubor chybí, mapa je bez řeky a posuvník řeky se skryje.
+  async nactiReku() {
+    let data;
+    try {
+      const odpoved = await fetch(REKA);
+      if (!odpoved.ok) throw new Error(`HTTP ${odpoved.status}`);
+      data = await odpoved.json();
+    } catch {
+      this.rekaChybi = true;
+      this.#aktualizujVrstvy();
+      return;
+    }
+    const lem = L.geoJSON(data, {
+      pane: "reka",
+      className: "mapa-reka",
+      style: () => this.#stylReky("lem", false),
+      onEachFeature: (prvek, cast) => {
+        cast._addFocusListeners = () => { };
+        cast.bindTooltip(() => popisReky(prvek.properties), { sticky: true, direction: "top", offset: [0, -8] });
+        cast.on("mouseover", () => this.#zvyrazniReku(prvek.properties.cast, true));
+        cast.on("mouseout", () => this.#zvyrazniReku(prvek.properties.cast, false));
+      },
+    });
+    const jadro = L.geoJSON(data, { pane: "reka", interactive: false, style: () => this.#stylReky("jadro", false) });
+    const casti = (vrstva) => new Map(vrstva.getLayers().map((cast) => [cast.feature.properties.cast, cast]));
+    const lemy = casti(lem);
+    for (const [kod, cast] of casti(jadro)) this.reka.set(kod, { lem: lemy.get(kod), jadro: cast });
+    lem.addTo(this.mapa);
+    jadro.addTo(this.mapa);
+  }
+
+  #stylReky(druh, zvyraznena) {
+    const sirka = sirkaReky(this.mapa.getZoom()) + (zvyraznena ? 1.5 : 0);
+    return druh === "lem"
+      ? { color: barva("--reka-lem"), opacity: 0.9, weight: sirka + 3, lineCap: "round", lineJoin: "round" }
+      : { color: barva("--reka"), opacity: 1, weight: sirka, lineCap: "round", lineJoin: "round" };
+  }
+
+  #zvyrazniReku(kod, zvyraznena) {
+    const cast = this.reka.get(kod);
+    if (!cast) return;
+    cast.lem.setStyle(this.#stylReky("lem", zvyraznena));
+    cast.jadro.setStyle(this.#stylReky("jadro", zvyraznena));
+  }
+
+  #prestylujReku() {
+    for (const kod of this.reka.keys()) this.#zvyrazniReku(kod, false);
+  }
+
   prebarvi() {
-    this.povodi?.setStyle(() => this.#stylPovodi(false));
+    for (const vrstva of this.povodi?.values() ?? []) vrstva.setStyle(() => this.#stylPovodi(false));
+    this.#prestylujReku();
   }
 
   preloz() {
     this.#atribuce();
     this.#popisyPriblizeni();
+    this.#popisyVrstev();
     this.#popisyLegendy();
     this.#aktualizujLegendu();
     for (const id of this.znacky.keys()) this.#tridy(id);
@@ -90,14 +180,26 @@ export class Mapa {
 
   #atribuce() {
     const atribuce = this.mapa.attributionControl;
+    const casti = [t("Data a rozvodnice", "Data and basin boundaries") +
+      ': <a href="https://opendata.chmi.cz/">' + t("ČHMÚ", "CHMI") + "</a>, CC BY 4.0"];
+    if ([...this.vlastnosti.values()].some((v) => v.zdroj === "imgw")) {
+      casti.push(t("data PL", "Polish data") + ': <a href="https://danepubliczne.imgw.pl/">IMGW-PIB</a> ' +
+        t("(zpracováno)", "(processed)"));
+    }
+    if (this.povodi?.has("imgw")) {
+      casti.push(t("povodí PL", "Polish basins") + ': <a href="https://www.hydrosheds.org">HydroSHEDS</a> © WWF');
+    }
+    const text = casti.join(" · ");
+    if (text === this.textAtribuce) return;
     if (this.textAtribuce) atribuce.removeAttribution(this.textAtribuce);
-    this.textAtribuce = t("Data a rozvodnice", "Data and basin boundaries") +
-      ': <a href="https://opendata.chmi.cz/">' + t("ČHMÚ", "CHMI") + "</a>, CC BY 4.0";
-    atribuce.addAttribution(this.textAtribuce);
+    this.textAtribuce = text;
+    atribuce.addAttribution(text);
   }
 
   zobrazStanice(prvky) {
     const nove = new Set();
+    // některé polské stanice (hlavně jezerní) IMGW uvádí bez souřadnic, na mapě chybí a legenda to řekne
+    this.bezSouradnic = prvky.filter((prvek) => !prvek.geometry).length;
     for (const prvek of prvky) {
       if (!prvek.geometry) continue;
       const id = prvek.id;
@@ -108,7 +210,7 @@ export class Mapa {
       let m = this.znacky.get(id);
       if (!m) {
         m = L.marker([lat, lon], {
-          icon: ikonaZnacky(v.stav), keyboard: true, title: v.nazev,
+          icon: ikonaZnacky(v.stav, v.zdroj), keyboard: true, title: v.nazev,
           riseOnHover: true, zIndexOffset: vyska(v.stav)
         });
         m.bindTooltip(() => popisZnacky(this.vlastnosti.get(id)), { direction: "top", offset: [0, -14], opacity: 1 });
@@ -118,7 +220,7 @@ export class Mapa {
         this.znacky.set(id, m);
       } else {
         if (minule?.stav !== v.stav) {
-          m.setIcon(ikonaZnacky(v.stav));
+          m.setIcon(ikonaZnacky(v.stav, v.zdroj));
           m.setZIndexOffset(vyska(v.stav));
         }
         m.setLatLng([lat, lon]);
@@ -130,6 +232,7 @@ export class Mapa {
       if (!nove.has(id)) { m.remove(); this.znacky.delete(id); this.vlastnosti.delete(id); }
     }
     this.#aktualizujLegendu();
+    this.#atribuce();
   }
 
   #tridy(id) {
@@ -329,6 +432,96 @@ export class Mapa {
     }
   }
 
+  // Panel s posuvníky viditelnosti stanic a řeky. Vzhledem i chováním odpovídá legendě (na počítači je otevřený,
+  // na telefonu jen tlačítko). Vzorek u posuvníku je zároveň legendou dané vrstvy.
+  #vrstvy() {
+    const Vrstvy = L.Control.extend({
+      options: { position: "topright" },
+      onAdd: () => {
+        const obal = L.DomUtil.create("div", "leaflet-control legenda-obal vrstvy-obal");
+        obal.innerHTML = `
+          <button class="icon-btn icon-btn-tonal icon-btn-sm ripple focus-ring-outer mapa-tlacitko legenda-tlacitko"
+                  type="button"></button>
+          <div class="legenda vrstvy" role="region">
+            <div class="legenda-hlava"><strong></strong>
+              <button class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer" type="button"></button></div>
+            ${VRSTVY.map((vrstva) => `
+            <div class="vrstva" data-vrstva="${vrstva}">
+              <div class="vrstva-popis">
+                <span class="vrstva-vzor" aria-hidden="true">${vrstva === "reka" ? VZOR_REKY
+                  : znacka("normalni", "chmu") + znacka("normalni", "imgw")}</span>
+                <label for="viditelnost-${vrstva}"></label>
+                <output class="cisla" for="viditelnost-${vrstva}" aria-hidden="true"></output>
+              </div>
+              <input class="posuvnik" id="viditelnost-${vrstva}" type="range" min="0" max="100" step="${KROK}">
+            </div>`).join("")}
+          </div>`;
+        L.DomEvent.disableClickPropagation(obal);
+        L.DomEvent.disableScrollPropagation(obal);
+        this.obalVrstev = obal;
+        this.#popisyVrstev();
+        for (const vstup of obal.querySelectorAll(".posuvnik")) {
+          const vrstva = vstup.closest(".vrstva").dataset.vrstva;
+          vstup.addEventListener("input", () => this.#nastavViditelnost(vrstva, Number(vstup.value)));
+          vstup.addEventListener("change", () => ulozViditelnost(this.viditelnost));
+        }
+        const prepni = (otevrit) => obal.classList.toggle("otevrena", otevrit);
+        obal.querySelector(".legenda-tlacitko").addEventListener("click", () => prepni(true));
+        obal.querySelector(".legenda-hlava button").addEventListener("click", () => prepni(false));
+        prepni(window.matchMedia("(min-width: 840px)").matches);
+        return obal;
+      },
+    });
+    new Vrstvy().addTo(this.mapa);
+  }
+
+  #popisyVrstev() {
+    const obal = this.obalVrstev;
+    const otevrit = obal.querySelector(".legenda-tlacitko");
+    otevrit.title = t("Viditelnost vrstev", "Layer visibility");
+    otevrit.innerHTML = ikona("vrstvy", t("Zobrazit viditelnost vrstev", "Show layer visibility"));
+    obal.querySelector(".legenda").setAttribute("aria-label", t("Viditelnost vrstev na mapě", "Map layer visibility"));
+    obal.querySelector(".legenda-hlava strong").textContent = t("Viditelnost vrstev", "Layer visibility");
+    const zavrit = obal.querySelector(".legenda-hlava button");
+    zavrit.title = t("Skrýt panel vrstev", "Hide layer panel");
+    zavrit.innerHTML = ikona("zavrit", t("Skrýt panel vrstev", "Hide layer panel"));
+    obal.querySelector('[for="viditelnost-stanice"]').textContent = t("Stanice", "Stations");
+    obal.querySelector('[for="viditelnost-reka"]').textContent = t("Řeka Odra", "River Odra");
+    this.#aktualizujVrstvy();
+  }
+
+  // posuvníky, procenta a popis hodnoty pro čtečky podle aktuální viditelnosti
+  #aktualizujVrstvy() {
+    if (!this.obalVrstev) return;
+    for (const radek of this.obalVrstev.querySelectorAll(".vrstva")) {
+      const vrstva = radek.dataset.vrstva;
+      const hodnota = this.viditelnost[vrstva];
+      const vstup = radek.querySelector(".posuvnik");
+      const text = f.procenta(hodnota / 100);
+      vstup.value = String(hodnota);
+      vstup.style.setProperty("--podil", String(hodnota / 100));
+      vstup.setAttribute("aria-valuetext", text);
+      radek.querySelector("output").textContent = text;
+      radek.hidden = vrstva === "reka" && Boolean(this.rekaChybi);
+    }
+  }
+
+  // Průhlednost vrstvy. Na nule se vrstva skryje úplně, aby se značky nedaly omylem najet myší ani vybrat
+  // klávesnicí. Vybraná stanice zůstává vidět i při skrytých stanicích (řeší CSS).
+  #nastavViditelnost(vrstva, hodnota) {
+    this.viditelnost[vrstva] = hodnota;
+    const podil = String(hodnota / 100);
+    if (vrstva === "stanice") {
+      this.prvek.style.setProperty("--viditelnost-stanic", podil);
+      this.prvek.classList.toggle("skryte-stanice", hodnota === 0);
+    } else {
+      const plocha = this.mapa.getPane("reka");
+      plocha.style.opacity = podil;
+      plocha.style.visibility = hodnota === 0 ? "hidden" : "";
+    }
+    this.#aktualizujVrstvy();
+  }
+
   #legenda() {
     const Legenda = L.Control.extend({
       options: { position: "topright" },
@@ -369,19 +562,82 @@ export class Mapa {
     zavrit.innerHTML = ikona("zavrit", t("Skrýt legendu", "Hide legend"));
   }
 
+  // Legenda po skupinách: stupně SPA (Česko), výstražný a poplachový stav (Polsko) a stavy společné oběma zemím.
+  // U společných stavů ukazuje oba tvary značky, aby bylo vidět, že kruh je ČHMÚ a čtverec IMGW.
   #aktualizujLegendu() {
     if (!this.legendaObsah) return;
     const pocty = {};
-    for (const v of this.vlastnosti.values()) pocty[v.stav] = (pocty[v.stav] ?? 0) + 1;
-    this.legendaObsah.innerHTML = PORADI
-      .filter((kod) => pocty[kod] || ["normalni", "spa1", "spa2", "spa3", "sucho"].includes(kod))
-      .map((kod) => `<div>${znacka(kod)}<span>${f.bezpecne(stav(kod).nazev)}</span>
-                       <span class="cisla" style="margin-left:auto">${pocty[kod] ?? 0}</span></div>`).join("");
+    const pritomne = new Set();
+    for (const v of this.vlastnosti.values()) {
+      pocty[v.stav] = (pocty[v.stav] ?? 0) + 1;
+      pritomne.add(v.zdroj ?? "chmu");
+    }
+    if (!pritomne.size) pritomne.add("chmu");
+    const obe = pritomne.size > 1;
+    const vzdy = ["normalni", "sucho", "spa1", "spa2", "spa3", "pl_vystrazny", "pl_poplachovy"];
+    const radek = (kod, tvary) => `<div><span class="legenda-tvary">${tvary.map((zdroj) => znacka(kod, zdroj)).join("")}</span>
+      <span>${f.bezpecne(stav(kod).nazev)}</span><span class="cisla" style="margin-left:auto">${pocty[kod] ?? 0}</span></div>`;
+    const skupina = (zdroj) => PORADI.filter((kod) => STAVY[kod].zdroj === zdroj && (pocty[kod] || vzdy.includes(kod)));
+    const casti = [];
+    for (const zdroj of ZDROJE.filter((z) => pritomne.has(z))) {
+      if (obe) {
+        casti.push(`<span class="legenda-skupina">${zdroj === "imgw"
+          ? t("Polsko (IMGW), podle vodního stavu", "Poland (IMGW), by water level")
+          : t("Česko (ČHMÚ), stupně povodňové aktivity", "Czechia (CHMI), flood levels")}</span>`);
+      }
+      casti.push(...skupina(zdroj).map((kod) => radek(kod, [zdroj])));
+    }
+    if (obe) casti.push(`<span class="legenda-skupina">${t("V obou zemích", "In both countries")}</span>`);
+    casti.push(...skupina(null).map((kod) => radek(kod, ZDROJE.filter((z) => pritomne.has(z)))));
+    if (this.bezSouradnic) {
+      casti.push(`<div class="legenda-poznamka"><span>${t("Bez souřadnic, jen v seznamu", "No coordinates, list only")}</span>
+        <span class="cisla" style="margin-left:auto">${this.bezSouradnic}</span></div>`);
+    }
+    this.legendaObsah.classList.toggle("obe", obe);
+    this.legendaObsah.innerHTML = casti.join("");
   }
 }
 
-function ikonaZnacky(kodStavu) {
-  return L.divIcon({ className: "mapa-znacka", html: znacka(kodStavu), iconSize: [28, 28], iconAnchor: [14, 14] });
+// vzorek řeky v panelu vrstev, kreslený stejně jako na mapě (lem a jádro, barvy z CSS)
+const VZOR_REKY = `<svg class="vzor-reky" viewBox="0 0 32 14"><path class="lem" d="M3 9c5-6 9-6 13-2s8 4 13-2"/>
+  <path class="jadro" d="M3 9c5-6 9-6 13-2s8 4 13-2"/></svg>`;
+
+// Uložená viditelnost vrstev. Chybějící nebo poškozené hodnoty nahradí 100 %, ostatní omezí na 0–100
+// a zaokrouhlí na krok posuvníku.
+export function viditelnostZTextu(text) {
+  let ulozene = null;
+  try { ulozene = JSON.parse(text); } catch { /* poškozený záznam */ }
+  return Object.fromEntries(VRSTVY.map((vrstva) => {
+    const hodnota = ulozene?.[vrstva];
+    return [vrstva, typeof hodnota === "number" && Number.isFinite(hodnota)
+      ? Math.min(100, Math.max(0, Math.round(hodnota / KROK) * KROK)) : 100];
+  }));
+}
+
+function nactiViditelnost() {
+  try { return viditelnostZTextu(localStorage.getItem(KLIC_VIDITELNOSTI)); } catch { return viditelnostZTextu(null); }
+}
+
+function ulozViditelnost(viditelnost) {
+  try { localStorage.setItem(KLIC_VIDITELNOSTI, JSON.stringify(viditelnost)); } catch { /* privátní režim */ }
+}
+
+// šířka jádra řeky v pixelech podle přiblížení (lem je o 3 px širší)
+export function sirkaReky(zoom) {
+  return Math.min(4.5, Math.max(3, zoom / 2 - 1));
+}
+
+function popisReky(vlastnosti) {
+  if (vlastnosti.cast === "vychodni_rameno") {
+    return `<strong>${t("Východní rameno Odry", "Eastern arm of the Odra")}</strong>
+      <br><span style="opacity:.8">Odra Wschodnia, Regalica</span>`;
+  }
+  return `<strong>Odra</strong><br><span style="opacity:.8">${t("od pramene po Štětínský záliv",
+    "from the source to the Szczecin Lagoon")}</span>`;
+}
+
+function ikonaZnacky(kodStavu, zdroj) {
+  return L.divIcon({ className: "mapa-znacka", html: znacka(kodStavu, zdroj), iconSize: [28, 28], iconAnchor: [14, 14] });
 }
 
 // závažnější stavy kreslíme navrch
@@ -389,8 +645,13 @@ function vyska(kodStavu) {
   return (PORADI.length - PORADI.indexOf(kodStavu)) * 100;
 }
 
+// česká povodí mají kód ve vlastnosti chp_2, polská v kod
+const kodPovodi = (vlastnosti) => vlastnosti.chp_2 ?? vlastnosti.kod;
+
 function popisPovodi(vlastnosti) {
-  return `<strong>${f.bezpecne(vlastnosti.chp_2)}</strong> ${f.bezpecne(f.nazevPovodi(vlastnosti.chp_2, vlastnosti.nazev))}`;
+  const kod = kodPovodi(vlastnosti);
+  const polsky = vlastnosti.nazev_pl ? `<br><span style="opacity:.8">${f.bezpecne(vlastnosti.nazev_pl)}</span>` : "";
+  return `<strong>${f.bezpecne(kod)}</strong> ${f.bezpecne(f.nazevPovodi(kod, vlastnosti.nazev))}${polsky}`;
 }
 
 function popisZnacky(v) {

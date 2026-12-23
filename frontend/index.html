@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Vodní stavy, průtoky, teplota vody a předpovědi na stanicích české části povodí Odry. Data ČHMÚ."
-        data-en-content="Water levels, discharges, water temperature and forecasts at gauging stations in the Czech part of the Odra (Oder) basin. Data from CHMI.">
+  <meta name="description" content="Vodní stavy, průtoky, teplota vody a předpovědi na stanicích povodí Odry v Česku a v Polsku. Data ČHMÚ a IMGW-PIB."
+        data-en-content="Water levels, discharges, water temperature and forecasts at gauging stations in the Odra (Oder) basin in Czechia and Poland. Data from CHMI and IMGW-PIB.">
   <title>Hydrologická data povodí Odry</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='20' fill='%23275fa7'/%3E%3Cpath d='M32 12c9 10 16 18 16 27a16 16 0 0 1-32 0c0-9 7-17 16-27z' fill='%239fc2ff'/%3E%3C/svg%3E">
 
@@ -32,7 +32,7 @@
     <header class="lista">
       <a class="znak" href="#/" title="Seznam stanic" data-en-title="Station list">
         <span class="znak-ikona"><svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-80q-137 0-228.5-94T160-408q0-100 79.5-217.5T480-880q161 137 240.5 254.5T800-408q0 140-91.5 234T480-80Z"/></svg></span>
-        <span class="znak-text"><strong data-en="Odra Basin">Povodí Odry</strong><span data-en="Hydrological data from CHMI">Hydrologická data ČHMÚ</span></span>
+        <span class="znak-text"><strong data-en="Odra Basin">Povodí Odry</strong><span data-en="Hydrological data from CHMI and IMGW">Hydrologická data ČHMÚ a IMGW</span></span>
       </a>
       <div class="navigace">
         <nav id="zalozky" class="zalozky" aria-label="Části platformy" data-en-aria-label="Platform sections">
@@ -100,40 +100,71 @@
     <div class="dialog-obsah">
       <h2 id="o-platforme-nadpis" data-en="About the platform">O platformě</h2>
       <div data-jazyk="cs">
-        <p>Přehled vodních stavů, průtoků, teplot vody a hydrologických předpovědí na stanicích české části povodí Odry.
+        <p>Přehled vodních stavů, průtoků, teplot vody a hydrologických předpovědí na stanicích povodí Odry v Česku a v Polsku.
           Semestrální práce, VUT FEKT, 2026.</p>
-        <h3>Zdroj dat</h3>
-        <p>Český hydrometeorologický ústav (ČHMÚ), otevřená data <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
+        <h3>Zdroje dat</h3>
+        <p>Česko: Český hydrometeorologický ústav (ČHMÚ), otevřená data <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
           licence <a href="https://creativecommons.org/licenses/by/4.0/deed.cs">CC BY 4.0</a>. Provozní data (now, recent)
           jsou neověřená; ověřené řady ze sekce historical mají v grafech a analýzách přednost. Předpovědi vycházejí z hydrologických modelů ČHMÚ.</p>
+        <p>Polsko: Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy (IMGW-PIB), veřejná data
+          <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. Aktuální měření z API IMGW a desetiminutová telemetrie
+          jsou neověřená, ověřené denní řady z archivu IMGW mají v grafech a analýzách přednost. Z archivu pocházejí také měsíční, půlroční
+          a roční charakteristiky a ledové jevy. Předpovědi IMGW v otevřených datech nezveřejňuje.
+          <span lang="pl">Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy.
+          Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.</span></p>
         <h3>Metodika určování stavu stanice</h3>
+        <p>Každá stanice se hodnotí podle limitů svého poskytovatele, české a polské stupně proto nejsou přímo srovnatelné.
+          Na mapě mají české stanice kulatou a polské čtvercovou značku.</p>
         <ul>
           <li>Stupně povodňové aktivity (1.–3. SPA) jsou vyhodnocovány podle limitů z katalogu stanic ČHMÚ na základě vodního stavu nebo průtoku (dle definice profilu).
             Příslušný stupeň je dosažen při nabytí nebo překročení limitní hodnoty.</li>
           <li>Extrémní povodeň: současné dosažení 3. SPA a úrovně padesátileté vody (Q50).</li>
           <li>Hydrologické sucho: průtok pod limitem sucha (Q355); v případě absence průtoku nebo jeho limitu je hodnocen vodní stav na úrovni limitu sucha či pod ním.</li>
-          <li>Bez aktuálních dat: poslední dostupné měření stanice je o více než 6 hodin starší než nejnovější záznam v celém území.</li>
-          <li>Tendence: změna vodního stavu za poslední 3 hodiny (prahové hodnoty odpovídají metodice HPPS ČHMÚ).</li>
+          <li>Polské stanice: výstražný stav (stan ostrzegawczy) a poplachový stav (stan alarmowy) podle vodního stavu a limitů, které uvádí API IMGW.
+            Stav je dosažen při nabytí nebo překročení limitu.</li>
+          <li>Hydrologické sucho na polských stanicích: průtok pod SNQ, tedy pod průměrem ročních minim průtoku za období 1991–2020
+            spočítaným z půlročních charakteristik IMGW. Stejnou mez používá IMGW ve výstrahách před hydrologickým suchem,
+            vydává je ale až po nejméně 10 dnech pod SNQ, kdežto platforma ukazuje okamžitý stav.</li>
+          <li>Bez aktuálních dat: poslední dostupné měření stanice je o více než 6 hodin starší než nejnovější záznam stejného poskytovatele (ČHMÚ nebo IMGW).</li>
+          <li>Tendence: změna vodního stavu za poslední 3 hodiny (prahové hodnoty odpovídají metodice HPPS ČHMÚ, u polských stanic se používají stejné).</li>
         </ul>
         <p>Barevné kódování stavů bylo zvoleno autorem platformy. Časové údaje jsou zobrazeny v místním čase prohlížeče.</p>
         <h3>Použité knihovny a mapové podklady</h3>
         <ul>
           <li>Mapa: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), mapový podklad ©
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), rozvodnice ČHMÚ (CC BY 4.0).</li>
+          <li>Linie řeky Odry: © přispěvatelé <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (ODbL),
+            data získaná přes <a href="https://overturemaps.org">Overture Maps Foundation</a>.</li>
+          <li>Dílčí povodí polských stanic: HydroBASINS (HydroSHEDS v1, © World Wildlife Fund, Inc.), viz uvedení zdroje níže.</li>
           <li>Grafy: <a href="https://www.chartjs.org">Chart.js</a> 4.5.1 (MIT).</li>
           <li>Uživatelské rozhraní: Material 3 Expressive, tokeny a komponenty z @material/web 2.5.0, část labs/gb (Apache 2.0),
             ikony Material Symbols (Apache 2.0), písmo Roboto Flex (SIL OFL 1.1).</li>
         </ul>
+        <p class="atribuce-hydrosheds" lang="en">This product HydraView incorporates data from the HydroSHEDS version 1 database which is
+          © World Wildlife Fund, Inc. (2006-2022) and has been used herein under license. WWF has not evaluated the data as altered and
+          incorporated within HydraView, and therefore gives no warranty regarding its accuracy, completeness, currency or suitability for
+          any particular purpose. Portions of the HydroSHEDS v1 database incorporate data which are the intellectual property rights of
+          © USGS (2006-2008), NASA (2000-2005), ESRI (1992-1998), CIAT (2004-2006), UNEP-WCMC (1993), WWF (2004), Commonwealth of
+          Australia (2007), and Her Royal Majesty and the British Crown and are used under license. The HydroSHEDS v1 database and more
+          information are available at <a href="https://www.hydrosheds.org">www.hydrosheds.org</a>.</p>
       </div>
       <div data-jazyk="en">
-        <p>Overview of water levels, discharges, water temperatures and hydrological forecasts at gauging stations in the Czech part of the
-          Odra (Oder) basin. Semester project, Brno University of Technology, Faculty of Electrical Engineering and
+        <p>Overview of water levels, discharges, water temperatures and hydrological forecasts at gauging stations in the
+          Odra (Oder) basin in Czechia and Poland. Semester project, Brno University of Technology, Faculty of Electrical Engineering and
           Communication, 2026.</p>
-        <h3>Data source</h3>
-        <p>Czech Hydrometeorological Institute (CHMI), open data at <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
+        <h3>Data sources</h3>
+        <p>Czechia: Czech Hydrometeorological Institute (CHMI), open data at <a href="https://opendata.chmi.cz/hydrology/">opendata.chmi.cz</a>,
           licence <a href="https://creativecommons.org/licenses/by/4.0/deed.en">CC BY 4.0</a>. Operational data (now, recent)
           are unverified; verified time series from the historical section take precedence in charts and analyses. Forecasts are derived from CHMI hydrological models.</p>
+        <p>Poland: Institute of Meteorology and Water Management – National Research Institute (IMGW-PIB), public data at
+          <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. Current measurements from the IMGW API and the 10-minute
+          telemetry are unverified, verified daily series from the IMGW archive take precedence in charts and analyses. Monthly, half-year
+          and annual characteristics and ice phenomena also come from the archive. IMGW does not publish forecasts as open data.
+          <span lang="pl">Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy.
+          Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.</span></p>
         <h3>Methodology for station status classification</h3>
+        <p>Czech and Polish stations are each evaluated against the thresholds of their own provider, so the levels are not directly
+          comparable. On the map, Czech stations have round markers and Polish stations square ones.</p>
         <ul>
           <li>Flood activity levels (levels 1 to 3, Czech SPA) are evaluated against limits from the
             CHMI station catalogue based on water level or discharge (depending on the gauging profile). A level applies once
@@ -141,18 +172,34 @@
           <li>Extreme flood: flood level 3 reached simultaneously with the 50-year flood threshold (Q50).</li>
           <li>Hydrological drought: discharge below the drought threshold (Q355); where discharge or its threshold is unavailable, water level at or
             below the drought threshold is evaluated instead.</li>
-          <li>No current data: the latest available station measurement is more than 6 hours older than the newest record across the basin.</li>
-          <li>Trend: change in water level over the last 3 hours (thresholds follow the CHMI flood forecasting service methodology, HPPS).</li>
+          <li>Polish stations: warning level (stan ostrzegawczy) and alarm level (stan alarmowy) based on water level and the thresholds
+            published by the IMGW API. A level applies once the water level reaches or exceeds the threshold.</li>
+          <li>Hydrological drought at Polish stations: discharge below SNQ, the mean of annual minimum discharges over 1991–2020 computed
+            from the IMGW half-year characteristics. IMGW uses the same threshold in its hydrological drought warnings but issues them
+            only after at least 10 days below SNQ, whereas the platform shows the current state.</li>
+          <li>No current data: the latest available station measurement is more than 6 hours older than the newest record from the same provider (CHMI or IMGW).</li>
+          <li>Trend: change in water level over the last 3 hours (thresholds follow the CHMI flood forecasting service methodology, HPPS,
+            and are used for Polish stations as well).</li>
         </ul>
         <p>Status colour coding was chosen by the platform author. Timestamps are displayed in the browser's local time zone.</p>
         <h3>Libraries and base data</h3>
         <ul>
           <li>Map: <a href="https://leafletjs.com">Leaflet</a> 1.9.4 (BSD-2), base map ©
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), CHMI basin boundaries (CC BY 4.0).</li>
+          <li>Odra river line: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL),
+            obtained via the <a href="https://overturemaps.org">Overture Maps Foundation</a>.</li>
+          <li>Sub-basins of Polish stations: HydroBASINS (HydroSHEDS v1, © World Wildlife Fund, Inc.), see the attribution below.</li>
           <li>Charts: <a href="https://www.chartjs.org">Chart.js</a> 4.5.1 (MIT).</li>
           <li>User interface: Material 3 Expressive, tokens and components from @material/web 2.5.0, labs/gb part (Apache 2.0),
             Material Symbols icons (Apache 2.0), Roboto Flex font (SIL OFL 1.1).</li>
         </ul>
+        <p class="atribuce-hydrosheds">This product HydraView incorporates data from the HydroSHEDS version 1 database which is
+          © World Wildlife Fund, Inc. (2006-2022) and has been used herein under license. WWF has not evaluated the data as altered and
+          incorporated within HydraView, and therefore gives no warranty regarding its accuracy, completeness, currency or suitability for
+          any particular purpose. Portions of the HydroSHEDS v1 database incorporate data which are the intellectual property rights of
+          © USGS (2006-2008), NASA (2000-2005), ESRI (1992-1998), CIAT (2004-2006), UNEP-WCMC (1993), WWF (2004), Commonwealth of
+          Australia (2007), and Her Royal Majesty and the British Crown and are used under license. The HydroSHEDS v1 database and more
+          information are available at <a href="https://www.hydrosheds.org">www.hydrosheds.org</a>.</p>
       </div>
       <div class="dialog-akce">
         <button type="button" class="btn btn-filled btn-sm ripple focus-ring-outer" data-akce="zavrit" data-en="Close">Zavřít</button>

@@ -382,14 +382,37 @@ html[lang="en"] [data-jazyk="cs"] {
   --velikost-ikony: 18px;
 }
 
-.cerstvost.stare {
+.cerstvost.stare,
+.cerstvost .stare {
   color: var(--md-sys-color-error);
+}
+
+.cerstvost-radky {
+  display: flex;
+  flex-direction: column;
 }
 
 .filtry {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.filtry [hidden] {
+  display: none;
+}
+
+/* tvar značky v čipu země: kruh = ČHMÚ, čtverec = IMGW */
+.tvar-znacky {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  flex: none;
+}
+
+.tvar-znacky.imgw {
+  border-radius: 3px;
 }
 
 .filtry .popisek {
@@ -515,8 +538,14 @@ html[lang="en"] [data-jazyk="cs"] {
 }
 
 .znacka.spa1,
-.znacka.spa2 {
+.znacka.spa2,
+.znacka.pl_vystrazny {
   --barva-textu: var(--stav-text-tmavy);
+}
+
+/* polské stanice (IMGW) mají značku ve tvaru zaobleného čtverce */
+.znacka.imgw {
+  border-radius: 26%;
 }
 
 /* Detail stanice */
@@ -786,6 +815,42 @@ html[lang="en"] [data-jazyk="cs"] {
   margin: 8px 16px 0 0;
 }
 
+/* Ovládání vpravo nahoře (přiblížení, vrstvy, legenda) se skládá pod sebe a vejde se nad spodní okraj mapy.
+   Na nízké obrazovce se zmenší hlavně legenda a její obsah se posouvá. */
+.leaflet-top.leaflet-right {
+  bottom: calc(var(--vyska-atribuce, 20px) + 8px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.leaflet-top.leaflet-right .leaflet-control {
+  flex: none;
+}
+
+.leaflet-top.leaflet-right .legenda-obal {
+  display: flex;
+  flex-direction: column;
+  flex: 0 100 auto;
+  min-height: 0;
+}
+
+.leaflet-top.leaflet-right .vrstvy-obal {
+  flex-shrink: 1;
+}
+
+.legenda-obal .legenda {
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+@media (max-width: 839px) {
+  .leaflet-top.leaflet-right {
+    bottom: calc(var(--misto-navigace) + 8px);
+  }
+}
+
 .mapa-priblizeni {
   display: flex;
   flex-direction: column;
@@ -851,8 +916,19 @@ html[lang="en"] [data-jazyk="cs"] {
 .mapa-znacka .znacka.spa1,
 .mapa-znacka .znacka.spa2,
 .mapa-znacka .znacka.spa3,
-.mapa-znacka .znacka.extremni {
+.mapa-znacka .znacka.extremni,
+.mapa-znacka .znacka.pl_vystrazny,
+.mapa-znacka .znacka.pl_poplachovy {
   --velikost: 24px;
+}
+
+/* čtverec působí při stejném rozměru větší než kruh, proto je o kousek menší */
+.mapa-znacka .znacka.imgw {
+  --velikost: 16px;
+}
+
+.mapa-znacka .znacka.imgw:is(.pl_vystrazny, .pl_poplachovy) {
+  --velikost: 22px;
 }
 
 /* při větším oddálení zmenšíme značky, ať se nepřekrývají */
@@ -866,9 +942,17 @@ html[lang="en"] [data-jazyk="cs"] {
   border-width: 2.5px;
 }
 
-.mapa-oddalena .mapa-znacka .znacka:is(.spa1, .spa2, .spa3, .extremni) {
+.mapa-oddalena .mapa-znacka .znacka.imgw {
+  --velikost: 11px;
+}
+
+.mapa-oddalena .mapa-znacka .znacka:is(.spa1, .spa2, .spa3, .extremni, .pl_vystrazny, .pl_poplachovy) {
   --velikost: 18px;
   font-size: 10px;
+}
+
+.mapa-oddalena .mapa-znacka .znacka.imgw:is(.pl_vystrazny, .pl_poplachovy) {
+  --velikost: 16px;
 }
 
 .mapa-znacka:hover .znacka,
@@ -882,8 +966,26 @@ html[lang="en"] [data-jazyk="cs"] {
   box-shadow: 0 0 0 3px var(--md-sys-color-primary), var(--md-sys-elevation-shadow-2);
 }
 
+/* viditelnost stanic z panelu vrstev (proměnnou nastavuje mapa), vybraná stanice zůstává vidět vždy */
+.mapa-znacka {
+  opacity: var(--viditelnost-stanic, 1);
+}
+
 .mapa-znacka.ztlumena {
-  opacity: 0.25;
+  opacity: calc(0.25 * var(--viditelnost-stanic, 1));
+}
+
+.mapa-znacka.vybrana {
+  opacity: 1;
+}
+
+.skryte-stanice .mapa-znacka:not(.vybrana) {
+  visibility: hidden;
+}
+
+/* řeka má jen popisek, kliknutím nic nedělá, proto bez ukazatele odkazu */
+.mapa-reka.leaflet-interactive {
+  cursor: inherit;
 }
 
 .legenda {
@@ -930,6 +1032,155 @@ html[lang="en"] [data-jazyk="cs"] {
   --velikost: 16px;
   font-size: 10px;
   border-width: 1.5px;
+}
+
+.legenda .znacka.imgw {
+  --velikost: 15px;
+}
+
+.legenda-tvary {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.legenda-radky.obe .legenda-tvary {
+  min-width: 34px;
+}
+
+.legenda-skupina {
+  margin-top: 4px;
+  font: var(--md-sys-typescale-label-md);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.legenda-skupina:first-child {
+  margin-top: 0;
+}
+
+.legenda-radky .legenda-poznamka {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* Panel viditelnosti vrstev: posuvník Material 3 Expressive ve velikosti XS (stopa 16 px, úchop 4 × 44 px,
+   mezera 6 px kolem úchopu a tečka na konci stopy). Nativní input range zůstává kvůli klávesnici a čtečkám. */
+.vrstvy {
+  width: 240px;
+  gap: 2px;
+}
+
+.vrstva-popis {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.vrstva-popis label {
+  flex: 1;
+  cursor: pointer;
+}
+
+.vrstva-popis output {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.vrstva-vzor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 34px;
+  flex: none;
+}
+
+.vzor-reky {
+  width: 32px;
+  height: 14px;
+  overflow: visible;
+}
+
+.vzor-reky path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vzor-reky .lem {
+  stroke: var(--reka-lem);
+  stroke-width: 6.5;
+  stroke-opacity: 0.9;
+}
+
+.vzor-reky .jadro {
+  stroke: var(--reka);
+  stroke-width: 3.5;
+}
+
+.posuvnik {
+  --podil: 1;
+  --uchop: 4px;
+  --stopa: 16px;
+  --aktivni: var(--md-sys-color-primary);
+  --neaktivni: var(--md-sys-color-secondary-container);
+  /* mezeru kolem úchopu kreslí stíny v barvě karty legendy */
+  --karta: var(--md-sys-color-surface-container);
+  --mezera: 4px 0 var(--karta), 6px 0 var(--karta), -4px 0 var(--karta), -6px 0 var(--karta);
+  --tecka: radial-gradient(circle at calc(100% - var(--stopa) / 2) 50%, var(--aktivni) 2px, transparent 2.5px);
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  border-radius: var(--md-sys-shape-corner-sm);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.posuvnik::-webkit-slider-runnable-track {
+  height: var(--stopa);
+  border-radius: calc(var(--stopa) / 2);
+  background: var(--tecka),
+    linear-gradient(to right, var(--aktivni) calc(var(--uchop) / 2 + (100% - var(--uchop)) * var(--podil)),
+      var(--neaktivni) 0);
+}
+
+.posuvnik::-webkit-slider-thumb {
+  width: var(--uchop);
+  height: 44px;
+  margin-top: calc((var(--stopa) - 44px) / 2);
+  border: none;
+  border-radius: 2px;
+  background: var(--aktivni);
+  box-shadow: var(--mezera);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.posuvnik::-moz-range-track {
+  height: var(--stopa);
+  border-radius: calc(var(--stopa) / 2);
+  background: var(--tecka), var(--neaktivni);
+}
+
+.posuvnik::-moz-range-progress {
+  height: var(--stopa);
+  border-radius: calc(var(--stopa) / 2) 0 0 calc(var(--stopa) / 2);
+  background: var(--aktivni);
+}
+
+.posuvnik::-moz-range-thumb {
+  width: var(--uchop);
+  height: 44px;
+  border: none;
+  border-radius: 2px;
+  background: var(--aktivni);
+  box-shadow: var(--mezera);
 }
 
 .mapa-tlacitko {
@@ -1057,6 +1308,15 @@ html[lang="en"] [data-jazyk="cs"] {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* skupina s mnoha stanicemi (typicky polské stanice bez aktuálních dat) zabere celý řádek, ať čipy tečou do šířky */
+.skupiny-stavu {
+  grid-auto-flow: row dense;
+}
+
+.skupina-stavu.velka {
+  grid-column: 1 / -1;
 }
 
 .skupina-stavu h4 {
@@ -1192,6 +1452,16 @@ html[lang="en"] [data-jazyk="cs"] {
   max-height: 420px;
 }
 
+/* celé povodí Odry je vyšší než široké, ať česká část není moc malá */
+.mapa-povodi.cele svg {
+  max-height: 600px;
+}
+
+/* přepínač Celé povodí, Česko, Polsko jen v šířce tlačítek */
+.karta-povodi .skupina {
+  align-self: flex-start;
+}
+
 .mapa-povodi .obrys {
   fill: var(--md-sys-color-surface-container-highest);
   stroke: var(--md-sys-color-outline-variant);
@@ -1315,6 +1585,11 @@ html[lang="en"] [data-jazyk="cs"] {
   background: var(--barva-tridy);
 }
 
+/* polské stanice mají čtverec jako na mapě */
+.povodi-seznamy .tecka.imgw {
+  border-radius: 26%;
+}
+
 .povodi-seznamy .jmeno {
   flex: 1;
   min-width: 0;
@@ -1358,6 +1633,65 @@ html[lang="en"] [data-jazyk="cs"] {
 .srovnani-ovladani label:first-child {
   flex: 1 1 280px;
   max-width: 520px;
+}
+
+/* Ledové jevy polských stanic (karta v detailu a v Analýze) */
+
+.kalendar-ledu {
+  display: grid;
+  grid-template-columns: 2.6em repeat(31, minmax(0, 1fr));
+  gap: 2px;
+  align-items: center;
+  max-width: 560px;
+}
+
+.kal-mesic,
+.kal-cislo {
+  font: var(--md-sys-typescale-label-sm);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.kal-cislo {
+  text-align: center;
+}
+
+.kal-den {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: var(--barva-ledu);
+}
+
+.kal-den.prazdny {
+  background: hsl(from var(--md-sys-color-on-surface) h s l / 7%);
+}
+
+.kal-den.mimo {
+  visibility: hidden;
+}
+
+.kal-vybrany:empty {
+  display: none;
+}
+
+.vyber-zimy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--md-sys-typescale-label-lg);
+}
+
+.vyber-zimy select {
+  min-height: 40px;
+  padding-inline: 12px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-xs);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.tabulka small {
+  font: var(--md-sys-typescale-body-sm);
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
 }
 
 /* Chybová obrazovka (API nedostupné) */

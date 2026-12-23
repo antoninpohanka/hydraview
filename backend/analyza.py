@@ -1,5 +1,6 @@
 # Dlouhodobá statistická analýza stanic a povodí pro záložku Analýza.
-# Vychází z denní řady (ověřené denní průměry ČHMÚ, kde chybí, doplněné z hodinových/10min dat).
+# Vychází z denní řady (ověřené denní průměry ČHMÚ nebo denní data z archivu IMGW, kde chybí, doplněné
+# z hodinových a provozních dat). U polských stanic přidává roční extrémy a ledové jevy z charakteristik IMGW.
 
 import math
 import re
@@ -16,7 +17,7 @@ MIN_LET_V_OKNE = 7            # kolik úplných let musí v okně být
 NEJ = 10                      # počet let v žebříčcích extrémů
 MIN_LET_PRO_PERCENTILY = 10   # pod 10 let se místo p10-p90 používá min-max
 MAX_DNU = 400 * 366
-MIN_POKRYTI_CHMU = 0.9        # min. pokrytí období pro srovnání s Qa z ČHMÚ
+MIN_POKRYTI_CHMU = 0.9        # min. pokrytí období pro srovnání s Qa z ČHMÚ (i s SSQ z IMGW)
 
 DNI_POVODI = 30
 MIN_DNU_POVODI = 20
@@ -46,9 +47,11 @@ def analyza_stanice(spojeni, stanice: dict, velicina: str | None = None, dnes: d
         velicina = veliciny[0] if veliciny else "H"
     rada = denni_rada(spojeni, stanice["id"], velicina)
     limity = dotazy._limity(spojeni, stanice["id"]).get(stanice["id"], {}).get(velicina)
+    imgw = stanice.get("zdroj") == "imgw"
 
     vysledek = {
         "stanice": stanice["id"],
+        "zdroj": "imgw" if imgw else "chmu",
         "velicina": velicina,
         "nazev": dotazy.VELICINY[velicina],
         "jednotka": dotazy._jednotky(spojeni).get(dotazy.PROVOZNI[velicina]),
@@ -60,19 +63,24 @@ def analyza_stanice(spojeni, stanice: dict, velicina: str | None = None, dnes: d
         "pravidla": {"min_dnu_mesice": MIN_DNU_MESICE, "min_dnu_roku": MIN_DNU_ROKU,
                      "klouzavy_prumer": KLOUZAVY_PRUMER, "min_let_v_okne": MIN_LET_V_OKNE},
         "uplnost": None, "zakladni": None, "chmu": None, "mesice": None, "roky": [],
-        "extremy": None, "dny": None,
+        "extremy": None, "dny": None, "imgw": None,
     }
+    if imgw:
+        vysledek["imgw"] = _udaje_imgw(spojeni, stanice["id"], velicina, rada)
     if not rada:
         return vysledek
     vysledek.update(
         uplnost=_uplnost(rada, dnes),
         zakladni=_zakladni(rada),
-        chmu=_srovnani_s_chmu(spojeni, stanice["id"], rada) if velicina == "Q" else None,
         mesice=_mesice(rada),
         roky=_roky(rada),
         extremy=_extremy(rada),
-        dny=_dny_ve_stavech(rada, velicina, limity, stanice.get("spa_podle")) if limity else None,
     )
+    if imgw:
+        vysledek["dny"] = _dny_ve_stavech_imgw(rada, velicina, limity) if limity else None
+    else:
+        vysledek["chmu"] = _srovnani_s_chmu(spojeni, stanice["id"], rada) if velicina == "Q" else None
+        vysledek["dny"] = _dny_ve_stavech(rada, velicina, limity, stanice.get("spa_podle")) if limity else None
     return vysledek
 
 
@@ -168,6 +176,43 @@ def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
     }
 
 
+# Údaje z charakteristik IMGW pro zvolenou veličinu: roční extrémy po hydrologických letech (okamžité hodnoty
+# z půlročních charakteristik), charakteristické hodnoty NN až WW, srovnání průměru SS s průměrem denních dat
+# a ledové jevy po zimách (ty na veličině nezávisí).
+def _udaje_imgw(spojeni, stanice_id: str, velicina: str, rada) -> dict:
+    roky = dotazy.rocni_imgw(spojeni, stanice_id, velicina)
+    charakteristicke = dotazy._charakteristicke(roky)
+    jevy = dotazy.ledove_jevy(spojeni, stanice_id)
+    return {
+        "rocni": [roky[rok] for rok in sorted(roky)],
+        "charakteristicke": charakteristicke,
+        "srovnani": _srovnani_s_imgw(rada, charakteristicke),
+        "obdobi_normalu": dotazy.OBDOBI_NORMALU,
+        "min_let_normalu": dotazy.MIN_LET_NORMALU,
+        "zimy": jevy["zimy"],
+        "skupiny_ledu": jevy["skupiny"],
+    }
+
+
+# Průměr SS, který IMGW uvádí po hydrologických letech normálového období, proti průměru denních dat v databázi
+# za stejné období (1. 11. 1990 až 31. 10. 2020).
+def _srovnani_s_imgw(rada, charakteristicke: dict | None) -> dict | None:
+    if not charakteristicke or charakteristicke["SS"] is None:
+        return None
+    od, do = dotazy.NORMAL_OD, dotazy.NORMAL_DO
+    zacatek, konec = date(od - 1, 11, 1), date(do, 10, 31)
+    v_obdobi = [h for den, h, _ in rada if zacatek <= den <= konec]
+    return {
+        "imgw": charakteristicke["SS"],
+        "obdobi": dotazy.OBDOBI_NORMALU,
+        "od": od,
+        "do": do,
+        "z_dat": _z(mean(v_obdobi)) if v_obdobi else None,
+        "pokryti": round(len(v_obdobi) / ((konec - zacatek).days + 1), 4),
+        "min_pokryti": MIN_POKRYTI_CHMU,
+    }
+
+
 # měsíční průběh: pásmo z ostatních let vs. poslední rok v řadě
 def _mesice(rada) -> dict:
     po_mesicich = {}
@@ -255,29 +300,69 @@ def _dny_ve_stavech(rada, velicina: str, limity: dict, spa_podle: str | None) ->
     }
 
 
-# průměrný průtok za posledních N dní proti měsíčním normálům ČHMÚ (QM_AVG)
-def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI) -> dict:
-    nejnovejsi = dotazy.nejnovejsi_mereni(spojeni)
-    vysledek = {"od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, dni), "obdobi_normalu": None,
-                "stanice": []}
+# Počty dní ve výstražném a poplachovém stavu (podle vodního stavu) a v suchu (průtok pod SNQ) u polské
+# stanice, pravidla jako v dotazy.urci_stav_imgw.
+def _dny_ve_stavech_imgw(rada, velicina: str, limity: dict) -> dict | None:
+    vystrazny, poplachovy, sucho = limity.get("vystrazny"), limity.get("poplachovy"), limity.get("sucho")
+    if velicina == "H" and vystrazny is None and poplachovy is None:
+        return None
+    if velicina == "Q" and sucho is None:
+        return None
+    roky = {}
+    for den, hodnota, _ in rada:
+        rok = roky.setdefault(den.year, {"rok": den.year, "dni": 0, "sucho": 0, "pl_vystrazny": 0,
+                                         "pl_poplachovy": 0})
+        rok["dni"] += 1
+        if velicina == "H":
+            if poplachovy is not None and hodnota >= poplachovy:
+                rok["pl_poplachovy"] += 1
+            elif vystrazny is not None and hodnota >= vystrazny:
+                rok["pl_vystrazny"] += 1
+        elif hodnota < sucho:
+            rok["sucho"] += 1
+    return {
+        "druh": "imgw",
+        "limity": {"vystrazny": vystrazny, "poplachovy": poplachovy, "sucho": sucho},
+        "katalog": limity.get("katalog"),
+        "obdobi_sucha": limity.get("obdobi"),
+        "spa_podle": "H",
+        "roky": [roky[r] for r in sorted(roky)],
+    }
+
+
+# Průměrný průtok za posledních N dní proti dlouhodobým měsíčním normálům: u českých stanic QM_AVG z ČHMÚ,
+# u polských průměr měsíčních průtoků IMGW za normálové období (měsíc musí mít aspoň MIN_LET_NORMALU let).
+def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") -> dict:
+    nejnovejsi = dotazy.nejnovejsi_mereni(spojeni, zdroj)
+    vysledek = {"zdroj": zdroj, "od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, dni),
+                "obdobi_normalu": None, "stanice": []}
     if nejnovejsi is None:
         return vysledek
     konec = dotazy.z_textu(nejnovejsi)
     od = konec.date() - timedelta(days=dni - 1)
     vysledek.update(od=od.isoformat(), do=konec.date().isoformat())
 
-    normaly, obdobi = {}, {}
-    for station_id, mesic, hodnota, per in spojeni.execute("""
-            SELECT c.station_id, c.param, c.value, c.period FROM characteristic c
-            JOIN station s ON s.station_id = c.station_id
-            WHERE s.chp_2 IS NOT NULL AND c.char_type = 'QM_AVG'"""):
-        normaly.setdefault(station_id, {})[mesic] = hodnota
-        obdobi[per] = obdobi.get(per, 0) + 1
-    vysledek["obdobi_normalu"] = max(obdobi, key=obdobi.get) if obdobi else None
-
-    for station_id, dbc, nazev, tok, povodi, lat, lon in spojeni.execute("""
+    if zdroj == "imgw":
+        normaly = _normaly_imgw(spojeni)
+        vysledek["obdobi_normalu"] = dotazy.OBDOBI_NORMALU if normaly else None
+        stanice = spojeni.execute("""
+            SELECT s.station_id, s.dbc, s.name, s.stream, i.basin, s.lat, s.lon
+            FROM station s JOIN station_imgw i ON i.station_id = s.station_id
+            WHERE i.basin IS NOT NULL ORDER BY i.basin, s.dbc""").fetchall()
+    else:
+        normaly, obdobi = {}, {}
+        for station_id, mesic, hodnota, per in spojeni.execute("""
+                SELECT c.station_id, c.param, c.value, c.period FROM characteristic c
+                JOIN station s ON s.station_id = c.station_id
+                WHERE s.chp_2 IS NOT NULL AND c.char_type = 'QM_AVG'"""):
+            normaly.setdefault(station_id, {})[mesic] = hodnota
+            obdobi[per] = obdobi.get(per, 0) + 1
+        vysledek["obdobi_normalu"] = max(obdobi, key=obdobi.get) if obdobi else None
+        stanice = spojeni.execute("""
             SELECT station_id, dbc, name, stream, chp_2, lat, lon FROM station
-            WHERE chp_2 IS NOT NULL ORDER BY chp_2, dbc""").fetchall():
+            WHERE chp_2 IS NOT NULL ORDER BY chp_2, dbc""").fetchall()
+
+    for station_id, dbc, nazev, tok, povodi, lat, lon in stanice:
         denni = spojeni.execute("""
             SELECT substr(ts, 1, 10) AS den, AVG(value) FROM observation
             WHERE station_id = ? AND tscon_id = 'Q' AND ts >= ? AND ts <= ? AND value IS NOT NULL
@@ -294,3 +379,16 @@ def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI) -> dict:
             "dni": len(denni), "prumer": _z(prumer), "normal": _z(normal), "procent": procent,
         })
     return vysledek
+
+
+# Měsíční normály průtoku polských stanic {stanice: {kalendářní měsíc: průměr}} z měsíčních průměrů IMGW
+# za normálové období. Měsíce jsou v souborech IMGW po hydrologickém roce (1 = listopad).
+def _normaly_imgw(spojeni) -> dict:
+    normaly = {}
+    for station_id, poradi, prumer in spojeni.execute("""
+            SELECT station_id, period, AVG(value) FROM period_imgw
+            WHERE quantity = 'Q' AND stat = 2 AND period <= 12 AND hydro_year BETWEEN ? AND ?
+            GROUP BY station_id, period HAVING COUNT(*) >= ?
+            """, (dotazy.NORMAL_OD, dotazy.NORMAL_DO, dotazy.MIN_LET_NORMALU)):
+        normaly.setdefault(station_id, {})[dotazy.kalendarni_mesic(poradi)] = prumer
+    return normaly

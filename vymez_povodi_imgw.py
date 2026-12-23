@@ -3,14 +3,19 @@
 #   python vymez_povodi_imgw.py                   seznam stanic stáhne z API IMGW (jeden dotaz, asi 0,5 MB)
 #   python vymez_povodi_imgw.py --seznam X.json   použije uloženou odpověď https://danepubliczne.imgw.pl/api/data/hydro/
 #   python vymez_povodi_imgw.py --nanecisto       jen vypíše výsledek, nic nezapíše
-# Výstup data/stanice_imgw.csv čte stahování (backend/pipeline/imgw.py).
+#   python vymez_povodi_imgw.py --jen-obrysy      jen znovu vygeneruje obrysy dílčích povodí (seznam stanic nemění)
+# Výstup data/stanice_imgw.csv čte stahování (backend/pipeline/imgw.py). Obrysy dílčích povodí pro mapu
+# a analýzu ve webu se zapíšou do frontend/data/povodi_imgw.geojson (bez české části povodí, kterou kreslí
+# rozvodnice ČHMÚ).
 #
 # Vstupy:
 #   data/hydrobasins/hybas_eu_lev07_v1c.shp    HydroBASINS v1c pro Evropu, úroveň 7 (stáhnout ručně, viz README)
 #   data/povodi_imgw.csv                       dílčí povodí: kód, název a jednotky HydroBASINS (PFAF_ID)
 #   data/stanice_imgw_rucne.csv                ruční opravy: ústí Odry, stanice bez souřadnic, chyby u rozvodnice
-# Polygony HydroBASINS ani obrysy z nich odvozené do Gitu nepatří (licence HydroSHEDS), obrysy dílčích povodí
-# se ukládají jen pro vlastní kontrolu do data/obrysy_povodi_imgw.geojson.
+#   frontend/data/povodi.geojson               obrysy českých povodí (ČHMÚ), odečtou se od polských
+# Polygony HydroBASINS ani obrysy z nich odvozené do Gitu nepatří (licence HydroSHEDS nedovoluje šířit data
+# samostatně). Obrysy pro kontrolu (data/obrysy_povodi_imgw.geojson) i pro web (frontend/data/povodi_imgw.geojson)
+# si proto každý vygeneruje sám a .gitignore je vynechává.
 
 import argparse
 import csv
@@ -26,6 +31,8 @@ RUCNE = Path("data/stanice_imgw_rucne.csv")
 VYSTUP = Path("data/stanice_imgw.csv")
 HYDROBASINS = Path("data/hydrobasins/hybas_eu_lev07_v1c.shp")
 OBRYSY = Path("data/obrysy_povodi_imgw.geojson")
+OBRYSY_MAPY = Path("frontend/data/povodi_imgw.geojson")
+CESKA_POVODI = Path("frontend/data/povodi.geojson")
 
 ODRA = "2422"                       # Pfafstetterův kód povodí Odry v HydroBASINS (od úrovně 4)
 METRICKY_CRS = "EPSG:3035"          # pro vzdálenosti v metrech
@@ -36,6 +43,13 @@ SLOUPCE_VYSTUPU = ["id_stacji", "povodi", "nazev", "tok", "poznamka"]
 
 TOLERANCE = 0.002        # zjednodušení obrysů ve stupních (~150-220 m)
 DESETINNYCH_MIST = 5     # ~1 m
+
+# obrysy pro web: odečtou se česká povodí ČHMÚ, zbytky užší než 2 × OTEVRENI_M podél české hranice (rozvodnice
+# HydroBASINS a ČHMÚ se o kousek liší) a samostatné kousky menší než MIN_CAST_KM2 se zahodí
+TOLERANCE_MAPY_M = 200
+OTEVRENI_M = 150
+MIN_CAST_KM2 = 3
+DESETINNYCH_MIST_MAPY = 4   # ~10 m
 
 
 class ChybaVstupu(Exception):
@@ -85,7 +99,8 @@ def nacti_definice(cesta: Path = DEFINICE) -> list[dict]:
         nazev = radek["nazev"].strip()
         if not nazev:
             raise ChybaVstupu(f"{kde}: povodí {kod} nemá název")
-        definice.append({"kod": kod, "nazev": nazev, "predpony": predpony})
+        definice.append({"kod": kod, "nazev": nazev, "nazev_pl": radek.get("nazev_pl", "").strip(),
+                         "predpony": predpony})
     if not definice:
         raise ChybaVstupu(f"{cesta}: v souboru není žádné povodí")
     return definice
@@ -316,6 +331,106 @@ def obrysy_geojson(jednotky, definice: list[dict]) -> dict:
             "features": prvky}
 
 
+# Obrysy české části povodí Odry (ČHMÚ) pro odečtení od polských dílčích povodí. Bez souboru vrátí None.
+def nacti_ceska_povodi(cesta: Path = CESKA_POVODI):
+    import geopandas as gpd
+
+    if not cesta.exists():
+        return None
+    try:
+        vrstva = gpd.read_file(cesta)
+    except Exception as chyba:   # pyogrio hlásí poškozený soubor různými výjimkami
+        raise ChybaVstupu(f"{cesta}: obrysy českých povodí nejde přečíst ({chyba})") from None
+    if vrstva.empty:
+        return None
+    return (vrstva if vrstva.crs else vrstva.set_crs("EPSG:4326")).to_crs(METRICKY_CRS).geometry
+
+
+def _polygony(tvar) -> list:
+    if tvar is None or tvar.is_empty:
+        return []
+    if tvar.geom_type == "Polygon":
+        return [tvar]
+    return [cast for dil in getattr(tvar, "geoms", []) for cast in _polygony(dil)]
+
+
+# Zahodí úzké zbytky a malé kousky povodí i malé díry, které po odečtení českých povodí zůstanou podél hranice.
+def _ocisti(tvar):
+    from shapely.geometry import MultiPolygon, Polygon
+
+    minimum = MIN_CAST_KM2 * 1e6
+    otevreny = tvar.buffer(-OTEVRENI_M).buffer(OTEVRENI_M).intersection(tvar)
+    casti = [Polygon(cast.exterior, [dira for dira in cast.interiors if Polygon(dira).area >= minimum])
+             for cast in _polygony(otevreny) if cast.area >= minimum]
+    if not casti:
+        return None
+    return casti[0] if len(casti) == 1 else MultiPolygon(casti)
+
+
+# Obrysy dílčích povodí pro web: bez české části (tu kreslí rozvodnice ČHMÚ), bez úzkých zbytků podél hranice,
+# zjednodušené a s kódem, českým a polským názvem.
+def obrysy_mapy(jednotky, definice: list[dict], ceska=None) -> dict:
+    from shapely.ops import unary_union
+
+    podle_kodu = {povodi["kod"]: povodi for povodi in definice}
+    jednotky = jednotky.assign(povodi=[povodi_jednotky(p, definice) for p in jednotky["pfaf"]])
+    obrysy = jednotky[jednotky["povodi"].notna()].dissolve(by="povodi", as_index=False).to_crs(METRICKY_CRS)
+    if ceska is not None and len(ceska):
+        cesko = unary_union(list(ceska))
+        obrysy["geometry"] = obrysy.geometry.difference(cesko)
+    obrysy["geometry"] = obrysy.geometry.apply(_ocisti)
+    obrysy = obrysy[obrysy.geometry.notna()]
+    obrysy["geometry"] = obrysy.geometry.simplify(TOLERANCE_MAPY_M, preserve_topology=True)
+    obrysy = obrysy.to_crs("EPSG:4326")
+    prvky = []
+    for prvek in json.loads(obrysy.to_json())["features"]:
+        kod = prvek["properties"]["povodi"]
+        souradnice = prvek["geometry"]["coordinates"]
+        prvek["geometry"]["coordinates"] = _zaokrouhli_na(souradnice, DESETINNYCH_MIST_MAPY)
+        vlastnosti = {"kod": kod, "nazev": podle_kodu[kod]["nazev"], "nazev_pl": podle_kodu[kod]["nazev_pl"]}
+        prvky.append({"type": "Feature", "properties": vlastnosti, "geometry": prvek["geometry"]})
+    prvky.sort(key=lambda p: p["properties"]["kod"])
+    return {"type": "FeatureCollection",
+            "zdroj": "odvozeno z HydroBASINS v1c (HydroSHEDS v1, © World Wildlife Fund, Inc.), bez české části povodí "
+                     "(rozvodnice ČHMÚ); vygenerováno lokálně skriptem vymez_povodi_imgw.py, bez souhlasu WWF nešířit",
+            "features": prvky}
+
+
+def _zaokrouhli_na(souradnice, mist: int):
+    if isinstance(souradnice[0], (int, float)):
+        return [round(souradnice[0], mist), round(souradnice[1], mist)]
+    return [_zaokrouhli_na(cast, mist) for cast in souradnice]
+
+
+# Zapíše obrysy pro kontrolu i pro web. Chyba zápisu obrysů nezastaví zbytek (seznam stanic je důležitější).
+def zapis_obrysy(jednotky, definice: list[dict], obrysy: Path, obrysy_mapy_cesta: Path, ceska_povodi: Path) -> bool:
+    from backend.pipeline import fetch
+
+    v_poradku = True
+    try:
+        obrysy.parent.mkdir(parents=True, exist_ok=True)
+        obsah = json.dumps(obrysy_geojson(jednotky, definice), ensure_ascii=False, separators=(",", ":"))
+        fetch.zapis_naraz(str(obrysy), obsah.encode("utf-8"))
+        print(f"Obrysy dílčích povodí pro kontrolu: {obrysy} (odvozené z HydroBASINS, do Gitu nepatří)")
+    except OSError as chyba:
+        print(f"! Obrysy pro kontrolu se nezapsaly ({chyba})")
+        v_poradku = False
+    try:
+        ceska = nacti_ceska_povodi(ceska_povodi)
+        if ceska is None:
+            print(f"! {ceska_povodi} chybí, obrysy pro web budou i přes českou část povodí")
+        mapa = obrysy_mapy(jednotky, definice, ceska)
+        obrysy_mapy_cesta.parent.mkdir(parents=True, exist_ok=True)
+        obsah = json.dumps(mapa, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        fetch.zapis_naraz(str(obrysy_mapy_cesta), obsah)
+        print(f"Obrysy dílčích povodí pro web: {obrysy_mapy_cesta} ({len(mapa['features'])} povodí, "
+              f"{len(obsah) / 1024:.0f} kB, do Gitu nepatří)")
+    except (OSError, ChybaVstupu) as chyba:
+        print(f"! Obrysy pro web se nezapsaly ({chyba})")
+        v_poradku = False
+    return v_poradku
+
+
 def main(argumenty: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Vybere stanice IMGW v povodí Odry a rozdělí je do dílčích povodí podle HydroBASINS.")
@@ -327,8 +442,28 @@ def main(argumenty: list[str] | None = None) -> int:
                         help=f"kam zapsat seznam stanic (výchozí {VYSTUP})")
     parser.add_argument("--obrysy", metavar="CESTA", type=Path, default=OBRYSY,
                         help=f"kam zapsat obrysy dílčích povodí pro kontrolu (výchozí {OBRYSY})")
+    parser.add_argument("--obrysy-mapy", metavar="CESTA", type=Path, default=OBRYSY_MAPY,
+                        help=f"kam zapsat obrysy dílčích povodí pro web (výchozí {OBRYSY_MAPY})")
+    parser.add_argument("--ceska-povodi", metavar="CESTA", type=Path, default=CESKA_POVODI,
+                        help=f"obrysy českých povodí, které se od polských odečtou (výchozí {CESKA_POVODI})")
     parser.add_argument("--nanecisto", action="store_true", help="jen vypsat výsledek, nic nezapisovat")
+    parser.add_argument("--jen-obrysy", action="store_true",
+                        help="jen vygenerovat obrysy dílčích povodí, seznam stanic se nestahuje ani nemění")
     args = parser.parse_args(argumenty)
+    if args.jen_obrysy and args.nanecisto:
+        parser.error("--jen-obrysy a --nanecisto nejde použít zároveň")
+
+    if args.jen_obrysy:
+        try:
+            definice = nacti_definice(DEFINICE)
+            print(f"Načítám HydroBASINS… ({len(definice)} dílčích povodí v {DEFINICE})")
+            jednotky = nacti_jednotky(args.hydrobasins)
+            for problem in zkontroluj_pokryti(jednotky, definice):
+                print(f"  ! {problem}")
+        except ChybaVstupu as chyba:
+            print(f"CHYBA: {chyba}")
+            return 1
+        return 0 if zapis_obrysy(jednotky, definice, args.obrysy, args.obrysy_mapy, args.ceska_povodi) else 1
 
     try:
         print("Načítám dílčí povodí…")
@@ -407,13 +542,8 @@ def main(argumenty: list[str] | None = None) -> int:
     args.vystup.parent.mkdir(parents=True, exist_ok=True)
     fetch.zapis_naraz(str(args.vystup), jako_csv(radky))
     print(f"\nZapsáno do {args.vystup}")
-    try:
-        args.obrysy.parent.mkdir(parents=True, exist_ok=True)
-        obsah = json.dumps(obrysy_geojson(jednotky, definice), ensure_ascii=False, separators=(",", ":"))
-        fetch.zapis_naraz(str(args.obrysy), obsah.encode("utf-8"))
-        print(f"Obrysy dílčích povodí pro kontrolu: {args.obrysy} (odvozené z HydroBASINS, do Gitu nepatří)")
-    except OSError as chyba:
-        print(f"! Obrysy se nezapsaly ({chyba}), seznam stanic je v pořádku")
+    if not zapis_obrysy(jednotky, definice, args.obrysy, args.obrysy_mapy, args.ceska_povodi):
+        print("  (seznam stanic je v pořádku, obrysy jde zkusit znovu přes --jen-obrysy)")
     return 0
 
 

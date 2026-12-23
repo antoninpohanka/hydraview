@@ -10,7 +10,7 @@ import json
 import tempfile
 import unittest
 import warnings
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -323,11 +323,43 @@ class TestHydroBASINS(SeSouboryTest):
         self.assertIn("HydroBASINS", obrysy["zdroj"])
         self.assertIn("nešířit", obrysy["zdroj"])
 
+    def ceska_povodi(self, *obdelniky):
+        from shapely.geometry import box, mapping
+
+        prvky = [{"type": "Feature", "properties": {"chp_2": f"2-0{i}"}, "geometry": mapping(box(*o))}
+                 for i, o in enumerate(obdelniky, start=1)]
+        return self.soubor("povodi.geojson", json.dumps({"type": "FeatureCollection", "features": prvky}))
+
+    def test_obrysy_mapy(self):
+        from shapely.geometry import shape
+
+        definice = self.definice(DEFINICE_CSV.replace("kod,nazev,hydrobasins", "kod,nazev,hydrobasins,nazev_pl")
+                                 .replace("PL-01,Horní Odra,242229", "PL-01,Horní Odra,242229,Górna Odra"))
+        # české povodí zabere jižní pás PL-01 a z PL-02 nechá jen pruh široký asi 110 m, ten se zahodí
+        ceska = vymez.nacti_ceska_povodi(self.ceska_povodi((18.0, 49.8, 18.5, 49.95), (18.5, 49.8, 19.0, 50.199)))
+        obrysy = vymez.obrysy_mapy(vymez.nacti_jednotky(self.vrstva), definice, ceska)
+        self.assertEqual([p["properties"] for p in obrysy["features"]],
+                         [{"kod": "PL-01", "nazev": "Horní Odra", "nazev_pl": "Górna Odra"}])
+        zapad, jih, vychod, sever = shape(obrysy["features"][0]["geometry"]).bounds
+        self.assertAlmostEqual(jih, 49.95, delta=0.002)
+        self.assertAlmostEqual(sever, 50.2, delta=0.002)
+        self.assertAlmostEqual(zapad, 18.0, delta=0.002)
+        self.assertIn("HydroBASINS", obrysy["zdroj"])
+        self.assertIn("nešířit", obrysy["zdroj"])
+
+        # bez českých povodí zůstanou obě dílčí povodí celá
+        obrysy = vymez.obrysy_mapy(vymez.nacti_jednotky(self.vrstva), definice, None)
+        self.assertEqual([p["properties"]["kod"] for p in obrysy["features"]], ["PL-01", "PL-02"])
+        self.assertAlmostEqual(shape(obrysy["features"][0]["geometry"]).bounds[1], 49.8, delta=0.002)
+        self.assertIsNone(vymez.nacti_ceska_povodi(self.slozka / "neni.geojson"))
+
     # celý běh skriptu s dočasnými soubory
 
     def spust(self, *volby, definice=DEFINICE_CSV):
+        # obrysy pro web a česká povodí vždy v dočasné složce, ať test nepíše do frontend/data
         argumenty = ["--seznam", str(self.seznam), "--hydrobasins", str(self.vrstva), "--vystup", str(self.vystup),
-                     "--obrysy", str(self.slozka / "obrysy.geojson"), *volby]
+                     "--obrysy", str(self.slozka / "obrysy.geojson"), "--obrysy-mapy", str(self.slozka / "mapa.geojson"),
+                     "--ceska-povodi", str(self.ceska_povodi((18.0, 49.8, 18.5, 49.95))), *volby]
         with mock.patch.object(vymez, "DEFINICE", self.soubor("povodi.csv", definice)), \
                 mock.patch.object(vymez, "RUCNE", self.soubor("rucne.csv", RUCNE_CSV)), \
                 redirect_stdout(io.StringIO()) as vystup:
@@ -365,6 +397,9 @@ class TestHydroBASINS(SeSouboryTest):
             f"{SWINOUJSCIE},PL-03,Świnoujście,Świna,ústí Sviny"])
         obrysy = json.loads((self.slozka / "obrysy.geojson").read_text(encoding="utf-8"))
         self.assertEqual(len(obrysy["features"]), 2)
+        mapa = json.loads((self.slozka / "mapa.geojson").read_text(encoding="utf-8"))
+        self.assertEqual([p["properties"]["kod"] for p in mapa["features"]], ["PL-01", "PL-02"])
+        self.assertIn("Obrysy dílčích povodí pro web: ", text)
 
         # podruhé beze změny, pak se jednotka 2422292 vrátí do PL-01
         kod, text = self.spust()
@@ -381,6 +416,32 @@ class TestHydroBASINS(SeSouboryTest):
         self.assertIn("Nanečisto, nic se nezapsalo.", text)
         self.assertEqual(self.vystup.read_bytes(), pred)
         self.assertFalse((self.slozka / "obrysy.geojson").exists())
+        self.assertFalse((self.slozka / "mapa.geojson").exists())
+
+    def test_jen_obrysy(self):
+        self.priprav_beh()
+        pred = self.vystup.read_bytes()
+        self.seznam = self.slozka / "neni.json"   # seznam stanic se nečte
+        kod, text = self.spust("--jen-obrysy")
+        self.assertEqual(kod, 0, text)
+        self.assertEqual(self.vystup.read_bytes(), pred)
+        self.assertTrue((self.slozka / "obrysy.geojson").exists())
+        mapa = json.loads((self.slozka / "mapa.geojson").read_text(encoding="utf-8"))
+        self.assertEqual(len(mapa["features"]), 2)
+        self.assertNotIn("VYBRÁNO", text)
+
+        # chybějící česká povodí jen ohlásí, obrysy se zapíšou celé
+        argumenty = ["--jen-obrysy", "--hydrobasins", str(self.vrstva), "--obrysy", str(self.slozka / "o2.geojson"),
+                     "--obrysy-mapy", str(self.slozka / "m2.geojson"), "--ceska-povodi", str(self.slozka / "neni.geojson")]
+        with mock.patch.object(vymez, "DEFINICE", self.soubor("povodi.csv", DEFINICE_CSV)), \
+                redirect_stdout(io.StringIO()) as vystup:
+            self.assertEqual(vymez.main(argumenty), 0)
+        self.assertIn("chybí, obrysy pro web budou i přes českou část povodí", vystup.getvalue())
+        self.assertTrue((self.slozka / "m2.geojson").exists())
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as chyby, self.assertRaises(SystemExit):
+            vymez.main(["--jen-obrysy", "--nanecisto"])
+        self.assertIn("nejde použít zároveň", chyby.getvalue())
 
     def test_zadna_stanice(self):
         self.priprav_beh()

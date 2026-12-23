@@ -1,14 +1,19 @@
 // Jednoduché browser testy pro čisté JS funkce frontendu (spouští se otevřením /testy.html).
 // Časové testy vyžadují zónu Europe/Prague, v jiném pásmu se přeskočí.
 
-import { median, procento, tridaProcent, useky } from "./analyza.js";
+import { legendaDnu, median, procento, tridaProcent, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
+import { jsouStara, posledniMereni } from "./cerstvost.js";
 import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
-import { MESICE, MESICE_EN, caryLimitu, nazevPredstihu, okrajOsy, pripojDotyk, vyberBezPrekryvu } from "./graf.js";
+import { MESICE, MESICE_EN, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, polomeryOsamelych, pripojDotyk, radyDnu,
+  vyberBezPrekryvu } from "./graf.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
+import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } from "./led.js";
 import { Naseptavac } from "./naseptavac.js";
-import { STAVY, TENDENCE } from "./stavy.js";
+import { sirkaReky, viditelnostZTextu } from "./mapa.js";
+import { proHledani, shodaStanice } from "./seznam.js";
+import { PORADI, POVODNOVE, STAVY, TENDENCE, znacka } from "./stavy.js";
 
 const vysledky = [];
 function test(nazev, telo) {
@@ -351,7 +356,7 @@ test("analýza: úseky let, medián, procenta", () => {
   rovno(useky([[1945, 1947], [1960, 1960]]), "1945–1947, 1960");
   rovno(useky([]), "");
   rovno([median([3, 1, 2]), median([4, 1, 2, 3]), median([])], [2, 2.5, null]);
-  rovno(procento(131.4), "131 %");
+  rovno(procento(131.4), "131\u00a0%");
 });
 
 anglicky("anglicky: procenta bez mezery", () => {
@@ -385,6 +390,146 @@ test("našeptávač: pořadí návrhů a klávesy", () => {
     pole.remove();
     seznam.remove();
   }
+});
+
+// Polská data (IMGW)
+
+const html = (text) => {
+  const obal = document.createElement("div");
+  obal.innerHTML = text;
+  return obal;
+};
+
+test("polské stavy v pořadí závažnosti mezi stupni SPA", () => {
+  rovno(PORADI, ["extremni", "spa3", "pl_poplachovy", "spa2", "pl_vystrazny", "spa1", "normalni", "sucho", "bez_limitu",
+    "bez_dat"]);
+  rovno(POVODNOVE.filter((kod) => STAVY[kod].zdroj === "imgw"), ["pl_poplachovy", "pl_vystrazny"]);
+  rovno([STAVY.pl_vystrazny.znak, STAVY.pl_poplachovy.znak], ["O", "A"]);
+});
+
+test("značka stanice: polská čtvercová podle zdroje i podle polského stavu", () => {
+  const imgw = (kod, zdroj) => html(znacka(kod, zdroj)).firstChild.classList.contains("imgw");
+  rovno([imgw("pl_vystrazny"), imgw("pl_poplachovy"), imgw("normalni", "imgw"), imgw("sucho", "imgw"), imgw("bez_dat", "imgw")],
+        [true, true, true, true, true]);
+  rovno([imgw("normalni", "chmu"), imgw("spa1"), imgw("normalni"), imgw("sucho", "chmu")], [false, false, false, false]);
+  rovno(html(znacka("neznamy", "imgw")).firstChild.getAttribute("style"), "--barva-stavu: var(--stav-bez-dat)");
+});
+
+test("polská povodí: krátké názvy, kódy, poskytovatel a země", () => {
+  rovno([f.kratkyNazevPovodi("PL-01"), f.kratkyNazevPovodi("PL-15"), f.kratkyNazevPovodi("2-01")],
+        ["Horní Odra", "Dolní Odra", "Odra"]);
+  rovno([f.kratkyNazevPovodi("XY"), f.kratkyNazevPovodi(null)], ["XY", ""]);
+  rovno([f.jePolskePovodi("PL-07"), f.jePolskePovodi("2-04"), f.jePolskePovodi(null)], [true, false, false]);
+  rovno([f.nazevZdroje("imgw"), f.nazevZdroje("chmu"), f.nazevZeme("imgw"), f.nazevZeme("chmu")],
+        ["IMGW-PIB", "ČHMÚ", "Polsko", "Česko"]);
+});
+
+test("hledání bez diakritiky i s polským ł", () => {
+  rovno([proHledani("Łódź"), proHledani("Głogów"), proHledani("Ścinawa"), proHledani("Nowa Sól"), proHledani(null)],
+        ["lodz", "glogow", "scinawa", "nowa sol", ""]);
+  const glogow = { nazev: "Głogów", tok: "Odra", dbc: "151150150" };
+  rovno([shodaStanice(glogow, proHledani("Glog")), shodaStanice(glogow, proHledani("gów")), shodaStanice(glogow, "odra"),
+         shodaStanice(glogow, "15115"), shodaStanice(glogow, "wroclaw")], [0, 1, 2, 3, -1]);
+});
+
+test("výskyt extrému IMGW: datum s časem, den, měsíc, jen hydrologický rok", () => {
+  rovno(f.datumVyskytu({ datum: "2024-09-15 17:20", rok: 2024 }), "15. 9. 2024");
+  rovno(f.datumVyskytu({ datum: "2024-09-15" }), "15. 9. 2024");
+  rovno(f.datumVyskytu({ datum: "2010-05", rok: 2010 }), "květen 2010");
+  rovno(f.datumVyskytu({ datum: null, rok: 1997 }), "hydrologický rok 1997");
+  rovno([f.datumVyskytu({}), f.datumVyskytu(null)], ["", ""]);
+});
+
+test("ledové jevy: název zimy a hydrologický rok začínající 1. listopadu", () => {
+  rovno([nazevZimy(2010), nazevZimy(2000), nazevZimy(1952)], ["2009/10", "1999/00", "1951/52"]);
+  rovno([hydrologickyRok("2009-11-01"), hydrologickyRok("2010-10-31"), hydrologickyRok("2010-11-15T06:00:00Z")],
+        [2010, 2010, 2011]);
+});
+
+test("ledové jevy: zimy bez záznamu doplněné nulou a průměr dní s ledem", () => {
+  const zimy = doplnZimy([{ rok: 2001, dni_ledu: 5 }, { rok: 2004, dni_ledu: 2 }], null, 2005);
+  rovno(zimy.map((z) => [z.rok, z.dni_ledu, z.bez_zaznamu ?? false]),
+        [[2001, 5, false], [2002, 0, true], [2003, 0, true], [2004, 2, false], [2005, 0, true]]);
+  rovno(doplnZimy([{ rok: 2003, dni_ledu: 1 }], 2001, null).map((z) => z.rok), [2001, 2002, 2003]);
+  rovno([doplnZimy([], null, null), doplnZimy([], 2000, 2002).length], [[], 3]);
+  rovno([prumerDniLedu(zimy, 2001, 2005), prumerDniLedu(zimy, 2004, 2004), prumerDniLedu(zimy, 2010, 2020)], [1.4, 2, null]);
+});
+
+test("ledové jevy: desetiletí jako u normálů, krátký okraj řady se připojí k sousednímu", () => {
+  rovno(desetiletiZim(1980, 2025), [[1980, 1990], [1991, 2000], [2001, 2010], [2011, 2020], [2021, 2025]]);
+  rovno(desetiletiZim(1952, 2023), [[1952, 1960], [1961, 1970], [1971, 1980], [1981, 1990], [1991, 2000], [2001, 2010],
+    [2011, 2023]]);
+  rovno([desetiletiZim(2015, 2017), desetiletiZim(1990, 1991), desetiletiZim(1991, 2000)],
+        [[[2015, 2017]], [[1990, 1991]], [[1991, 2000]]]);
+});
+
+test("graf: osamělé body a mezera spojení podle typického kroku řady", () => {
+  const body = [0, 10, 100, 110, 300].map((x) => ({ x }));
+  rovno(polomeryOsamelych(body, 50), [0, 0, 0, 0, 2.5]);
+  rovno(polomeryOsamelych([{ x: 5 }], 50), 3);
+  const minuta = 60e3;
+  const rada = (krok, pocet = 6) => Array.from({ length: pocet }, (_, i) => ({ x: i * krok * minuta }));
+  rovno(mezeraRady(rada(10), "puvodni"), 25 * minuta);
+  rovno(mezeraRady(rada(60), "puvodni"), 150 * minuta);
+  rovno(mezeraRady(rada(240), "puvodni"), 360 * minuta);
+  rovno(mezeraRady(rada(240, 2), "puvodni"), 25 * minuta);
+  rovno(mezeraRady(rada(240), "den"), 2.5 * 864e5);
+  rovno(mezeraRady([0, 10, 20, 30, 90, 100].map((x) => ({ x: x * minuta })), "puvodni"), 25 * minuta);
+});
+
+test("dny ve stavech: řady a legenda jen pro řady s daty", () => {
+  rovno(radyDnu("imgw").map(([kod]) => kod), ["sucho", "pl_vystrazny", "pl_poplachovy"]);
+  rovno(radyDnu().map(([kod]) => kod), ["sucho", "spa1", "spa2", "spa3", "extremni"]);
+  const popisky = (text) => [...html(text).querySelectorAll("span")].map((s) => s.textContent.replace("■", "").trim());
+  rovno(popisky(legendaDnu([{ rok: 2020, sucho: 12, pl_vystrazny: 0, pl_poplachovy: 0 },
+    { rok: 2021, sucho: 0, pl_vystrazny: 3, pl_poplachovy: 0 }], "imgw")), ["sucho", "výstražný stav"]);
+  rovno(legendaDnu([{ rok: 2020, sucho: 12, pl_vystrazny: 0, pl_poplachovy: 0 }], "imgw"), "");
+  rovno(popisky(legendaDnu([{ rok: 2020, sucho: 0, spa1: 4, spa2: 1, spa3: 0, extremni: 0 }], "chmu")), ["1. SPA", "2. SPA"]);
+});
+
+test("čerstvost dat zvlášť za ČHMÚ a IMGW", () => {
+  rovno(posledniMereni({ stanic: 83, posledni_mereni: "A", imgw: { stanic: 327, posledni_mereni: "B" } }),
+        [{ zdroj: "chmu", cas: "A" }, { zdroj: "imgw", cas: "B" }]);
+  rovno(posledniMereni({ stanic: 0, imgw: { stanic: 12, posledni_mereni: "B" } }), [{ zdroj: "imgw", cas: "B" }]);
+  rovno(posledniMereni({ stanic: 83, posledni_mereni: "A", imgw: { stanic: 0 } }), [{ zdroj: "chmu", cas: "A" }]);
+  rovno(posledniMereni(null), [{ zdroj: "chmu", cas: null }]);
+  const mereni = "2026-12-21T10:00:00Z";
+  rovno([jsouStara(mereni, cas("2026-12-21T12:59:00Z")), jsouStara(mereni, cas("2026-12-21T13:01:00Z")), jsouStara(null)],
+        [false, true, true]);
+});
+
+anglicky("anglicky: polské stavy, povodí, zdroje a výskyt extrému", () => {
+  rovno([STAVY.pl_vystrazny.nazev, STAVY.pl_poplachovy.nazev],
+        ["Warning level – stan ostrzegawczy", "Alarm level – stan alarmowy"]);
+  rovno([f.kratkyNazevPovodi("PL-02"), f.kratkyNazevPovodi("PL-07")], ["Nysa Kłodzka", "Lusatian Neisse"]);
+  rovno(f.nazevPovodi("PL-15", "Dolní Odra od Warty po Štětínský záliv"), "Lower Odra from the Warta to the Szczecin Lagoon");
+  rovno([f.nazevZdroje("chmu"), f.nazevZeme("imgw")], ["CHMI", "Poland"]);
+  rovno([f.datumVyskytu({ datum: "2010-05" }), f.datumVyskytu({ datum: "2024-07-15 17:20" }), f.datumVyskytu({ rok: 1997 })],
+        ["May 2010", "15 Jul 2024", "hydrological year 1997"]);
+  rovno(radyDnu("imgw").map(([, popis]) => popis), ["drought", "warning level", "alarm level"]);
+});
+
+// Mapa: zvýrazněná Odra a viditelnost vrstev
+
+test("viditelnost vrstev: uložené hodnoty, výchozích 100 % a poškozený záznam", () => {
+  rovno(viditelnostZTextu(null), { stanice: 100, reka: 100 });
+  rovno(viditelnostZTextu('{"stanice":0,"reka":42}'), { stanice: 0, reka: 40 });
+  rovno(viditelnostZTextu('{"stanice":-20,"reka":250}'), { stanice: 0, reka: 100 });
+  rovno(viditelnostZTextu('{"stanice":"50","reka":null}'), { stanice: 100, reka: 100 });
+  rovno(viditelnostZTextu("nesmysl"), { stanice: 100, reka: 100 });
+  rovno(viditelnostZTextu("[30]"), { stanice: 100, reka: 100 });
+});
+
+test("šířka řeky podle přiblížení mapy", () => {
+  rovno([6, 8, 9, 10, 11, 17].map(sirkaReky), [3, 3, 3.5, 4, 4.5, 4.5]);
+});
+
+test("procenta česky s nezlomitelnou mezerou", () => {
+  rovno([f.procenta(0), f.procenta(0.35), f.procenta(1)], ["0\u00a0%", "35\u00a0%", "100\u00a0%"]);
+});
+
+anglicky("anglicky: procenta bez mezery", () => {
+  rovno([f.procenta(0), f.procenta(0.35)], ["0%", "35%"]);
 });
 
 // Výpis výsledků

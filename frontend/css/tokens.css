@@ -79,8 +79,24 @@
   --stav-spa2: light-dark(#f68100, #ff9741);
   --stav-spa3: light-dark(#d73223, #ff614e);
   --stav-extremni: light-dark(#93269e, #da69e1);
+  /* polské stavy (IMGW) mají vlastní tokeny, odstínem odpovídají 2. a 3. SPA */
+  --stav-pl-vystrazny: var(--stav-spa2);
+  --stav-pl-poplachovy: var(--stav-spa3);
   --stav-bez-limitu: light-dark(#8f97a0, #99a1ab);
   --stav-bez-dat: light-dark(#b0b0b0, #6d6d6d);
+
+  /* zvýrazněná Odra na mapě: azurové jádro odlišné od modré primární barvy obrysů povodí a od značek
+     v normálním stavu, lem v barvě povrchu ji oddělí od podkladu (kontrast jádra proti lemu je 4,5 : 1
+     ve světlém a 10,5 : 1 v tmavém režimu) */
+  --reka: light-dark(#00838f, #4dd0e1);
+  --reka-lem: light-dark(#ffffff, #070e1b);
+
+  /* ledové jevy IMGW: jednobarevná pořadová škála od plovoucího ledu po ledovou zácpu
+     (ověřeno validátorem palet proti povrchu karet, v tmavém režimu od tmavší k světlejší) */
+  --led-plovouci: light-dark(#6aabf1, #2370cd);
+  --led-brehovy: light-dark(#257de0, #519ced);
+  --led-pokryvka: light-dark(#1757ac, #9dc8f7);
+  --led-zacpa: light-dark(#0e3d7e, #cce3fd);
 
   /* škála průtoku vůči normálu (záložka Analýza) */
   --normal-velmi-malo: light-dark(#b06a1e, #e0a25a);

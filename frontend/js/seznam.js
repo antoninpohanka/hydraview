@@ -1,17 +1,17 @@
-// Seznam stanic v levém panelu: filtrování podle povodí/stavu, vyhledávání a řazení.
+// Seznam stanic v levém panelu: filtrování podle země, povodí a stavu, vyhledávání a řazení.
 
+import { cerstvost } from "./cerstvost.js";
 import { ikona } from "./ikony.js";
 import * as f from "./format.js";
 import { t } from "./jazyk.js";
 import { PORADI, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 
-const kratkyNazevPovodi = (kod) => ({
-  "2-01": "Odra", "2-02": "Opava", "2-03": t("Ostravice a Olše", "Ostravice and Olše"),
-  "2-04": "Lužická Nisa"
-})[kod] ?? kod;
+// normalizace bez diakritiky pro fulltext hledání (polské ł se v NFD nerozkládá, proto zvlášť)
+export const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
+  .replace(/ł/g, "l");
 
-// normalizace bez diakritiky pro fulltext hledání
-export const proHledani = (text) => (text ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+const ZDROJE = ["chmu", "imgw"];
+const zdrojPovodi = (kod) => (f.jePolskePovodi(kod) ? "imgw" : "chmu");
 
 // skóre shody (menší = lepší, -1 = bez shody)
 export function shodaStanice(s, dotaz) {
@@ -31,6 +31,7 @@ export class Seznam {
     this.info = null;
     this.vybrana = null;
     this.dotaz = "";
+    this.zeme = new Set();
     this.povodi = new Set();
     this.stavy = new Set();
     this.razeni = "stav";
@@ -42,7 +43,7 @@ export class Seznam {
     prvek.addEventListener("click", (udalost) => {
       const cil = udalost.target;
       const filtr = cil.closest("[data-filtr]")?.dataset.filtr;
-      if (filtr) { this.#prepni(cil, filtr === "povodi" ? this.povodi : this.stavy); return; }
+      if (filtr) { this.#prepni(cil, filtr); return; }
       const razeni = cil.closest("button[data-razeni]");
       if (razeni) {
         this.razeni = razeni.dataset.razeni;
@@ -62,8 +63,12 @@ export class Seznam {
       <div class="seznam-hlava"><h2>${t("Stanice", "Stations")}</h2><span class="pocet t-body-md"></span></div>
       <div class="cerstvost" aria-live="polite"></div>
       <div class="filtry">
-        <span class="popisek">${t("Povodí", "Basin")}</span>
-        <div class="radek-cipu" data-filtr="povodi"></div>
+        <span class="popisek" data-popisek="zeme">${t("Země", "Country")}</span>
+        <div class="radek-cipu" data-filtr="zeme"></div>
+        <span class="popisek" data-popisek="chmu"></span>
+        <div class="radek-cipu" data-filtr="povodi" data-zdroj="chmu"></div>
+        <span class="popisek" data-popisek="imgw"></span>
+        <div class="radek-cipu" data-filtr="povodi" data-zdroj="imgw"></div>
         <span class="popisek">${t("Stav", "Status")}</span>
         <div class="radek-cipu" data-filtr="stav"></div>
       </div>
@@ -86,25 +91,33 @@ export class Seznam {
     if (posun !== undefined) this.prvek.closest(".pohled").scrollTop = posun;
   }
 
-  #prepni(cil, mnozina) {
+  #prepni(cil, filtr) {
     const cip = cil.closest("button[data-hodnota]");
     if (!cip) return;
+    const mnozina = { zeme: this.zeme, povodi: this.povodi, stav: this.stavy }[filtr];
     const hodnota = cip.dataset.hodnota;
     if (mnozina.has(hodnota)) mnozina.delete(hodnota); else mnozina.add(hodnota);
     cip.setAttribute("aria-pressed", String(mnozina.has(hodnota)));
     cip.querySelector(".zatrzeni")?.classList.toggle("skryte", !mnozina.has(hodnota));
+    if (filtr === "zeme") {
+      // povodí ze země, která už není vybraná, by seznam jen vyprázdnila
+      for (const kod of this.povodi) if (!this.#zemeVybrana(zdrojPovodi(kod))) this.povodi.delete(kod);
+      this.#vykresliFiltry();
+    }
     this.#vykresliSeznam();
+  }
+
+  #zemeVybrana(zdroj) {
+    return !this.zeme.size || this.zeme.has(zdroj);
   }
 
   vyberPovodi(kod) {
     const uzVybrane = this.povodi.size === 1 && this.povodi.has(kod);
     this.povodi.clear();
     if (kod && !uzVybrane) this.povodi.add(kod);
-    for (const cip of this.prvek.querySelectorAll('[data-filtr="povodi"] button[data-hodnota]')) {
-      const vybrany = this.povodi.has(cip.dataset.hodnota);
-      cip.setAttribute("aria-pressed", String(vybrany));
-      cip.querySelector(".zatrzeni")?.classList.toggle("skryte", !vybrany);
-    }
+    // klik na povodí v mapě má přednost před filtrem země
+    if (kod && !this.#zemeVybrana(zdrojPovodi(kod))) this.zeme.clear();
+    this.#vykresliFiltry();
     this.#vykresliSeznam();
   }
 
@@ -139,35 +152,58 @@ export class Seznam {
 
   viditelne() {
     return this.stanice.filter((s) =>
+      (!this.zeme.size || this.zeme.has(s.zdroj)) &&
       (!this.povodi.size || this.povodi.has(s.povodi)) &&
       (!this.stavy.size || this.stavy.has(s.stav)) &&
       (!this.dotaz || proHledani(`${s.nazev} ${s.tok ?? ""} ${s.dbc} ${s.povodi ?? ""}`).includes(this.dotaz)));
   }
 
+  // čerstvost dat zvlášť za ČHMÚ a IMGW, každý zdroj se aktualizuje jinak často
   nastavCerstvost(info) {
-    const cerstvost = this.prvek.querySelector(".cerstvost");
-    if (!info?.posledni_mereni) {
-      cerstvost.innerHTML = `${ikona("varovani")}<span>${t("V databázi nejsou k dispozici žádná měření.",
-        "No measurements are available in the database.")}</span>`;
-      return;
-    }
-    const stari = Date.now() - new Date(info.posledni_mereni).getTime();
-    cerstvost.classList.toggle("stare", stari > 3 * 3600e3);
-    cerstvost.innerHTML = `${ikona("cas")}<span>${t("Poslední měření", "Last measurement")} ${f.denACas(info.posledni_mereni, { dlouhyMesic: true })}
-      (${f.predChvili(info.posledni_mereni)})${stari > 3 * 3600e3
-        ? t(" – data nejsou průběžně aktualizována", " – data are not being updated continuously") : ""}</span>`;
+    const prvek = this.prvek.querySelector(".cerstvost");
+    const { stare, html } = cerstvost(info, { dlouhyMesic: true });
+    prvek.classList.toggle("stare", stare);
+    prvek.innerHTML = html;
   }
 
   #vykresliFiltry() {
-    const povodiPrvek = this.prvek.querySelector('[data-filtr="povodi"]');
+    const pocetZdroje = {};
     const pocetPovodi = {};
-    for (const s of this.stanice) pocetPovodi[s.povodi] = (pocetPovodi[s.povodi] ?? 0) + 1;
-    povodiPrvek.innerHTML = (this.info?.povodi ?? []).map((p) => `
-      <button type="button" class="cip" data-hodnota="${f.bezpecne(p.kod)}" aria-pressed="${this.povodi.has(p.kod)}"
-              title="${f.bezpecne(p.kod)} ${f.bezpecne(f.nazevPovodi(p.kod, p.nazev))}">
-        <span class="zatrzeni${this.povodi.has(p.kod) ? "" : " skryte"}">${ikona("hotovo")}</span>
-        ${f.bezpecne(kratkyNazevPovodi(p.kod))} <span class="cisla">${pocetPovodi[p.kod] ?? 0}</span>
-      </button>`).join("");
+    for (const s of this.stanice) {
+      pocetZdroje[s.zdroj] = (pocetZdroje[s.zdroj] ?? 0) + 1;
+      pocetPovodi[s.povodi] = (pocetPovodi[s.povodi] ?? 0) + 1;
+    }
+    const zdroje = ZDROJE.filter((zdroj) => pocetZdroje[zdroj]);
+    const obe = zdroje.length > 1;
+    const cip = (hodnota, vybrany, obsah, popis = null) => `
+      <button type="button" class="cip" data-hodnota="${f.bezpecne(hodnota)}" aria-pressed="${vybrany}"
+              ${popis ? `title="${f.bezpecne(popis)}"` : ""}>
+        <span class="zatrzeni${vybrany ? "" : " skryte"}">${ikona("hotovo")}</span>${obsah}
+      </button>`;
+
+    // filtr země jen tehdy, když jsou v databázi stanice z obou zemí
+    const zemePrvek = this.prvek.querySelector('[data-filtr="zeme"]');
+    zemePrvek.hidden = !obe;
+    this.prvek.querySelector('[data-popisek="zeme"]').hidden = !obe;
+    zemePrvek.innerHTML = obe ? zdroje.map((zdroj) => cip(zdroj, this.zeme.has(zdroj),
+      `<span class="tvar-znacky ${zdroj}" aria-hidden="true"></span>${f.bezpecne(f.nazevZeme(zdroj))} <span class="cisla">${pocetZdroje[zdroj]}</span>`,
+      `${f.nazevZeme(zdroj)} (${f.nazevZdroje(zdroj)})`)).join("") : "";
+
+    const povodiZdroje = {
+      chmu: this.info?.povodi ?? [],
+      imgw: (this.info?.imgw?.povodi ?? []).filter((p) => pocetPovodi[p.kod]),
+    };
+    for (const zdroj of ZDROJE) {
+      const radek = this.prvek.querySelector(`[data-filtr="povodi"][data-zdroj="${zdroj}"]`);
+      const popisek = this.prvek.querySelector(`[data-popisek="${zdroj}"]`);
+      const viditelny = Boolean(pocetZdroje[zdroj] && povodiZdroje[zdroj].length) && this.#zemeVybrana(zdroj);
+      radek.hidden = popisek.hidden = !viditelny;
+      popisek.textContent = !obe ? t("Povodí", "Basin")
+        : zdroj === "imgw" ? t("Povodí v Polsku", "Basins in Poland") : t("Povodí v Česku", "Basins in Czechia");
+      radek.innerHTML = viditelny ? povodiZdroje[zdroj].map((p) => cip(p.kod, this.povodi.has(p.kod),
+        `${f.bezpecne(f.kratkyNazevPovodi(p.kod))} <span class="cisla">${pocetPovodi[p.kod] ?? 0}</span>`,
+        `${p.kod} ${f.nazevPovodi(p.kod, p.nazev)}${p.nazev_pl ? ` (${p.nazev_pl})` : ""}`)).join("") : "";
+    }
 
     const stavPrvek = this.prvek.querySelector('[data-filtr="stav"]');
     const pocetStavu = {};
@@ -215,7 +251,7 @@ export class Seznam {
     const vybrana = s.id === this.vybrana;
     return `<li><button type="button" class="polozka${vybrana ? " vybrana" : ""}" data-id="${f.bezpecne(s.id)}"
                 aria-current="${vybrana}" style="${stylBarvy(s.stav)}">
-        ${znacka(s.stav)}
+        ${znacka(s.stav, s.zdroj)}
         <span class="polozka-text">
           <strong>${f.bezpecne(s.nazev)}</strong>
           <span>${f.bezpecne(s.tok ?? t("tok neuveden", "river not given"))} · ${f.bezpecne(stav(s.stav).nazev)}</span>

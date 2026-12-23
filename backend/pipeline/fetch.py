@@ -1,5 +1,5 @@
-# Stahování z otevřených dat ČHMÚ (https://opendata.chmi.cz/hydrology/) a z API IMGW.
-# Řeší jen HTTP, retry a atomické ukládání; logiku běhu mají run.py a imgw.py.
+# Stahování z otevřených dat ČHMÚ (https://opendata.chmi.cz/hydrology/), z API a z archivu IMGW.
+# Řeší jen HTTP, retry a atomické ukládání; logiku běhu mají run.py, imgw.py a imgw_archiv.py.
 
 import email.utils
 import gzip
@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +41,12 @@ VZOR_CHARAKTERISTIK = re.compile(r"(CHAR_MDQ|CHAR_MONQ|NY|RC)_(0-\d+-\d+-[0-9A-Z
 # parsování HTML výpisu složky (řádky typu <a href="...">...</a> 06-Feb-2026 11:08)
 VZOR_ODKAZU = re.compile(r'<a\s+href="([^"]+)"[^>]*>[^<]*</a>((?:(?!<a\s)[^\n])*)', re.IGNORECASE)
 VZOR_CASU = re.compile(r"(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})", re.ASCII)
+VZOR_CASU_ISO = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", re.ASCII)   # výpis Apache (IMGW)
 MESICE = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
           "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+# začátek souboru ZIP (i prázdného); IMGW místo chybějícího měsíce telemetrie posílá stránku 404 s kódem 200
+ZACATEK_ZIPU = (b"PK\x03\x04", b"PK\x05\x06")
 
 
 class ChybaStahovani(Exception):
@@ -70,6 +75,10 @@ def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = N
             json.loads(data)
         except (ValueError, RecursionError) as chyba:
             raise ChybaStahovani(f"{url}: server poslal obsah, který není platný JSON ({chyba})") from None
+    if cil.lower().endswith(".zip") and not data.startswith(ZACATEK_ZIPU):
+        if _je_stranka_404(data):
+            return CHYBI
+        raise ChybaStahovani(f"{url}: server poslal místo souboru ZIP jiný obsah (začátek: {data[:40]!r})")
 
     cas = posledni_zmena or cas_na_serveru
     if existuje and _stejny_obsah(cil, data):
@@ -221,32 +230,64 @@ def _smaz(cesta: str) -> None:
         pass
 
 
-# Vrátí {jméno_souboru: čas_změny_UTC} z HTML výpisu složky.
-def vypis_slozky(url: str) -> dict:
+def _je_stranka_404(data: bytes) -> bool:
+    zacatek = data[:2000].lstrip().lower()
+    return zacatek.startswith((b"<!doctype html", b"<html")) and b"404 not found" in zacatek
+
+
+# Porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí.
+def je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
+    if not os.path.exists(cesta) or cas_na_serveru is None:
+        return False
+    na_disku = datetime.fromtimestamp(int(os.path.getmtime(cesta)), timezone.utc).replace(second=0)
+    return na_disku == cas_na_serveru
+
+
+# Vrátí {jméno_souboru: čas_změny_UTC} z HTML výpisu složky. Podsložky jen se slozky=True (jméno bez lomítka).
+# Výpis ČHMÚ uvádí UTC, výpis IMGW místní čas, ten se převede z pásma pasmo (např. "Europe/Warsaw").
+def vypis_slozky(url: str, pasmo: str | None = None, slozky: bool = False) -> dict:
     kod, data, _ = _dotaz(url)
     if kod != 200:
         raise ChybaStahovani(f"{url}: výpis složky nejde stáhnout (server odpověděl {kod})")
+    if pasmo is not None:
+        try:
+            pasmo = ZoneInfo(pasmo)
+        except ZoneInfoNotFoundError:
+            raise ChybaStahovani(f"{url}: chybí údaje o časovém pásmu {pasmo}, nainstalujte balíček tzdata: "
+                                 "python -m pip install -r requirements.txt") from None
     text = data.decode("utf-8", errors="replace")
     polozky = {}
     for odkaz, zbytek_radku in VZOR_ODKAZU.findall(text):
-        if odkaz.endswith("/") or odkaz.startswith("?"):
+        if odkaz.startswith("?"):
             continue
-        jmeno = html.unescape(urllib.parse.unquote(odkaz)).rsplit("/", 1)[-1]
-        polozky[jmeno] = _cas_ve_vypisu(zbytek_radku)
+        # nadřazená složka je "../" (ČHMÚ) nebo celá cesta "/data/.../" (IMGW)
+        if odkaz.endswith("/") and (not slozky or odkaz.startswith(("/", "../")) or "://" in odkaz):
+            continue
+        jmeno = html.unescape(urllib.parse.unquote(odkaz)).rstrip("/").rsplit("/", 1)[-1]
+        if jmeno:
+            polozky[jmeno] = _cas_ve_vypisu(zbytek_radku, pasmo)
     return polozky
 
 
-def _cas_ve_vypisu(text: str) -> datetime | None:
+def _cas_ve_vypisu(text: str, pasmo: ZoneInfo | None = None) -> datetime | None:
     shoda = VZOR_CASU.search(text)
-    if shoda is None:
-        return None
-    den, mesic, rok, hodina, minuta = shoda.groups()
-    if mesic.lower() not in MESICE:
-        return None
+    if shoda is not None:
+        den, mesic, rok, hodina, minuta = shoda.groups()
+        if mesic.lower() not in MESICE:
+            return None
+        mesic = MESICE[mesic.lower()]
+    else:
+        shoda = VZOR_CASU_ISO.search(text)
+        if shoda is None:
+            return None
+        rok, mesic, den, hodina, minuta = shoda.groups()
     try:
-        return datetime(int(rok), MESICE[mesic.lower()], int(den), int(hodina), int(minuta), tzinfo=timezone.utc)
+        cas = datetime(int(rok), int(mesic), int(den), int(hodina), int(minuta))
     except ValueError:
         return None
+    if pasmo is None:
+        return cas.replace(tzinfo=timezone.utc)
+    return cas.replace(tzinfo=pasmo).astimezone(timezone.utc)
 
 
 def nejnovejsi_metadata(polozky: dict) -> dict:

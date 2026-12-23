@@ -1,5 +1,5 @@
 # Zápis naparsovaných dat a metadat ČHMÚ a IMGW do SQLite databáze.
-# Ruční import: python -m backend.pipeline.load <soubory nebo složky>
+# Ruční import: python -m backend.pipeline.load <soubory nebo složky> (i soubory z archivu IMGW, ty zapisuje imgw_archiv.py)
 
 import glob
 import logging
@@ -16,9 +16,10 @@ PRIPONY = (".json", ".json.zip", ".json.gz", ".csv")   # .json.zip a starší .j
 # seznamy stanic IMGW v data/ čte stahování, ve složce je import přeskočí (zadané jménem ne)
 NEIMPORTOVAT = ("stanice_imgw.csv", "povodi_imgw.csv", "stanice_imgw_rucne.csv")
 
-# pořadí zápisu kvůli cizím klíčům (IMGW sdílí číselník ukazatelů ČHMÚ)
+# pořadí zápisu kvůli cizím klíčům (IMGW sdílí číselník ukazatelů ČHMÚ, stanice IMGW zakládají soubory z API)
 PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data",
-                "imgw_hydro")
+                "imgw_hydro", "imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni")
+ARCHIV_IMGW = ("imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni")
 
 SQL_UKAZATEL = """
 INSERT INTO indicator (tscon_id, name, unit_id, unit, source_created)
@@ -330,6 +331,8 @@ def rozbal_cesty(argumenty: list[str]) -> list[str]:
 
 
 def _importovat(jmeno: str) -> bool:
+    if parse.druh_archivu_imgw(jmeno):
+        return True
     jmeno = jmeno.lower()
     return jmeno.endswith(PRIPONY) and jmeno not in NEIMPORTOVAT
 
@@ -349,7 +352,7 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
         return 2
     soubory = rozbal_cesty(argumenty)
     if not soubory:
-        print("V zadaných složkách není žádný soubor .json, .json.zip, .json.gz ani .csv.")
+        print("V zadaných složkách není žádný soubor .json, .json.zip, .json.gz, .csv ani soubor archivu IMGW.")
         return 1
 
     try:
@@ -379,10 +382,17 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
             print(f"UPOZORNĚNÍ: zadaná vymezení povodí: {len(vymezeni)}. Každé nahradí to předchozí, "
                   f"platit bude poslední ({vymezeni[-1]}).")
 
-        for _, _, cesta in sorted(fronta):
+        stanice_imgw = None
+        for druh, _, cesta in sorted(fronta):
             print(cesta)
             try:
-                print(f"  {zapis(spojeni, parse.precti(cesta))}")
+                if PORADI_DRUHU[druh] in ARCHIV_IMGW:
+                    # stanice až po souborech z API, které je zakládají (jsou ve frontě dřív)
+                    if stanice_imgw is None:
+                        stanice_imgw = _stanice_archivu(spojeni)
+                    print(f"  {_zapis_archivu(spojeni, cesta, stanice_imgw)}")
+                else:
+                    print(f"  {zapis(spojeni, parse.precti(cesta))}")
             except (OSError, parse.ChybaFormatu, NesouladSDatabazi) as chyba:
                 print(f"  CHYBA: {_popis_chyby(chyba)}")
                 nepodarilo += 1
@@ -400,6 +410,27 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
     for tabulka, popis in db.TABULKY.items():
         print(f"  {popis}: řádků před zápisem: {pred[tabulka]}, po zápisu: {po[tabulka]}")
     return 1 if nepodarilo else 0
+
+
+# Archiv IMGW obsahuje všechny polské stanice, zapisují se jen stanice ze seznamu, které už jsou v databázi.
+def _stanice_archivu(spojeni: sqlite3.Connection) -> set[str] | Exception:
+    from backend.pipeline import imgw, imgw_archiv   # až tady, oba moduly importují load.py
+    try:
+        stanice = imgw_archiv.stanice_pro_import(spojeni)
+    except (OSError, parse.ChybaFormatu) as chyba:
+        return parse.ChybaFormatu(f"seznam stanic {imgw.SEZNAM_STANIC} nejde přečíst, archiv IMGW nejde zapsat: "
+                                  f"{_popis_chyby(chyba)}")
+    if not stanice:
+        return NesouladSDatabazi("v databázi není žádná stanice ze seznamu stanic IMGW, zadejte i soubory "
+                                 "z API (data/raw/imgw/hydro), které stanice zakládají")
+    return stanice
+
+
+def _zapis_archivu(spojeni: sqlite3.Connection, cesta: str, stanice) -> str:
+    from backend.pipeline import imgw_archiv
+    if isinstance(stanice, Exception):
+        raise stanice
+    return imgw_archiv.zapis_soubor(spojeni, cesta, stanice)
 
 
 # Dílčí povodí polských stanic nejsou v souborech, ale v seznamu stanic (data/stanice_imgw.csv),

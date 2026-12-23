@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from backend import dotazy
 
 ZDROJ_DAT = "Český hydrometeorologický ústav (ČHMÚ), otevřená data, licence CC BY 4.0"
+ZDROJ_DAT_IMGW = ("IMGW-PIB, dane publiczne. " + " ".join(dotazy.ATRIBUCE_IMGW))
 TYP_CSV = "text/csv; charset=utf-8"
 TYP_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -21,6 +22,7 @@ TEXTY = {
         "overena": "ověřená", "provozni": "provozní, neověřená", "bodu": "bodů {}", "az": "až",
         "stanice": "Stanice", "tok": "Tok", "wigos": "Identifikátor WIGOS", "velicina": "Veličina", "krok": "Krok",
         "obdobi": "Období (UTC)", "rady": "Řady ČHMÚ", "casy": "Časy",
+        "cislo_imgw": "Číslo stanice IMGW", "rady_imgw": "Řady IMGW",
         "casy_popis": "Čas průměru je začátek období. Místní čas = Europe/Prague (SEČ/SELČ).",
         "zdroj": "Zdroj dat", "zdroj_popis": ZDROJ_DAT, "vytvoreno": "Vytvořeno (UTC)",
         "kroky": {"puvodni": "původní krok měření (obvykle 10 minut)", "hodina": "hodinové průměry",
@@ -35,6 +37,7 @@ TEXTY = {
         "overena": "verified", "provozni": "operational, not verified", "bodu": "{} points", "az": "to",
         "stanice": "Station", "tok": "River", "wigos": "WIGOS identifier", "velicina": "Quantity", "krok": "Step",
         "obdobi": "Period (UTC)", "rady": "CHMI series", "casy": "Times",
+        "cislo_imgw": "IMGW station code", "rady_imgw": "IMGW series",
         "casy_popis": "The time of a mean is the start of its period. Local time = Europe/Prague (CET/CEST).",
         "zdroj": "Data source",
         "zdroj_popis": "Czech Hydrometeorological Institute (CHMI), open data, licence CC BY 4.0",
@@ -138,16 +141,17 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
                      f"({texty['overena'] if z['overeno'] else texty['provozni']}, {texty['bodu'].format(z['bodu'])})"
                      for z in vysledek["zdroje"])
     velicina = texty.get("veliciny", {}).get(vysledek["velicina"], vysledek["nazev"])
+    imgw = stanice.get("zdroj") == "imgw"
     for radek in (
         (texty["stanice"], f"{stanice['nazev']} ({stanice['dbc']})"),
         (texty["tok"], stanice["tok"] or ""),
-        (texty["wigos"], stanice["id"]),
+        (texty["cislo_imgw"], stanice["dbc"]) if imgw else (texty["wigos"], stanice["id"]),
         (texty["velicina"], f"{velicina} [{jednotka}]"),
         (texty["krok"], texty["kroky"].get(vysledek["krok"], vysledek["krok"])),
         (texty["obdobi"], f"{vysledek['od'] or ''} {texty['az']} {vysledek['do'] or ''}"),
-        (texty["rady"], rady),
+        (texty["rady_imgw" if imgw else "rady"], rady),
         (texty["casy"], texty["casy_popis"]),
-        (texty["zdroj"], texty["zdroj_popis"]),
+        (texty["zdroj"], ZDROJ_DAT_IMGW if imgw else texty["zdroj_popis"]),
         (texty["vytvoreno"], dotazy.na_text(datetime.now(timezone.utc))),
     ):
         popis.append(list(radek))

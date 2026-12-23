@@ -20,9 +20,55 @@ const POVODI_EN = {
   "2-02": "Opava, and the Odra from the Opava to the Ostravice",
   "2-03": "Ostravice, the Odra from the Ostravice to the Olše, and the Olše",
   "2-04": "Lužická Nisa and basins of Polish Odra tributaries in Czechia",
+  // dílčí povodí polských stanic (data/povodi_imgw.csv)
+  "PL-01": "Upper Odra down to the Nysa Kłodzka",
+  "PL-02": "Nysa Kłodzka",
+  "PL-03": "Odra from the Nysa Kłodzka to the Barycz",
+  "PL-04": "Barycz",
+  "PL-05": "Odra from the Barycz to the Bóbr",
+  "PL-06": "Bóbr",
+  "PL-07": "Lusatian Neisse (Nysa Łużycka)",
+  "PL-08": "Odra from the Bóbr to the Warta",
+  "PL-09": "Upper Warta down to the Prosna",
+  "PL-10": "Prosna",
+  "PL-11": "Warta from the Prosna to the Obra",
+  "PL-12": "Obra",
+  "PL-13": "Noteć",
+  "PL-14": "Lower Warta from the Obra to its mouth",
+  "PL-15": "Lower Odra from the Warta to the Szczecin Lagoon",
+  "PL-16": "Odra mouth to the Baltic Sea",
 };
 export function nazevPovodi(kod, cesky) {
   return anglicky() ? POVODI_EN[kod] ?? cesky ?? kod : cesky ?? kod;
+}
+
+// krátké názvy povodí pro čipy filtru a popisky v grafech
+const KRATKE_POVODI = {
+  "2-01": ["Odra", "Odra"], "2-02": ["Opava", "Opava"], "2-03": ["Ostravice a Olše", "Ostravice and Olše"],
+  "2-04": ["Lužická Nisa", "Lužická Nisa"],
+  "PL-01": ["Horní Odra", "Upper Odra"], "PL-02": ["Kladská Nisa", "Nysa Kłodzka"],
+  "PL-03": ["Odra po Barycz", "Odra to the Barycz"], "PL-04": ["Barycz", "Barycz"],
+  "PL-05": ["Odra po Bobr", "Odra to the Bóbr"], "PL-06": ["Bobr", "Bóbr"],
+  "PL-07": ["Lužická Nisa", "Lusatian Neisse"], "PL-08": ["Odra po Vartu", "Odra to the Warta"],
+  "PL-09": ["Horní Varta", "Upper Warta"], "PL-10": ["Prosna", "Prosna"],
+  "PL-11": ["Střední Varta", "Middle Warta"], "PL-12": ["Obra", "Obra"], "PL-13": ["Noteć", "Noteć"],
+  "PL-14": ["Dolní Varta", "Lower Warta"], "PL-15": ["Dolní Odra", "Lower Odra"],
+  "PL-16": ["Ústí Odry", "Odra mouth"],
+};
+export function kratkyNazevPovodi(kod) {
+  const nazvy = KRATKE_POVODI[kod];
+  return nazvy ? t(...nazvy) : kod ?? "";
+}
+
+// polská dílčí povodí mají kód PL-01 až PL-16, česká 2-01 až 2-04
+export const jePolskePovodi = (kod) => /^PL-/.test(kod ?? "");
+
+export function nazevZdroje(zdroj) {
+  return zdroj === "imgw" ? "IMGW-PIB" : t("ČHMÚ", "CHMI");
+}
+
+export function nazevZeme(zdroj) {
+  return zdroj === "imgw" ? t("Polsko", "Poland") : t("Česko", "Czechia");
 }
 
 const UKAZATELE_EN = {
@@ -57,6 +103,11 @@ export function cislo(hodnota, velicina = null) {
   return zapisovac(Intl.NumberFormat, CISLA[velicina] ?? CISLA.obecny).format(hodnota);
 }
 
+// podíl 0–1 jako celá procenta podle jazyka (česky „70 %“ s nezlomitelnou mezerou, anglicky „70%“)
+export function procenta(podil) {
+  return zapisovac(Intl.NumberFormat, { style: "percent", maximumFractionDigits: 0 }).format(podil);
+}
+
 export function znamenko(hodnota, velicina) {
   if (hodnota === null || hodnota === undefined) return "–";
   return `${hodnota > 0 ? "+" : hodnota < 0 ? "−" : "±"}${cislo(Math.abs(hodnota), velicina)}`;
@@ -82,6 +133,18 @@ export function datum(text) {
   // u čistého YYYY-MM-DD přidáme poledne, ať se při posunu z UTC neposune den
   const cas = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T12:00:00`) : naDatum(text);
   return zapisovac(Intl.DateTimeFormat, datumVolby()).format(cas);
+}
+
+// Výskyt extrému IMGW: "YYYY-MM-DD HH:MM" nebo "YYYY-MM-DD" ukážeme jako datum, "YYYY-MM" jako měsíc,
+// bez data aspoň hydrologický rok.
+export function datumVyskytu(vyskyt) {
+  if (!vyskyt) return "";
+  if (vyskyt.datum && /^\d{4}-\d{2}-\d{2}/.test(vyskyt.datum)) return datum(vyskyt.datum.slice(0, 10));
+  if (vyskyt.datum && /^\d{4}-\d{2}$/.test(vyskyt.datum)) {
+    const [rok, mesic] = vyskyt.datum.split("-").map(Number);
+    return zapisovac(Intl.DateTimeFormat, { month: "long", year: "numeric" }).format(new Date(rok, mesic - 1, 15));
+  }
+  return vyskyt.rok ? t(`hydrologický rok ${vyskyt.rok}`, `hydrological year ${vyskyt.rok}`) : "";
 }
 
 export function hodinyAMinuty(text) {

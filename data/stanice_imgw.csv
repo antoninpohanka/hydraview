@@ -194,7 +194,7 @@
 150190450,PL-09,Nowa kuźnica,Boży Stok,
 151190030,PL-09,Łask,Grabia,
 151180180,PL-09,Grabno,Grabia,
-152170140,PL-09,Powidz,Jez. Powidzkie,"bez souřadnic, okolí jezera leží v HydroBASINS celé v povodí Warty nad Prosnou (ověřit)"
+152170140,PL-09,Powidz,Jez. Powidzkie,"bez souřadnic, odtok z jezera ústí do Warty u Policka východně od Pyzdr, tedy nad ústím Prosny (ověřeno 21. 12. 2026)"
 150190430,PL-09,Kamienica polska,Kamieniczka,
 152180160,PL-09,Konin-Morzysław,Kanał Ślesiński,
 152180110,PL-09,Kościelec,Kiełbaska,
@@ -272,12 +272,12 @@
 153160200,PL-13,Gwda wielka,Gwda,
 153160210,PL-13,Ptusza,Gwda,
 153160180,PL-13,Piła,Gwda,
-153160060,PL-13,Nakielno,Jez. Bytyń Wielki,"bez souřadnic, jezero na Wałeckém pojezeří, které odvodňují přítoky Gwdy a Drawy do Noteće (ověřit)"
+153160060,PL-13,Nakielno,Jez. Bytyń Wielki,"bez souřadnic, jezero na Wałeckém pojezeří, které odvodňují přítoky Gwdy a Drawy do Noteće (ověřeno 21. 12. 2026)"
 153160040,PL-13,Czaplinek,jez. Drawsko,
 152180080,PL-13,Kruszwica,Jez. Gopło,
-153160050,PL-13,Sikory,Jez. Komorze,"bez souřadnic, jezero v povodí Piławy, která přes Gwdu teče do Noteće (ověřit)"
+153160050,PL-13,Sikory,Jez. Komorze,"bez souřadnic, jezero v povodí Piławy, která přes Gwdu teče do Noteće (ověřeno 21. 12. 2026)"
 153150140,PL-13,Lubieszewo,Jez. Lubie,"bez souřadnic, jezero na Drawě"
-153170020,PL-13,Buntowo,Jez. Sławianowskie,"bez souřadnic, jezero u Złotowa odtéká do Gwdy nebo Łobżonky, obě tečou do Noteće (ověřit)"
+153170020,PL-13,Buntowo,Jez. Sławianowskie,"bez souřadnic, jezero u Złotowa odtéká do Gwdy nebo Łobżonky, obě tečou do Noteće (ověřeno 21. 12. 2026)"
 152150150,PL-13,Ługi,Jez. Żabie,
 152150230,PL-13,Chełst,Miała,
 152150180,PL-13,Mierzęcin,Mierzęcka Struga,
@@ -312,7 +312,7 @@
 153150020,PL-15,Morzyca,Mała Ina,
 152140120,PL-15,Myślibórz,Myśla,
 152140100,PL-15,Dolsk,Myśla,
-152140060,PL-15,Kostrzyn n. Odrą,Odra,
+152140060,PL-15,Kostrzyn n. Odrą,Odra,"leží na Odře kousek pod ústím Warty (ověřeno 21. 12. 2026)"
 152140020,PL-15,Gozdowice,Odra,
 152140010,PL-15,Bielinek,Odra,
 153140020,PL-15,Widuchowa,Odra,
@@ -323,5 +323,6 @@
 153140190,PL-15,Regalica Szczecin,Regalica,
 153140060,PL-16,Wolin,Dziwna,"Dziwna, průliv ze Štětínského zálivu do Baltu"
 153140070,PL-16,Dziwnów,Dziwna,ústí Dziwny do Baltu
+153140080,PL-16,Widzieńsko,Gowienica,"Gowienica ústí přímo do Štětínského zálivu, který patří k ústí Odry stejně jako Trzebież"
 153140040,PL-16,Trzebież,Zalew Szczeciński,"Štětínský záliv, HydroBASINS ho do povodí Odry nepočítá"
 153140010,PL-16,Świnoujście,Zatoka Pomorska (ujście Świny),ústí Sviny do Baltu

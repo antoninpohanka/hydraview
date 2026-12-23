@@ -412,6 +412,7 @@ class TestSeznamStanic(unittest.TestCase):
         self.assertEqual(set(stanice.values()) - kody, set(), "stanice s neznámým dílčím povodím")
         self.assertEqual((stanice[CHALUPKI], stanice[SIENIAWKA]), ("PL-01", "PL-07"))
         self.assertEqual(stanice["153140010"], "PL-16")   # Świnoujście, ústí do Baltu
+        self.assertEqual(stanice["153140080"], "PL-16")   # Widzieńsko, Gowienica ústí do Štětínského zálivu
         self.assertNotIn("152190050", stanice)            # Kwiatkówek na Bzuře (Visla)
 
     def test_komentare_a_opakovani(self):

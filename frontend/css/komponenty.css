@@ -349,6 +349,11 @@ body {
   border: 2px solid var(--stav-bez-dat);
 }
 
+/* polské stanice a stavy IMGW mají i v tečce tvar čtverce jako značka na mapě */
+.stav-tecka:is(.imgw, .pl_vystrazny, .pl_poplachovy) {
+  border-radius: 26%;
+}
+
 .stav-cip {
   display: inline-flex;
   align-items: center;
@@ -602,6 +607,12 @@ dialog.dialog[open] {
 .dialog-obsah ul {
   margin: 0;
   padding-left: 20px;
+}
+
+/* povinné uvedení zdroje HydroSHEDS (anglicky podle licence) */
+.dialog-obsah .atribuce-hydrosheds {
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-sm);
 }
 
 .dialog-akce {

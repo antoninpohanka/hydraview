@@ -22,23 +22,27 @@ from fastapi.staticfiles import StaticFiles
 
 from backend import analyza, db, dotazy, export
 
-VERZE = "1.2"
+VERZE = "1.3"
 MAX_RADKU_EXPORTU = 1_000_000        # limit listu v Excelu je 1 048 576
 
 POPIS_API = """
-Data o vodních stavech, průtocích a teplotě vody na stanicích české části povodí Odry.
+Data o vodních stavech, průtocích a teplotě vody na stanicích povodí Odry v Česku (ČHMÚ) a v Polsku (IMGW-PIB).
 
 * Všechny časy jsou v **UTC** (`2026-10-18T15:10:00Z`). Na místní čas je převádí až prohlížeč.
-* Stanici jde zadat identifikátorem WIGOS (`0-203-1-294000`) i číslem ČHMÚ (`294000`).
+* Českou stanici jde zadat identifikátorem WIGOS (`0-203-1-294000`) i číslem ČHMÚ (`294000`), polskou
+  číslem IMGW (`149180020`) nebo identifikátorem `IMGW-149180020`.
 * Chybný parametr vrací chybu 422, neznámá stanice 404, nedostupná databáze 503.
 
-Zdroj dat: Český hydrometeorologický ústav (ČHMÚ), licence CC BY 4.0.
+Zdroje dat: Český hydrometeorologický ústav (ČHMÚ), licence CC BY 4.0. Źródłem pochodzenia danych jest
+Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy. Dane Instytutu Meteorologii
+i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.
 """
 
 Velicina = Literal["H", "Q", "T"]
 VelicinaPredpovedi = Literal["H", "Q"]
 Krok = Literal["auto", "puvodni", "hodina", "den", "mesic"]
-Povodi = Literal["2-01", "2-02", "2-03", "2-04"]
+Zdroj = Literal["chmu", "imgw"]
+VZOR_POVODI = r"^(2-0[1-4]|PL-(0[1-9]|1[0-6]))$"
 
 router = APIRouter(prefix="/api")
 
@@ -54,7 +58,7 @@ def spojeni_s_databazi(request: Request):
 Spojeni = Annotated[sqlite3.Connection, Depends(spojeni_s_databazi)]
 
 OznaceniStanice = Annotated[str, Path(
-    description="identifikátor WIGOS (0-203-1-294000) nebo číslo stanice ČHMÚ (294000)")]
+    description="identifikátor WIGOS (0-203-1-294000), číslo stanice ČHMÚ (294000) nebo IMGW (149180020)")]
 ParametrOd = Annotated[str | None, Query(
     description="začátek včetně: 2026-10-11, 2026-10-11T12:00 nebo 2026-10-11T12:00:00Z "
                 "(bez posunu = UTC; posun +02:00 v adrese jako %2B02:00). Chybí-li, výchozí "
@@ -99,9 +103,13 @@ def ukazatele(spojeni: Spojeni):
 @router.get("/stanice", tags=["stanice"],
             summary="Stanice zájmového území s aktuálním stavem (GeoJSON pro mapu)")
 def stanice(spojeni: Spojeni,
-            povodi: Annotated[Povodi | None, Query(description="jen jedno povodí II. řádu")] = None):
+            povodi: Annotated[str | None, Query(
+                pattern=VZOR_POVODI, description="jen jedno povodí: české II. řádu (2-01 až 2-04) nebo polské "
+                                                 "dílčí povodí Odry (PL-01 až PL-16)")] = None,
+            zdroj: Annotated[Zdroj | None, Query(
+                description="jen stanice ČHMÚ (chmu) nebo IMGW (imgw); bez něj obě")] = None):
     prvky = []
-    for s in dotazy.seznam_stanic(spojeni, povodi):
+    for s in dotazy.seznam_stanic(spojeni, povodi, zdroj):
         vlastnosti = {k: v for k, v in s.items() if k not in ("lat", "lon", "aktualni")}
         vlastnosti.update(s["aktualni"])
         # GeoJSON bere souřadnice v pořadí [lon, lat]
@@ -119,10 +127,12 @@ def predpovedi_uzemi(spojeni: Spojeni):
 
 
 @router.get("/analyza/povodi", tags=["analýza"],
-            summary="Průtok za posledních N dní proti dlouhodobému průměru ČHMÚ, všechny stanice území")
+            summary="Průtok za posledních N dní proti dlouhodobému měsíčnímu průměru, všechny stanice území")
 def analyza_povodi(spojeni: Spojeni, dni: Annotated[int, Query(
-        ge=7, le=365, description="kolik dní do posledního měření v území")] = analyza.DNI_POVODI):
-    return analyza.povodi_proti_normalu(spojeni, dni)
+        ge=7, le=365, description="kolik dní do posledního měření v území")] = analyza.DNI_POVODI,
+        zdroj: Annotated[Zdroj, Query(description="české stanice s normály ČHMÚ (chmu), nebo polské s normály "
+                                                  "z měsíčních průměrů IMGW za 1991–2020 (imgw)")] = "chmu"):
+    return analyza.povodi_proti_normalu(spojeni, dni, zdroj)
 
 
 @router.get("/stanice/{stanice_id}", tags=["stanice"],
@@ -194,6 +204,15 @@ def analyza_stanice(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: Ann
         description="H, Q nebo T; bez ní průtok, když ho stanice má, jinak vodní stav")] = None):
     s = _stanice_nebo_404(spojeni, stanice_id)
     return analyza.analyza_stanice(spojeni, s, velicina)
+
+
+@router.get("/stanice/{stanice_id}/ledove-jevy", tags=["data"],
+            summary="Ledové jevy a zarůstání koryta polské stanice: souhrn po zimách a dny jednoho roku (IMGW)")
+def ledove_jevy(stanice_id: OznaceniStanice, spojeni: Spojeni, rok: Annotated[int | None, Query(
+        ge=1900, le=2200, description="hydrologický rok (2025 = 1. 11. 2024 až 31. 10. 2025); bez něj poslední "
+                                      "zima s ledem")] = None):
+    s = _stanice_nebo_404(spojeni, stanice_id)
+    return dotazy.ledove_jevy(spojeni, s["id"], rok)
 
 
 @router.get("/stanice/{stanice_id}/export", tags=["data"],

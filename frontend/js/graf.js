@@ -1,4 +1,4 @@
-// Grafy nad Chart.js 4: časové řady s předpovědí a limity, měrná křivka, přesnost a grafy pro Analýzu.
+// Grafy nad Chart.js 4: časové řady s předpovědí a limity, měrná křivka, přesnost, ledové jevy a grafy pro Analýzu.
 
 import { formatCasu, nastavCasovouOsu } from "./casova-osa.js";
 import * as f from "./format.js";
@@ -372,6 +372,27 @@ const FORMAT_BUBLINY = { puvodni: "denACas", hodina: "denACas", den: "den", mesi
 
 const ms = (text) => new Date(text).getTime();
 
+// Bod bez souseda blíž než mezera by čára nespojila a bez bodu by zmizel (řidší měření, výpadky),
+// takový bod proto kreslíme malou tečkou.
+export function polomeryOsamelych(body, mezera, polomer = 2.5) {
+  if (body.length === 1) return 3;
+  return body.map((b, i) => {
+    const pred = i > 0 ? b.x - body[i - 1].x : Infinity;
+    const po = i < body.length - 1 ? body[i + 1].x - b.x : Infinity;
+    return pred > mezera && po > mezera ? polomer : 0;
+  });
+}
+
+// Řady s řidším nebo nepravidelným měřením (polské stanice mezi stahováními z API IMGW mívají i hodinové mezery)
+// spojujeme čarou až do 2,5násobku typického kroku řady, nejvýš ale 6 hodin.
+export function mezeraRady(body, krok) {
+  const zaklad = MEZERA[krok] ?? MEZERA.puvodni;
+  if (krok !== "puvodni" || body.length < 3) return zaklad;
+  const kroky = body.slice(1).map((b, i) => b.x - body[i].x).sort((a, b) => a - b);
+  const median = kroky[Math.floor(kroky.length / 2)];
+  return Math.min(Math.max(zaklad, 2.5 * median), 6 * 36e5);
+}
+
 // přidá drobný okraj na ose Y (průtok Q nesmí pod nulu, vodní stav H může)
 export function okrajOsy(osa, velicina) {
   if (!Number.isFinite(osa.min) || !Number.isFinite(osa.max)) return;
@@ -419,14 +440,16 @@ export class GrafRady {
     const datasety = [];
 
     const mereni = rada.body.map((b) => ({ x: ms(b.cas), y: b.hodnota, overeno: b.overeno, min: b.min, max: b.max }));
+    const mezera = mezeraRady(mereni, rada.krok);
     datasety.push({
       id: "mereni", label: velicina ? f.nazevVeliciny(velicina) : t("Měření", "Measurement"), data: mereni,
       borderColor: barva("--md-sys-color-primary"), backgroundColor: barva("--md-sys-color-primary"),
-      borderWidth: 2, pointRadius: mereni.length === 1 ? 3 : 0, pointHoverRadius: 4,
-      spanGaps: MEZERA[rada.krok], order: 1,
+      borderWidth: 2, pointRadius: polomeryOsamelych(mereni, mezera), pointHoverRadius: 4,
+      spanGaps: mezera, order: 1,
     });
 
-    if (volby.normal && normal?.length && velicina === "Q") {
+    // dlouhodobé měsíční průměry: u českých stanic průtok (ČHMÚ), u polských průtok i vodní stav (IMGW)
+    if (volby.normal && normal?.length && ["H", "Q"].includes(velicina)) {
       datasety.push(...this.#normal(normal, rada));
     }
     if (volby.starsi && behy?.length) {
@@ -554,12 +577,15 @@ export function caryLimitu(limity, velicina) {
   pridej(limity.spa2, t("2. SPA", "Level 2"), "--stav-spa2", false, "--md-sys-color-on-surface");
   pridej(limity.spa3, t("3. SPA", "Level 3"), "--stav-spa3");
   pridej(limity.q50, "Q50", "--stav-extremni", true);
+  // polské stanice: výstražný (stan ostrzegawczy) a poplachový stav (stan alarmowy) podle IMGW
+  pridej(limity.vystrazny, t("výstražný", "warning"), "--stav-pl-vystrazny", false, "--md-sys-color-on-surface");
+  pridej(limity.poplachovy, t("poplachový", "alarm"), "--stav-pl-poplachovy");
   return cary;
 }
 
 // Menší grafy v detailu (měrná křivka, přesnost, měsíční průměry)
 
-class JednoduchyGraf {
+export class JednoduchyGraf {
   constructor(canvas, sestav) {
     this.canvas = canvas;
     this.sestav = sestav;
@@ -665,21 +691,42 @@ export const MESICE_EN = ["January", "February", "March", "April", "May", "June"
                           "October", "November", "December"];
 const nazevMesice = (mesic) => t(MESICE, MESICE_EN)[mesic - 1];
 
-// maximum nedáváme jako sloupec (zmáčklo by průměry k nule), je jen v tooltipu
-export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
+// Popisky měsíčních charakteristik: ČHMÚ uvádí nejnižší a nejvyšší denní průtok měsíce, IMGW nejnižší a nejvyšší
+// hodnotu z měsíčních minim a maxim (u průtoku i okamžité kulminace).
+function popiskyMesicnich(velicina, zdroj) {
+  if (velicina === "H") {
+    return [t("Průměrný vodní stav", "Mean water level"), t("Nejnižší vodní stav v měsíci", "Lowest water level in the month"),
+            t("Nejvyšší vodní stav v měsíci", "Highest water level in the month")];
+  }
+  if (zdroj === "imgw") {
+    return [t("Průměrný průtok", "Mean discharge"), t("Nejnižší průtok v měsíci", "Lowest discharge in the month"),
+            t("Nejvyšší průtok v měsíci", "Highest discharge in the month")];
+  }
+  return [t("Průměrný denní průtok", "Mean daily discharge"), t("Nejnižší denní průtok", "Lowest daily discharge"),
+          t("Nejvyšší denní průtok", "Highest daily discharge")];
+}
+
+// maximum nedáváme jako sloupec (zmáčklo by průměry k nule), je jen v tooltipu;
+// vodní stav nemá přirozenou nulu (nula vodočtu je dohodnutá), proto ho kreslíme čarou, ne sloupci
+export function grafMesicnich(canvas, mesicni, zvyraznenyMesic, { velicina = "Q", zdroj = "chmu" } = {}) {
   return new JednoduchyGraf(canvas, () => {
     const nazvy = mesicni.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
     const zvyrazneni = mesicni.map((m) => (m.mesic === zvyraznenyMesic ? barva("--md-sys-color-primary")
                                                                         : barva("--md-sys-color-primary", 0.45)));
+    const [prumerny, nejnizsi, nejvyssi] = popiskyMesicnich(velicina, zdroj);
+    const jednotka = velicina === "H" ? "cm" : "m³/s";
+    const stav = velicina === "H";
     return {
       type: "bar",
       data: {
         labels: nazvy,
         datasets: [
-          { label: t("Průměrný denní průtok", "Mean daily discharge"), data: mesicni.map((m) => m.prumer),
-            backgroundColor: zvyrazneni,
-            borderRadius: 6, order: 2 },
-          { type: "line", label: t("Nejnižší denní průtok", "Lowest daily discharge"), data: mesicni.map((m) => m.min),
+          stav
+            ? { type: "line", label: prumerny, data: mesicni.map((m) => m.prumer), borderColor: barva("--md-sys-color-primary"),
+                backgroundColor: zvyrazneni, borderWidth: 2, pointRadius: mesicni.map((m) => (m.mesic === zvyraznenyMesic ? 6 : 4)),
+                pointHoverRadius: 6, order: 2 }
+            : { label: prumerny, data: mesicni.map((m) => m.prumer), backgroundColor: zvyrazneni, borderRadius: 6, order: 2 },
+          { type: "line", label: nejnizsi, data: mesicni.map((m) => m.min),
             showLine: false,
             pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"), order: 1 },
         ],
@@ -688,12 +735,13 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic) {
         interaction: { mode: "index", intersect: false },
         scales: {
           x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
-          y: { beginAtZero: true, title: { display: true, text: "m³/s" }, ticks: { callback: (h) => f.cislo(h, "Q") } },
+          y: { beginAtZero: !stav, title: { display: true, text: jednotka },
+               ticks: { callback: (h) => f.cislo(h, velicina) } },
         },
         plugins: { tooltip: { callbacks: {
           title: (p) => (p.length ? nazevMesice(mesicni[p[0].dataIndex].mesic) : ""),
-          label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, "Q")} m³/s`,
-          afterBody: (p) => `${t("Nejvyšší denní průtok", "Highest daily discharge")}: ${f.cislo(mesicni[p[0].dataIndex].max, "Q")} m³/s`,
+          label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, velicina)} ${jednotka}`,
+          afterBody: (p) => `${nejvyssi}: ${f.cislo(mesicni[p[0].dataIndex].max, velicina)} ${jednotka}`,
         } } },
       },
     };
@@ -818,11 +866,21 @@ export function grafRoku(canvas, roky, { velicina, jednotka, klic }) {
   });
 }
 
-export function grafDnu(canvas, roky) {
+// Řady grafu dní ve stavech: u českých stanic stupně SPA, u polských výstražný a poplachový stav IMGW.
+export function radyDnu(druh = "chmu") {
+  if (druh === "imgw") {
+    return [["sucho", t("sucho", "drought"), "--stav-sucho"],
+            ["pl_vystrazny", t("výstražný stav", "warning level"), "--stav-pl-vystrazny"],
+            ["pl_poplachovy", t("poplachový stav", "alarm level"), "--stav-pl-poplachovy"]];
+  }
+  return [["sucho", t("sucho", "drought"), "--stav-sucho"], ["spa1", t("1. SPA", "Level 1"), "--stav-spa1"],
+          ["spa2", t("2. SPA", "Level 2"), "--stav-spa2"], ["spa3", t("3. SPA", "Level 3"), "--stav-spa3"],
+          ["extremni", t("extrémní povodeň", "extreme flood"), "--stav-extremni"]];
+}
+
+export function grafDnu(canvas, roky, druh = "chmu") {
   return new JednoduchyGraf(canvas, () => {
-    const rady = [["sucho", t("sucho", "drought"), "--stav-sucho"], ["spa1", t("1. SPA", "Level 1"), "--stav-spa1"],
-                  ["spa2", t("2. SPA", "Level 2"), "--stav-spa2"], ["spa3", t("3. SPA", "Level 3"), "--stav-spa3"],
-                  ["extremni", t("extrémní povodeň", "extreme flood"), "--stav-extremni"]];
+    const rady = radyDnu(druh);
     return {
       type: "bar",
       data: {

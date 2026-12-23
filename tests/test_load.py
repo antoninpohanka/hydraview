@@ -601,7 +601,7 @@ class TestStavbaDatabaze(unittest.TestCase):
         self.addCleanup(spojeni.close)
         self.assertEqual(db.pocty(spojeni), {"indicator": 0, "station": 0, "station_limit": 0, "station_imgw": 0,
                                              "observation": 0, "forecast": 0, "characteristic": 0,
-                                             "rating_curve": 0})
+                                             "rating_curve": 0, "phenomenon_imgw": 0, "period_imgw": 0})
 
     def test_databaze_vznikne_i_se_slozkou(self):
         db.pripoj(self.databaze).close()
@@ -787,6 +787,21 @@ class TestStavbaDatabaze(unittest.TestCase):
         self.assertEqual(spojeni.execute("SELECT station_id, basin FROM station_imgw").fetchall(),
                          [("IMGW-149180020", None)])
 
+    def test_databaze_z_verze_5_dostane_tabulky_archivu_imgw(self):
+        db.pripoj(self.databaze).close()
+        stara = sqlite3.connect(self.databaze)
+        stara.executescript("DROP TABLE phenomenon_imgw; DROP TABLE period_imgw; PRAGMA user_version = 5;")
+        stara.close()
+        spojeni = db.pripoj(self.databaze)
+        self.addCleanup(spojeni.close)
+        self.assertEqual(spojeni.execute("PRAGMA user_version").fetchone()[0], db.VERZE_STAVBY)
+        self.assertEqual(db.pocty(spojeni)["phenomenon_imgw"], 0)
+        nova = db.pripoj(":memory:")
+        self.addCleanup(nova.close)
+        for tabulka in ("phenomenon_imgw", "period_imgw"):
+            self.assertEqual(spojeni.execute(f"PRAGMA table_info({tabulka})").fetchall(),
+                             nova.execute(f"PRAGMA table_info({tabulka})").fetchall())
+
     def test_soubor_ktery_neni_databaze(self):
         os.makedirs(os.path.dirname(self.databaze))
         with open(self.databaze, "w", encoding="utf-8") as soubor:
@@ -939,7 +954,7 @@ class TestPrikazovaRadka(unittest.TestCase):
         os.makedirs(os.path.join(self.slozka, "prazdna"))
         kod, text = self.spust([os.path.join(self.slozka, "prazdna")])
         self.assertEqual(kod, 1)
-        self.assertIn("není žádný soubor .json, .json.zip, .json.gz ani .csv", text)
+        self.assertIn("není žádný soubor .json, .json.zip, .json.gz, .csv ani soubor archivu IMGW", text)
 
     # seznamy stanic IMGW leží v data/ vedle českého vymezení, import celé složky je nesmí brát jako vymezení
     def test_seznamy_imgw_ve_slozce_preskoci(self):

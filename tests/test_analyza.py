@@ -269,6 +269,38 @@ class TestExtremu(SDatabazi):
         self.assertIsNone(analyza.analyza_stanice(self.spojeni, self.x, "T", dnes=DNES)["dny"])
 
 
+class TestPolskychUdaju(unittest.TestCase):
+
+    RADA_H = [(date(2020, 1, 1), 299.0, True), (date(2020, 1, 2), 300.0, True), (date(2020, 1, 3), 420.0, True),
+              (date(2021, 1, 1), 150.0, True)]
+
+    def test_dny_ve_stavech_podle_vodniho_stavu(self):
+        d = analyza._dny_ve_stavech_imgw(self.RADA_H, "H", {"vystrazny": 300.0, "poplachovy": 420.0, "katalog": "k"})
+        self.assertEqual((d["druh"], d["spa_podle"], d["katalog"], d["obdobi_sucha"]), ("imgw", "H", "k", None))
+        self.assertEqual(d["roky"], [{"rok": 2020, "dni": 3, "sucho": 0, "pl_vystrazny": 1, "pl_poplachovy": 1},
+                                     {"rok": 2021, "dni": 1, "sucho": 0, "pl_vystrazny": 0, "pl_poplachovy": 0}])
+
+    def test_sucho_ostre_pod_snq(self):
+        rada = [(date(2020, 8, 1), 9.99, True), (date(2020, 8, 2), 10.0, True)]
+        d = analyza._dny_ve_stavech_imgw(rada, "Q", {"sucho": 10.0, "obdobi": "1991–2020"})
+        self.assertEqual((d["roky"][0]["sucho"], d["obdobi_sucha"]), (1, "1991–2020"))
+
+    def test_bez_limitu_dane_veliciny(self):
+        self.assertIsNone(analyza._dny_ve_stavech_imgw(self.RADA_H, "H", {"vystrazny": None, "poplachovy": None}))
+        self.assertIsNone(analyza._dny_ve_stavech_imgw(self.RADA_H, "Q", {"vystrazny": 300.0}))
+
+    def test_srovnani_s_imgw_za_normalove_obdobi(self):
+        # hydrologický rok 1991 začíná 1. 11. 1990, 31. 10. 2020 je poslední den
+        rada = [(date(1990, 10, 31), 1000.0, True), (date(1990, 11, 1), 10.0, True), (date(2020, 10, 31), 20.0, True),
+                (date(2020, 11, 1), 1000.0, True)]
+        s = analyza._srovnani_s_imgw(rada, {"SS": 16.0})
+        self.assertEqual((s["imgw"], s["od"], s["do"], s["z_dat"], s["obdobi"]), (16.0, 1991, 2020, 15.0, "1991–2020"))
+        self.assertEqual(s["pokryti"], round(2 / 10958, 4))
+        self.assertIsNone(analyza._srovnani_s_imgw(rada, {"SS": None}))
+        self.assertIsNone(analyza._srovnani_s_imgw(rada, None))
+        self.assertIsNone(analyza._srovnani_s_imgw([], {"SS": 16.0})["z_dat"])
+
+
 class TestPovodi(SDatabazi):
 
     def test_procento_dlouhodobeho_prumeru(self):

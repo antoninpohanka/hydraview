@@ -61,5 +61,6 @@ export const api = {
   exportUrl: (id, parametry) => adresa(`${stanice(id)}/export`, parametry).toString(),
   predpovediUzemi: (signal) => nacti("predpovedi", {}, signal),
   analyza: (id, velicina, signal) => nacti(`${stanice(id)}/analyza`, { velicina }, signal),
-  povodi: (dni, signal) => nacti("analyza/povodi", { dni }, signal),
+  povodi: (dni, zdroj, signal) => nacti("analyza/povodi", { dni, zdroj }, signal),
+  ledoveJevy: (id, rok, signal) => nacti(`${stanice(id)}/ledove-jevy`, { rok }, signal),
 };

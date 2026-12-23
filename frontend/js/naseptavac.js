@@ -80,7 +80,7 @@ export class Naseptavac {
     this.seznam.innerHTML = this.nalezene.length ? this.nalezene.map((s, i) => `
       <li id="navrh-${i}" role="option" data-id="${f.bezpecne(s.id)}" aria-selected="${i === this.aktivni}"
           style="${stylBarvy(s.stav)}">
-        ${znacka(s.stav)}
+        ${znacka(s.stav, s.zdroj)}
         <span class="text"><strong>${f.bezpecne(s.nazev)}</strong>
           <span>${f.bezpecne(s.tok ?? t("tok neuveden", "river not given"))} · ${f.bezpecne(stav(s.stav).nazev)}</span></span>
       </li>`).join("")

@@ -10,6 +10,9 @@ data/*
 !data/povodi_imgw.csv
 !data/stanice_imgw_rucne.csv
 data-zkouska/
+# Rozvodnice polských povodí odvozené z HydroBASINS. Licence HydroSHEDS nedovoluje
+# šířit polygony samostatně, proto se generují lokálně (vymez_povodi_imgw.py --jen-obrysy).
+frontend/data/povodi_imgw.geojson
 
 # --- Python ---
 __pycache__/

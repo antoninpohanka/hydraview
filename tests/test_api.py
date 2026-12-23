@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import mimetypes
 import os
 import re
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from backend import api, db, dotazy, export
 from backend.pipeline import load, parse
-from tests.test_imgw import obal_imgw, zaznam_imgw
+from tests.test_imgw import SIENIAWKA, STAZENO, obal_imgw, zaznam_imgw
 from tests.test_parse import vzorek_krivka, vzorek_mdq, vzorek_monq, vzorek_ny
 
 A = "0-203-1-294000"  # Bohumín: SPA podle H, předpověď, historická data
@@ -30,6 +31,10 @@ G = "0-203-1-888888"  # umělá: poslední měření přesně 6 h před nejnově
 K = "0-203-1-777777"  # umělá: poslední měření 6 h 10 min před nejnovějším
 
 NEJNOVEJSI = "2026-10-18T12:00:00Z"
+
+CH = "IMGW-149180020"  # Chałupki (PL-01): průtok pod SNQ, charakteristiky, ledové jevy, denní data z archivu
+SI = "IMGW-150140020"  # Sieniawka (PL-07): poplachový stav, bez charakteristik
+PL_NEJNOVEJSI = "2026-10-10T11:30:00Z"  # o 8 dní starší než data ČHMÚ, stáří se hlídá zvlášť po poskytovatelích
 # vyjmenované sloupce, aby testy nerozbilo přidání dalších (např. provider)
 SLOUPCE_STANICE = "station_id, dbc, name, stream, lat, lon, spa_typ, has_forecast, area_km2, hlgp4, chp_2, source_created"
 VLOZ_STANICI = f"INSERT INTO station ({SLOUPCE_STANICE}) VALUES ({', '.join(['?'] * 12)})"
@@ -142,6 +147,53 @@ def postav_databazi(cesta: str) -> None:
     jen_n_lete["objID"] = C
     load.zapis(spojeni, parse.rozeber_charakteristiky(jen_n_lete))
     spojeni.close()
+
+
+def pridej_polske(cesta: str) -> None:
+    """Dvě polské stanice z API IMGW zařazené do dílčích povodí a k nim údaje z archivu IMGW u Chałupek.
+
+    Půlroční charakteristiky průtoku 1990 až 2020: rok 1990 má jen letní a 2020 jen zimní půlrok, ostatní
+    roky minimum 10 (zimní 12, v roce 2000 jen 4) a maximum 150 (v roce 1997 povodeň 1830). Měsíční průtoky
+    1991 až 2020 jsou rovné pořadí měsíce v hydrologickém roce (listopad 1, leden 3, říjen 12).
+    """
+    spojeni = db.pripoj(cesta)
+    try:
+        load.zapis(spojeni, parse.rozeber_imgw(obal_imgw(zaznam_imgw(), zaznam_imgw(SIENIAWKA, stan_wody="205"))))
+        load.zapis_povodi_imgw(spojeni, {CH: "PL-01", SI: "PL-07"})
+        obdobi = [(CH, "Q", 1990, 14, 1, 1.0, "1990-08-15", "1990-08-15", 1),
+                  (CH, "Q", 1990, 14, 3, 90.0, "1990-05-02", "1990-05-02", 1)]
+        for rok in range(1991, 2021):
+            obdobi += [(CH, "Q", rok, 13, 1, 4.0 if rok == 2000 else 12.0, f"{rok - 1}-12-01", f"{rok - 1}-12-02", 1),
+                       (CH, "Q", rok, 13, 3, 100.0, f"{rok}-03-01 06:00", f"{rok}-03-01 06:00", 1),
+                       (CH, "Q", rok, 15, 2, 40.0, None, None, None)]
+            if rok < 2020:
+                obdobi += [(CH, "Q", rok, 14, 1, 10.0, f"{rok}-08-01", f"{rok}-08-20", 1),
+                           (CH, "Q", rok, 14, 3, 1830.0 if rok == 1997 else 150.0, f"{rok}-07-08 06:00",
+                            f"{rok}-07-08 06:00", 1)]
+            for poradi in range(1, 13):
+                obdobi += [(CH, "Q", rok, poradi, 2, float(poradi), None, None, None),
+                           (CH, "Q", rok, poradi, 1, poradi - (0.75 if rok == 1995 else 0.5), None, None, None),
+                           (CH, "Q", rok, poradi, 3, poradi + (15.0 if rok == 2005 else 10.0), None, None, None)]
+                if poradi != 6 or rok < 2010:   # duben vodního stavu má jen 19 let, normály stavu se nevrátí
+                    obdobi.append((CH, "H", rok, poradi, 2, 100.0 + poradi, None, None, None))
+        jevy = [(CH, "2009-12-20", 3, 3, None, None), (CH, "2009-12-21", 4, 10, 12.0, None),
+                (CH, "2009-12-22", 4, 10, 15.0, None), (CH, "2010-01-05", 5, None, None, None),
+                (CH, "2010-07-01", None, None, None, "101"), (CH, "2012-02-01", 1, None, None, None),
+                (CH, "2012-02-02", 77, None, None, None), (CH, "2014-06-15", None, None, None, "230")]
+        mereni = []
+        for den in casy("2019-01-01T00:00:00Z", "2020-10-31T00:00:00Z", 24 * 60):
+            srpen = "2019-08-01" <= den < "2019-08-11"
+            mereni.append((CH, "QD", den, 5.0 if srpen else 20.0))
+            mereni.append((CH, "HD", den, {"2019-03-01": 310.0, "2019-03-02": 450.0, "2019-03-03": 420.0,
+                                           "2019-03-04": 300.0, "2019-03-05": 299.0}.get(den[:10], 150.0)))
+        for den in casy("2026-09-11T06:00:00Z", "2026-10-09T06:00:00Z", 24 * 60):
+            mereni.append((CH, "Q", den, 5.0))   # provozní průtok pro přehled povodí, poslední je z API
+        with spojeni:
+            spojeni.executemany("INSERT INTO period_imgw VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", obdobi)
+            spojeni.executemany("INSERT INTO phenomenon_imgw VALUES (?, ?, ?, ?, ?, ?)", jevy)
+            spojeni.executemany("INSERT INTO observation VALUES (?, ?, ?, ?)", mereni)
+    finally:
+        spojeni.close()
 
 
 def otisk(cesta: str) -> str:
@@ -280,6 +332,43 @@ class TestStavu(unittest.TestCase):
                                  (-10.1, "klesajici"), (-20, "klesajici"), (-20.1, "rychle_klesajici")):
             with self.subTest(zmena=zmena):
                 self.assertEqual(dotazy.urci_tendenci(zmena), ocekavana)
+
+
+class TestPolskychStavu(unittest.TestCase):
+
+    GOZDOWICE = {"H": {"vystrazny": 440.0, "poplachovy": 500.0}, "Q": {"sucho": 221.8}}
+
+    def stav(self, h=None, q=None, limity=None):
+        return dotazy.urci_stav_imgw(self.GOZDOWICE if limity is None else limity, h, q)
+
+    def test_vystrazny_a_poplachovy_vcetne_limitu(self):
+        self.assertEqual(self.stav(h=439.9, q=300), "normalni")
+        self.assertEqual(self.stav(h=440, q=300), "pl_vystrazny")
+        self.assertEqual(self.stav(h=499.9, q=300), "pl_vystrazny")
+        self.assertEqual(self.stav(h=500, q=300), "pl_poplachovy")
+
+    def test_sucho_ostre_pod_snq(self):
+        self.assertEqual(self.stav(h=200, q=221.8), "normalni")
+        self.assertEqual(self.stav(h=200, q=221.7), "sucho")
+        self.assertEqual(self.stav(q=100), "sucho")   # bez vodního stavu stačí průtok
+
+    def test_vysoky_stav_ma_prednost_pred_suchem(self):
+        self.assertEqual(self.stav(h=450, q=100), "pl_vystrazny")
+
+    def test_jen_jeden_limit(self):
+        self.assertEqual(self.stav(h=300, limity={"H": {"vystrazny": None, "poplachovy": 280.0}}), "pl_poplachovy")
+        self.assertEqual(self.stav(h=250, limity={"H": {"vystrazny": None, "poplachovy": 280.0}}), "normalni")
+
+    def test_bez_limitu_a_bez_dat(self):
+        self.assertEqual(self.stav(h=300, limity={}), "bez_limitu")
+        self.assertEqual(self.stav(h=300, q=10, limity={"Q": {"sucho": 5.0}}), "bez_limitu")
+        self.assertEqual(self.stav(h=300, q=1, limity={"Q": {"sucho": 5.0}}), "sucho")
+        self.assertEqual(self.stav(), "bez_dat")
+        self.assertEqual(self.stav(q=300), "bez_dat")   # limity jsou pro vodní stav, ten chybí
+
+    def test_polske_stavy_maji_nazvy(self):
+        for kod in ("pl_vystrazny", "pl_poplachovy"):
+            self.assertIn(kod, dotazy.STAVY)
 
 
 # API na pokusné databázi
@@ -762,6 +851,240 @@ class TestExportu(SPokusnouDatabazi):
         self.assertEqual(odpoved.content.decode("utf-8"), "cas_utc,cas_mistni,hodnota,overeno\r\n")
 
 
+class SPolskymiStanicemi(SPokusnouDatabazi):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        pridej_polske(cls.databaze)
+
+
+class TestPolskychStanic(SPolskymiStanicemi):
+
+    def setUp(self):
+        self.prvky = {p["id"]: p for p in self.json("/api/stanice")["features"]}
+
+    def test_info_za_obe_zeme(self):
+        info = self.json("/api/info")
+        self.assertEqual((info["posledni_mereni"], info["stanic"]), (NEJNOVEJSI, 7))
+        imgw = info["imgw"]
+        self.assertEqual((imgw["posledni_mereni"], imgw["stanic"], imgw["obdobi_normalu"]), (PL_NEJNOVEJSI, 2, "1991–2020"))
+        self.assertEqual(imgw["povodi"][0], {"kod": "PL-01", "nazev": "Horní Odra po Kladskou Nisu",
+                                             "nazev_pl": "Odra do Nysy Kłodzkiej",
+                                             "toky": "Odra, Olza, Ruda, Kłodnica, Mała Panew, Osobłoga", "stanic": 1})
+        self.assertEqual([p["kod"] for p in imgw["povodi"]], ["PL-01", "PL-07"])
+        self.assertEqual(imgw["atribuce"], list(dotazy.ATRIBUCE_IMGW))
+        self.assertIn({"kod": "pl_poplachovy", "nazev": "Stan alarmowy – poplachový stav"}, info["stavy"])
+
+    def test_seznam_s_ceskymi_i_polskymi(self):
+        self.assertEqual(set(self.prvky), {A, B, C, E, F, G, K, CH, SI})
+        ch = self.prvky[CH]
+        self.assertEqual(ch["geometry"], {"type": "Point", "coordinates": [18.3278, 49.9219]})
+        p = ch["properties"]
+        self.assertEqual((p["zdroj"], p["dbc"], p["nazev"], p["povodi"], p["spa_podle"], p["predpoved"]),
+                         ("imgw", "149180020", "Chałupki", "PL-01", "H", False))
+        self.assertEqual((p["km"], p["nula_vodocetu"]), (725.82, 192.727))
+        self.assertEqual(self.prvky[A]["properties"]["zdroj"], "chmu")
+
+    def test_stavy_a_staří_dat_po_poskytovatelich(self):
+        # Chałupki: stav pod výstražným, průtok 7,89 pod SNQ = sucho. Sieniawka: 205 cm nad poplachovým (200).
+        ch, si = self.prvky[CH]["properties"], self.prvky[SI]["properties"]
+        self.assertEqual((ch["stav"], ch["cas"], ch["H"], ch["Q"], ch["T"]), ("sucho", PL_NEJNOVEJSI, 143.0, 7.89, None))
+        self.assertEqual((si["stav"], si["stav_nazev"], si["T"]), ("pl_poplachovy", "Stan alarmowy – poplachový stav", 8.4))
+        self.assertIsNone(ch["tendence"])
+        # data ČHMÚ jsou o 8 dní novější, polské stanice přesto nejsou bez aktuálních dat
+        self.assertEqual(self.prvky[A]["properties"]["stav"], "normalni")
+
+    def test_filtr_zeme_a_povodi(self):
+        ids = lambda adresa: [p["id"] for p in self.json(adresa)["features"]]  # noqa: E731
+        self.assertEqual(ids("/api/stanice?zdroj=imgw"), [CH, SI])
+        self.assertEqual(set(ids("/api/stanice?zdroj=chmu")), {A, B, C, E, F, G, K})
+        self.assertEqual(ids("/api/stanice?povodi=PL-07"), [SI])
+        self.assertEqual(ids("/api/stanice?povodi=PL-07&zdroj=chmu"), [])
+        self.assertEqual(ids("/api/stanice?povodi=PL-16"), [])
+        for spatne in ("povodi=PL-17", "povodi=PL-1", "povodi=pl-01", "zdroj=dwd"):
+            self.json(f"/api/stanice?{spatne}", kod=422)
+
+    def test_detail_podle_cisla_i_identifikatoru(self):
+        self.assertEqual(self.json("/api/stanice/149180020")["id"], CH)
+        self.assertEqual(self.json("/api/stanice/IMGW-149180020")["dbc"], "149180020")
+        self.json("/api/stanice/149180021", kod=404)
+
+    def test_detail_limity_a_udaje_imgw(self):
+        d = self.json("/api/stanice/149180020")
+        self.assertEqual((d["zdroj"], d["povodi"], d["povodi_nazev"]), ("imgw", "PL-01", "Horní Odra po Kladskou Nisu"))
+        self.assertEqual(d["limity"]["H"], {"jednotka": "cm", "vystrazny": 300.0, "poplachovy": 420.0,
+                                            "katalog": STAZENO})
+        # SNQ: průměr ročních minim 1991-2019 (2020 má jen zimní půlrok), 28 let po 10 a rok 2000 se 4
+        self.assertEqual(d["limity"]["Q"], {"jednotka": "m3/s", "sucho": dotazy._zaokrouhli(284 / 29),
+                                            "obdobi": "1991–2020", "let": 29})
+        self.assertEqual(d["aktualni"]["stav"], "sucho")
+        self.assertEqual(d["aktualni"]["posledni"]["Q"], {"cas": PL_NEJNOVEJSI, "hodnota": 7.89})
+        i = d["imgw"]
+        self.assertEqual((i["km"], i["nula_vodocetu"], i["vystrazny"], i["poplachovy"], i["stazeno"]),
+                         (725.82, 192.727, 300.0, 420.0, STAZENO))
+        self.assertEqual((i["povodi_pl"], i["jevy"]), ("Odra do Nysy Kłodzkiej",
+                                                       {"dni": 8, "od": "2009-12-20", "do": "2014-06-15"}))
+        self.assertEqual((i["zdroj"], i["atribuce"]), (dotazy.ZDROJ_DAT_IMGW, list(dotazy.ATRIBUCE_IMGW)))
+        self.assertEqual(d["predpovedi"], {"H": None, "Q": None})
+        self.assertEqual([v["velicina"] for v in d["veliciny"]], ["H", "Q"])
+
+    def test_sieniawka_bez_charakteristik(self):
+        d = self.json("/api/stanice/150140020")
+        self.assertIsNone(d["charakteristiky"])
+        self.assertNotIn("Q", d["limity"])
+        self.assertIsNone(d["imgw"]["jevy"])
+
+    def test_charakteristiky_imgw(self):
+        c = self.json("/api/stanice/149180020")["charakteristiky"]
+        self.assertEqual((c["zdroj"], c["prumerny_prutok"], c["obdobi"], c["min_let"]), ("imgw", 40.0, "1991–2020", 20))
+        q = c["veliciny"]["Q"]
+        self.assertEqual((q["od"], q["do"], q["let"]), (1990, 2020, 31))
+        # NN a WW z celé řady (i z neúplného roku 1990), SN, SS a SW jen za úplné roky normálového období
+        self.assertEqual(q["NN"], {"hodnota": 1.0, "datum": "1990-08-15", "rok": 1990})
+        self.assertEqual(q["WW"], {"hodnota": 1830.0, "datum": "1997-07-08 06:00", "rok": 1997})
+        self.assertEqual((q["SN"], q["SS"], q["SW"]),
+                         (dotazy._zaokrouhli(284 / 29), 40.0, dotazy._zaokrouhli((28 * 150 + 1830) / 29)))
+        self.assertEqual(q["let_normalu"], {"SN": 29, "SS": 30, "SW": 29})
+        self.assertNotIn("H", c["veliciny"])   # vodní stav má jen měsíční charakteristiky
+
+    def test_mesicni_normaly_imgw(self):
+        c = self.json("/api/stanice/149180020")["charakteristiky"]
+        self.assertEqual([m["mesic"] for m in c["mesicni"]], list(range(1, 13)))
+        # leden je 3. měsíc hydrologického roku: průměr měsíčních průměrů, nejmenší měsíční minimum (1995)
+        # a největší měsíční maximum (2005)
+        self.assertEqual(c["mesicni"][0], {"mesic": 1, "prumer": 3.0, "min": 2.25, "max": 18.0, "let": 30})
+        self.assertEqual(c["mesicni"][10], {"mesic": 11, "prumer": 1.0, "min": 0.25, "max": 16.0, "let": 30})
+        self.assertEqual(c["mesicni_obdobi"], "1991–2020")
+        self.assertEqual(c["mesicni_h"], [])   # duben má jen 19 let, méně než 20
+
+    def test_ledove_jevy_posledni_zima_s_ledem(self):
+        j = self.json("/api/stanice/149180020/ledove-jevy")
+        self.assertEqual(j["rok"], 2012)
+        self.assertEqual(j["dny"][0], {"den": "2012-02-01", "kod": 1, "nazev": "ledová kaše", "nazev_pl": "śryż",
+                                       "skupina": "plovouci", "podil": None, "tloustka": None, "zarustani": None})
+        self.assertEqual((j["dny"][1]["nazev"], j["dny"][1]["skupina"]), ("jev s kódem 77", None))
+        self.assertEqual([s["kod"] for s in j["skupiny"]], ["plovouci", "brehovy", "pokryvka", "zacpa"])
+        self.assertEqual(len(j["kody"]), len(dotazy.KODY_LEDU))
+        self.assertEqual(j["zdroj"], dotazy.ZDROJ_DAT_IMGW)
+
+    def test_ledove_jevy_po_zimach(self):
+        zimy = {z["rok"]: z for z in self.json("/api/stanice/149180020/ledove-jevy")["zimy"]}
+        self.assertEqual(list(zimy), [2010, 2012, 2014])
+        self.assertEqual(zimy[2010], {"rok": 2010, "dni_ledu": 4, "dni_zarustani": 1, "plovouci": 0, "brehovy": 1,
+                                      "pokryvka": 2, "zacpa": 1, "max_tloustka": 15.0, "prvni": "2009-12-20",
+                                      "posledni": "2010-01-05"})
+        self.assertEqual((zimy[2012]["dni_ledu"], zimy[2012]["plovouci"]), (2, 1))   # neznámý kód je bez skupiny
+        self.assertEqual((zimy[2014]["dni_ledu"], zimy[2014]["dni_zarustani"], zimy[2014]["prvni"]), (0, 1, None))
+
+    def test_ledove_jevy_zvoleneho_roku(self):
+        dny = {d["den"]: d for d in self.json("/api/stanice/149180020/ledove-jevy?rok=2010")["dny"]}
+        self.assertEqual(list(dny), ["2009-12-20", "2009-12-21", "2009-12-22", "2010-01-05", "2010-07-01"])
+        self.assertEqual((dny["2009-12-20"]["podil"], dny["2009-12-21"]["podil"], dny["2009-12-21"]["tloustka"]),
+                         (30, 100, 12.0))
+        self.assertEqual(dny["2010-07-01"]["kod"], None)
+        self.assertEqual(dny["2010-07-01"]["zarustani"], {"kod": "101", "rostliny": [
+            {"druh": "ponořené", "stupen": 1, "popis": "do 1/3 průřezu"},
+            {"druh": "vynořené", "stupen": 1, "popis": "do 1/3 průřezu"}]})
+        self.assertEqual(self.json("/api/stanice/149180020/ledove-jevy?rok=2011")["dny"], [])
+
+    def test_ledove_jevy_chyby_a_ceska_stanice(self):
+        self.json("/api/stanice/149180020/ledove-jevy?rok=1899", kod=422)
+        self.json("/api/stanice/149180021/ledove-jevy", kod=404)
+        j = self.json("/api/stanice/294000/ledove-jevy")
+        self.assertEqual((j["rok"], j["zimy"], j["dny"]), (None, [], []))
+
+    def test_analyza_prutoku(self):
+        a = self.json("/api/stanice/149180020/analyza?velicina=Q")
+        self.assertEqual((a["zdroj"], a["velicina"], a["veliciny"], a["chmu"]), ("imgw", "Q", ["Q", "H"], None))
+        rok_2019 = next(r for r in a["uplnost"]["roky"] if r["rok"] == 2019)
+        self.assertEqual((rok_2019["dni"], rok_2019["overenych"]), (365, 365))
+        d = a["dny"]
+        self.assertEqual((d["druh"], d["obdobi_sucha"], d["spa_podle"]), ("imgw", "1991–2020", "H"))
+        self.assertEqual(d["limity"], {"vystrazny": None, "poplachovy": None, "sucho": dotazy._zaokrouhli(284 / 29)})
+        self.assertEqual(next(r for r in d["roky"] if r["rok"] == 2019),
+                         {"rok": 2019, "dni": 365, "sucho": 10, "pl_vystrazny": 0, "pl_poplachovy": 0})
+
+    def test_analyza_rocni_extremy_a_srovnani(self):
+        i = self.json("/api/stanice/149180020/analyza?velicina=Q")["imgw"]
+        rocni = {r["rok"]: r for r in i["rocni"]}
+        self.assertEqual(rocni[1997], {"rok": 1997, "minimum": 10.0, "minimum_od": "1997-08-01", "maximum": 1830.0,
+                                       "maximum_od": "1997-07-08 06:00", "maximum_vyskytu": 1, "prumer": 40.0,
+                                       "uplny_minimum": True, "uplny_maximum": True})
+        self.assertEqual((rocni[1990]["uplny_minimum"], rocni[2020]["uplny_maximum"], rocni[2020]["prumer"]),
+                         (False, False, 40.0))
+        self.assertEqual(i["charakteristicke"]["WW"]["rok"], 1997)
+        s = i["srovnani"]
+        self.assertEqual((s["imgw"], s["obdobi"], s["od"], s["do"], s["min_pokryti"]), (40.0, "1991–2020", 1991, 2020, 0.9))
+        # denní data jsou jen od 1. 1. 2019 do 31. 10. 2020: 365 + 305 dní z 10 958
+        self.assertEqual(s["pokryti"], round(670 / 10958, 4))
+        self.assertAlmostEqual(s["z_dat"], (660 * 20 + 10 * 5) / 670, places=3)
+        self.assertEqual([z["rok"] for z in i["zimy"]], [2010, 2012, 2014])
+        self.assertEqual((i["obdobi_normalu"], i["min_let_normalu"]), ("1991–2020", 20))
+
+    def test_analyza_vodniho_stavu(self):
+        a = self.json("/api/stanice/149180020/analyza?velicina=H")
+        d = a["dny"]
+        self.assertEqual(d["limity"], {"vystrazny": 300.0, "poplachovy": 420.0, "sucho": None})
+        # 310 a 300 cm výstražný, 450 a 420 cm poplachový (limity včetně), 299 cm nic
+        self.assertEqual(next(r for r in d["roky"] if r["rok"] == 2019),
+                         {"rok": 2019, "dni": 365, "sucho": 0, "pl_vystrazny": 2, "pl_poplachovy": 2})
+        self.assertIsNone(a["imgw"]["charakteristicke"])   # půlroční charakteristiky stavu v databázi nejsou
+
+    def test_analyza_ceske_stanice_beze_zmen(self):
+        a = self.json("/api/stanice/294000/analyza?velicina=Q")
+        self.assertEqual((a["zdroj"], a["imgw"]), ("chmu", None))
+
+    def test_povodi_proti_normalu_imgw(self):
+        p = self.json("/api/analyza/povodi?zdroj=imgw")
+        self.assertEqual((p["zdroj"], p["od"], p["do"], p["obdobi_normalu"]), ("imgw", "2026-09-11", "2026-10-10", "1991–2020"))
+        stanice = {s["stanice"]: s for s in p["stanice"]}
+        self.assertEqual(list(stanice), [CH, SI])
+        ch = stanice[CH]
+        self.assertEqual((ch["dbc"], ch["povodi"], ch["dni"]), ("149180020", "PL-01", 30))
+        prumer = (29 * 5.0 + 7.89) / 30
+        normal = (20 * 11.0 + 10 * 12.0) / 30   # 20 zářijových dní (11. měsíc), 10 říjnových (12. měsíc)
+        self.assertAlmostEqual(ch["prumer"], prumer, places=4)
+        self.assertAlmostEqual(ch["normal"], normal, places=4)
+        self.assertEqual(ch["procent"], round(prumer / normal * 100, 1))
+        si = stanice[SI]
+        self.assertEqual((si["dni"], si["normal"], si["procent"]), (1, None, None))
+
+    def test_povodi_proti_normalu_ceske_zvlast(self):
+        p = self.json("/api/analyza/povodi")
+        self.assertEqual(p["zdroj"], "chmu")
+        self.assertEqual({s["stanice"] for s in p["stanice"]}, {A, B, C, E, F, G, K})
+        self.assertEqual(p["do"], NEJNOVEJSI[:10])
+        self.json("/api/analyza/povodi?zdroj=dwd", kod=422)
+
+    def test_export_polske_stanice(self):
+        from openpyxl import load_workbook
+        odpoved = self.get("/api/stanice/149180020/export?velicina=Q&krok=den&od=2019-08-01&do=2019-08-31&format=xlsx")
+        kniha = load_workbook(io.BytesIO(odpoved.content))
+        radky = list(kniha["Data"].iter_rows(values_only=True))
+        self.assertEqual(len(radky), 1 + 31)
+        informace = dict(kniha["Informace"].iter_rows(values_only=True))
+        self.assertEqual((informace["Stanice"], informace["Číslo stanice IMGW"]), ("Chałupki (149180020)", "149180020"))
+        self.assertNotIn("Identifikátor WIGOS", informace)
+        self.assertIn("QD = ", informace["Řady IMGW"])
+        self.assertEqual(informace["Zdroj dat"], export.ZDROJ_DAT_IMGW)
+        for veta in dotazy.ATRIBUCE_IMGW:
+            self.assertIn(veta, informace["Zdroj dat"])
+
+    def test_export_polske_stanice_anglicky_a_csv(self):
+        from openpyxl import load_workbook
+        odpoved = self.get("/api/stanice/149180020/export?velicina=Q&krok=den&od=2019-08-01&do=2019-08-02"
+                           "&format=xlsx&jazyk=en")
+        informace = dict(load_workbook(io.BytesIO(odpoved.content))["Information"].iter_rows(values_only=True))
+        self.assertEqual(informace["IMGW station code"], "149180020")
+        self.assertIn("IMGW series", informace)
+        odpoved = self.get("/api/stanice/IMGW-149180020/export?velicina=Q&krok=den&od=2019-08-01&do=2019-08-02")
+        self.assertEqual(odpoved.headers["content-disposition"],
+                         'attachment; filename="149180020_Q_den_20190801-20190802.csv"')
+        radky = list(csv.reader(io.StringIO(odpoved.content.decode("utf-8"))))
+        self.assertEqual(radky[1], ["2019-08-01T00:00:00Z", "2019-08-01T02:00:00+02:00", "5.0", "", "", "1"])
+
+
 class TestCteniDatabaze(unittest.TestCase):
 
     def setUp(self):
@@ -822,8 +1145,8 @@ class TestCteniDatabaze(unittest.TestCase):
                 self.assertIn(f"má stavbu verze {verze}, program čeká {db.VERZE_STAVBY}. Převede ji příští kolo "
                               "stahování", odpoved.json()["detail"])
 
-    def test_polske_stanice_prehled_nezmeni(self):
-        # polské stanice se zatím nezobrazují, API vrací jen české
+    def test_polska_stanice_az_po_zarazeni_do_povodi(self):
+        # stanice IMGW mimo seznam (bez dílčího povodí) se nezobrazuje a přehled nemění
         pred = self.klient().get("/api/info").json()
         spojeni = db.pripoj(self.databaze)
         try:
@@ -835,6 +1158,40 @@ class TestCteniDatabaze(unittest.TestCase):
         self.assertEqual(klient.get("/api/info").json(), pred)
         stanice = {p["id"] for p in klient.get("/api/stanice").json()["features"]}
         self.assertEqual(stanice, {A, B, C, E, F, G, K})
+
+        # po zařazení se objeví, novější polské měření ale nemění čas posledního měření ČHMÚ
+        spojeni = db.pripoj(self.databaze)
+        try:
+            load.zapis_povodi_imgw(spojeni, {CH: "PL-01"})
+        finally:
+            spojeni.close()
+        info = klient.get("/api/info").json()
+        self.assertEqual((info["posledni_mereni"], info["stanic"], info["katalog_stanic"]),
+                         (pred["posledni_mereni"], pred["stanic"], pred["katalog_stanic"]))
+        self.assertEqual((info["imgw"]["stanic"], info["imgw"]["posledni_mereni"]), (1, "2026-10-19T11:30:00Z"))
+        stanice = {p["id"] for p in klient.get("/api/stanice").json()["features"]}
+        self.assertEqual(stanice, {A, B, C, E, F, G, K, CH})
+
+    def test_jen_polske_stanice(self):
+        databaze = os.path.join(self.slozka, "jen_imgw.sqlite")
+        spojeni = db.pripoj(databaze)
+        try:
+            with spojeni:
+                spojeni.executemany("INSERT INTO indicator VALUES (?, ?, ?, ?, ?)", [
+                    ("H", "Vodní stav", "CM", "cm", STAZENO), ("Q", "Průtok", "M3_S", "m3/s", STAZENO),
+                    ("TH", "Teplota vody", "0C", "°C", STAZENO)])
+            load.zapis(spojeni, parse.rozeber_imgw(obal_imgw(zaznam_imgw(), zaznam_imgw(SIENIAWKA))))
+            load.zapis_povodi_imgw(spojeni, {CH: "PL-01", SI: "PL-07"})
+        finally:
+            spojeni.close()
+        klient = self.klient(databaze)
+        info = klient.get("/api/info").json()
+        self.assertEqual((info["stanic"], info["posledni_mereni"], info["povodi"]), (0, None, []))
+        self.assertEqual((info["imgw"]["stanic"], info["imgw"]["posledni_mereni"]), (2, PL_NEJNOVEJSI))
+        prvky = klient.get("/api/stanice").json()["features"]
+        self.assertEqual([(p["id"], p["properties"]["stav"]) for p in prvky], [(CH, "normalni"), (SI, "normalni")])
+        self.assertEqual(klient.get("/api/analyza/povodi").json()["stanice"], [])
+        self.assertEqual(len(klient.get("/api/analyza/povodi?zdroj=imgw").json()["stanice"]), 2)
 
     def test_soubor_neni_databaze(self):
         cesta = os.path.join(self.slozka, "text.sqlite")
@@ -981,3 +1338,27 @@ class TestFrontendu(unittest.TestCase):
             povodi = json.load(soubor)
         self.assertEqual([p["properties"]["chp_2"] for p in povodi["features"]], ["2-01", "2-02", "2-03", "2-04"])
         self.assertEqual(povodi["features"][0]["properties"]["nazev"], dotazy.POVODI["2-01"])
+
+    def test_linie_odry(self):
+        # zvýrazněná Odra na mapě: hlavní tok od pramene po Štětínský záliv a východní rameno u Štětína
+        with open(os.path.join(FRONTEND, "data", "odra.geojson"), encoding="utf-8") as soubor:
+            reka = json.load(soubor)
+        self.assertIn("OpenStreetMap", reka["zdroj"])
+        self.assertIn("ODbL", reka["zdroj"])
+        self.assertEqual([p["properties"]["cast"] for p in reka["features"]], ["hlavni_tok", "vychodni_rameno"])
+        hlavni, rameno = (p["geometry"] for p in reka["features"])
+        self.assertEqual((hlavni["type"], rameno["type"]), ("LineString", "MultiLineString"))
+        body = hlavni["coordinates"]
+        # pramen v Oderských vrších, konec u vstupu do Štětínského zálivu
+        self.assertAlmostEqual(body[0][0], 17.520, delta=0.005)
+        self.assertAlmostEqual(body[0][1], 49.613, delta=0.005)
+        self.assertGreater(body[-1][1], 53.55)
+        for lon, lat in body + [b for cast in rameno["coordinates"] for b in cast]:
+            self.assertTrue(14.0 < lon < 18.5 and 49.5 < lat < 53.7, (lon, lat))
+
+        def km(a, b):
+            # vzdálenost dvou bodů po kouli, na délku řeky stačí
+            f1, f2 = math.radians(a[1]), math.radians(b[1])
+            h = math.sin((f2 - f1) / 2) ** 2 + math.cos(f1) * math.cos(f2) * math.sin(math.radians(b[0] - a[0]) / 2) ** 2
+            return 2 * 6371.0 * math.asin(math.sqrt(h))
+        self.assertAlmostEqual(sum(km(a, b) for a, b in zip(body, body[1:])), 853, delta=5)

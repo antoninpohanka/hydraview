@@ -8,9 +8,9 @@ import sys
 VYCHOZI_DATABAZE = os.path.join("data", "hydro.sqlite")
 
 # verze schématu v PRAGMA user_version (3: characteristic + rating_curve, 4: station.provider + station_imgw,
-# 5: station_imgw.basin)
-VERZE_STAVBY = 5
-PREVODITELNE = (2, 3, 4)
+# 5: station_imgw.basin, 6: phenomenon_imgw + period_imgw)
+VERZE_STAVBY = 6
+PREVODITELNE = (2, 3, 4, 5)
 
 TABULKY = {
     "indicator": "číselník ukazatelů",
@@ -21,6 +21,8 @@ TABULKY = {
     "forecast": "předpovědi",
     "characteristic": "charakteristiky",
     "rating_curve": "měrné křivky",
+    "phenomenon_imgw": "ledové jevy a zarůstání IMGW",
+    "period_imgw": "měsíční a roční charakteristiky IMGW",
 }
 
 # NOT NULL u PK musí být výslovně, SQLite jinak dovolí NULL; source_created slouží k hlídání novějších metadat
@@ -110,6 +112,34 @@ CREATE TABLE IF NOT EXISTS station_imgw (
     source_created  TEXT NOT NULL,               -- čas stažení
     basin           TEXT                         -- dílčí povodí podle stanice_imgw.csv (NULL = mimo seznam nebo ještě nenastaveno)
 );
+
+-- ledové jevy a zarůstání koryta z archivu IMGW (soubory zjaw), jen dny, kdy pozorovatel jev zapsal
+CREATE TABLE IF NOT EXISTS phenomenon_imgw (
+    station_id      TEXT NOT NULL REFERENCES station (station_id),
+    day             TEXT NOT NULL,               -- YYYY-MM-DD
+    ice_code        INTEGER,                     -- kód ledového jevu IMGW (1 až 43), NULL = jen zarůstání
+    ice_share       INTEGER,                     -- podíl ledového jevu v desítkách procent (1 až 10), NULL = neuveden
+    ice_cm          REAL,                        -- tloušťka ledu, NULL = neměřena
+    overgrowth      TEXT,                        -- zarůstání koryta, kód dpw (např. 101), NULL = bez zarůstání
+    PRIMARY KEY (station_id, day)
+) WITHOUT ROWID;
+
+-- měsíční, půlroční a roční charakteristiky z archivu IMGW (soubory mies a polr)
+CREATE TABLE IF NOT EXISTS period_imgw (
+    station_id      TEXT NOT NULL REFERENCES station (station_id),
+    quantity        TEXT NOT NULL,               -- H, Q nebo T
+    hydro_year      INTEGER NOT NULL,            -- hydrologický rok (2025 = 1. 11. 2024 až 31. 10. 2025)
+    period          INTEGER NOT NULL,            -- 1 až 12 měsíc hydrologického roku (1 = listopad), 13 zimní
+                                                 -- půlrok, 14 letní půlrok, 15 celý rok (IMGW u něj uvádí jen
+                                                 -- průměr, roční minimum a maximum jsou extrémy půlroků)
+    stat            INTEGER NOT NULL,            -- 1 minimum, 2 průměr, 3 maximum (extrémy jsou okamžité hodnoty)
+    value           REAL NOT NULL,
+    occurred_from   TEXT,                        -- začátek prvního výskytu extrému (YYYY-MM-DD, případně
+                                                 -- YYYY-MM-DD HH:MM v čase podle IMGW), jen u půlročních a ročních
+    occurred_to     TEXT,                        -- konec posledního výskytu extrému
+    occurrences     INTEGER,                     -- kolikrát extrém v období nastal (IMGW uvádí každý výskyt zvlášť)
+    PRIMARY KEY (station_id, quantity, hydro_year, period, stat)
+) WITHOUT ROWID;
 """
 
 
@@ -201,6 +231,18 @@ def prehled_imgw(spojeni: sqlite3.Connection) -> tuple:
     return pocet, stazeno, povodi
 
 
+# ledové jevy a charakteristiky z archivu IMGW: (stanic, dní, první den, poslední den), {druh: (stanic, hodnot, od, do)}
+def prehled_jevu_a_obdobi(spojeni: sqlite3.Connection) -> tuple:
+    jevy = spojeni.execute(
+        "SELECT COUNT(DISTINCT station_id), COUNT(*), MIN(day), MAX(day) FROM phenomenon_imgw").fetchone()
+    obdobi = {}
+    for druh, podminka in (("měsíční", "period <= 12"), ("půlroční a roční", "period > 12")):
+        obdobi[druh] = spojeni.execute(
+            f"SELECT COUNT(DISTINCT station_id), COUNT(*), MIN(hydro_year), MAX(hydro_year) FROM period_imgw "
+            f"WHERE {podminka}").fetchone()
+    return jevy, obdobi
+
+
 def prehled(spojeni: sqlite3.Connection) -> list[tuple]:
     dotaz = """
         SELECT station_id, tscon_id,
@@ -281,6 +323,7 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
         hodiny = pocatky_podle_hodiny(spojeni)
         delky = delky_behu(spojeni)
         typy, krivky = prehled_charakteristik(spojeni)
+        jevy, obdobi_imgw = prehled_jevu_a_obdobi(spojeni)
     finally:
         spojeni.close()
 
@@ -323,6 +366,13 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
     stanic_krivky, bodu, prvni, posledni = krivky
     print(f"měrné křivky (tabulka rating_curve), stanic: {stanic_krivky}, bodů: {bodu}"
           + (f", začátky platnosti od {prvni} do {posledni}" if prvni else ""))
+    stanic_jevu, dni_jevu, prvni_den, posledni_den = jevy
+    print(f"ledové jevy a zarůstání IMGW (tabulka phenomenon_imgw), stanic: {stanic_jevu}, dní: {dni_jevu}"
+          + (f", od {prvni_den} do {posledni_den}" if prvni_den else ""))
+    print(f"charakteristiky IMGW (tabulka period_imgw), řádků: {pocet['period_imgw']}")
+    for druh, (stanic_druhu, n, od, do) in obdobi_imgw.items():
+        if n:
+            print(f"  {druh}: stanic: {stanic_druhu}, hodnot: {n}, hydrologické roky {od} až {do}")
     return 0
 
 

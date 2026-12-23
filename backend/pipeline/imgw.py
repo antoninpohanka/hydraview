@@ -27,7 +27,7 @@ CHYBI = "v odpovědi IMGW chybí"
 # chyby IMGW nikdy neshodí zbytek kola
 def krok(prubeh, zkouska: bool = False, ted: datetime | None = None) -> None:
     ted = ted or datetime.now(timezone.utc)   # čas stažení, ne začátek kola (--historie může běžet hodiny)
-    stanice = _stanice_ke_stazeni(prubeh, zkouska)
+    stanice = stanice_ke_stazeni(prubeh, zkouska)
     if stanice:
         try:
             stahni(prubeh, stanice, ted)
@@ -50,7 +50,7 @@ def krok(prubeh, zkouska: bool = False, ted: datetime | None = None) -> None:
 
 
 # {číslo stanice: dílčí povodí}, nebo None, když seznam chybí nebo nejde přečíst.
-def _stanice_ke_stazeni(prubeh, zkouska: bool) -> dict | None:
+def stanice_ke_stazeni(prubeh, zkouska: bool) -> dict | None:
     try:
         stanice = nacti_seznam(SEZNAM_STANIC)
     except FileNotFoundError:

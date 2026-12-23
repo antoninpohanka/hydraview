@@ -36,6 +36,11 @@ NAZVY_DRUHU = {
     "charakteristiky": "hydrologické charakteristiky",
     "merna_krivka": "měrná křivka",
     "imgw_hydro": "hydrologická data IMGW",
+    "imgw_denni": "denní data IMGW z archivu",
+    "imgw_telemetrie": "telemetrie IMGW z archivu",
+    "imgw_jevy": "ledové jevy IMGW z archivu",
+    "imgw_mesicni": "měsíční charakteristiky IMGW z archivu",
+    "imgw_polrocni": "půlroční a roční charakteristiky IMGW z archivu",
 }
 
 # mapování polí z obalu IMGW (skládá ho imgw.py)
@@ -57,6 +62,13 @@ UDAJE_IMGW = {
     "stan_alarmowy": "alarm_cm",
 }
 TVAR_CASU_IMGW = "%Y-%m-%d %H:%M:%S"
+# původní soubory z archivu IMGW (imgw_archiv.py): denní data za hydrologický rok nebo jeho měsíc, telemetrie za měsíc,
+# ledové jevy, měsíční charakteristiky a půlroční a roční charakteristiky (zvlášť H, Q a T) za hydrologický rok
+VZOR_DENNI_IMGW = re.compile(r"codz_(\d{4})(?:_(\d{2}))?\.zip", re.ASCII | re.IGNORECASE)
+VZOR_TELEMETRIE_IMGW = re.compile(r"Hydro_(\d{4})-(\d{2})\.zip", re.ASCII | re.IGNORECASE)
+VZOR_JEVY_IMGW = re.compile(r"zjaw_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
+VZOR_MESICNI_IMGW = re.compile(r"mies_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
+VZOR_POLROCNI_IMGW = re.compile(r"polr_([HQT])_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
 REZERVA_HODIN = timedelta(minutes=10)   # tolerance rozchodu hodin mezi měřením a stažením
 
 # charType -> (první sloupec tabulky, cílové char_type v DB); QM nese navíc Qa a Pa
@@ -82,6 +94,10 @@ class ChybaFormatu(ValueError):
 def precti(cesta: str) -> dict:
     if cesta.lower().endswith(".csv"):
         return {"druh": "vymezeni", "stanice": precti_vymezeni(cesta)}
+    if druh_archivu_imgw(cesta):
+        # miliony řádků se nečtou do paměti najednou, zapisuje je imgw_archiv.py po částech
+        raise ChybaFormatu(f"{cesta}: soubor z archivu IMGW se zapisuje do databáze příkazem "
+                           "python -m backend.pipeline.load nebo při stahování (run --imgw-denni, --imgw-telemetrie)")
     return rozeber_obsah(nacti_json(cesta), zdroj=cesta)
 
 
@@ -101,7 +117,19 @@ def rozeber_obsah(data, zdroj: str = "vstup") -> dict:
 def druh_souboru(cesta: str) -> str:
     if cesta.lower().endswith(".csv"):
         return "vymezeni"
-    return urci_druh(nacti_json(cesta), cesta)
+    return druh_archivu_imgw(cesta) or urci_druh(nacti_json(cesta), cesta)
+
+
+# Archiv IMGW se pozná podle jména souboru ("imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni",
+# "imgw_polrocni", jinak None).
+def druh_archivu_imgw(cesta: str) -> str | None:
+    jmeno = cesta.replace("\\", "/").rsplit("/", 1)[-1]
+    for vzor, druh in ((VZOR_DENNI_IMGW, "imgw_denni"), (VZOR_TELEMETRIE_IMGW, "imgw_telemetrie"),
+                       (VZOR_JEVY_IMGW, "imgw_jevy"), (VZOR_MESICNI_IMGW, "imgw_mesicni"),
+                       (VZOR_POLROCNI_IMGW, "imgw_polrocni")):
+        if vzor.fullmatch(jmeno):
+            return druh
+    return None
 
 
 def precti_soubor(cesta: str) -> list[dict]:

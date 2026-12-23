@@ -1,4 +1,5 @@
 // Mapování stavů stanic a tendencí na barvy, ikony a texty (české názvy přebíráme z /api/info).
+// České stanice mají stupně povodňové aktivity podle ČHMÚ, polské výstražný a poplachový stav podle IMGW.
 
 import { t } from "./jazyk.js";
 
@@ -6,19 +7,26 @@ function polozka(cs, en, ostatni) {
   return { cs, en, ...ostatni, get nazev() { return t(this.cs, this.en); } };
 }
 
+// pořadí klíčů = řazení od nejzávažnějšího (polské stavy mezi stupni SPA podle závažnosti)
 export const STAVY = {
-  extremni: polozka("3. SPA – extrémní povodeň", "Flood level 3 – extreme flood", { znak: "!", barva: "--stav-extremni" }),
-  spa3: polozka("3. SPA – ohrožení", "Flood level 3 – danger", { znak: "3", barva: "--stav-spa3" }),
-  spa2: polozka("2. SPA – pohotovost", "Flood level 2 – alert", { znak: "2", barva: "--stav-spa2" }),
-  spa1: polozka("1. SPA – bdělost", "Flood level 1 – watch", { znak: "1", barva: "--stav-spa1" }),
-  normalni: polozka("Normální stav", "Normal", { znak: "", barva: "--stav-normalni" }),
-  sucho: polozka("Sucho", "Drought", { znak: "", barva: "--stav-sucho" }),
-  bez_limitu: polozka("Limity neuvedeny", "No limits given", { znak: "", barva: "--stav-bez-limitu" }),
-  bez_dat: polozka("Bez aktuálních dat", "No current data", { znak: "", barva: "--stav-bez-dat" }),
+  extremni: polozka("3. SPA – extrémní povodeň", "Flood level 3 – extreme flood", { znak: "!", barva: "--stav-extremni", zdroj: "chmu" }),
+  spa3: polozka("3. SPA – ohrožení", "Flood level 3 – danger", { znak: "3", barva: "--stav-spa3", zdroj: "chmu" }),
+  pl_poplachovy: polozka("Stan alarmowy – poplachový stav", "Alarm level – stan alarmowy",
+    { znak: "A", barva: "--stav-pl-poplachovy", zdroj: "imgw" }),
+  spa2: polozka("2. SPA – pohotovost", "Flood level 2 – alert", { znak: "2", barva: "--stav-spa2", zdroj: "chmu" }),
+  pl_vystrazny: polozka("Stan ostrzegawczy – výstražný stav", "Warning level – stan ostrzegawczy",
+    { znak: "O", barva: "--stav-pl-vystrazny", zdroj: "imgw" }),
+  spa1: polozka("1. SPA – bdělost", "Flood level 1 – watch", { znak: "1", barva: "--stav-spa1", zdroj: "chmu" }),
+  normalni: polozka("Normální stav", "Normal", { znak: "", barva: "--stav-normalni", zdroj: null }),
+  sucho: polozka("Sucho", "Drought", { znak: "", barva: "--stav-sucho", zdroj: null }),
+  bez_limitu: polozka("Limity neuvedeny", "No limits given", { znak: "", barva: "--stav-bez-limitu", zdroj: null }),
+  bez_dat: polozka("Bez aktuálních dat", "No current data", { znak: "", barva: "--stav-bez-dat", zdroj: null }),
 };
 
-// řazení od nejzávažnějšího
 export const PORADI = Object.keys(STAVY);
+
+// stavy, které znamenají zvýšený vodní stav (povodňovou aktivitu) v Česku nebo v Polsku
+export const POVODNOVE = ["extremni", "spa3", "pl_poplachovy", "spa2", "pl_vystrazny", "spa1"];
 
 export const TENDENCE = {
   rychle_stoupajici: polozka("rychle stoupající", "rising fast", { ikona: "rychle_stoupa" }),
@@ -37,9 +45,11 @@ export function stav(kod) {
   return STAVY[kod] ?? STAVY.bez_dat;
 }
 
-export function znacka(kod) {
+// polské stanice mají značku ve tvaru zaobleného čtverce, české kruh
+export function znacka(kod, zdroj = null) {
   const s = stav(kod);
-  return `<span class="znacka ${kod}" style="--barva-stavu: var(${s.barva})" aria-hidden="true">${s.znak}</span>`;
+  const imgw = (zdroj ?? s.zdroj) === "imgw";
+  return `<span class="znacka ${kod}${imgw ? " imgw" : ""}" style="--barva-stavu: var(${s.barva})" aria-hidden="true">${s.znak}</span>`;
 }
 
 export function stylBarvy(kod) {
