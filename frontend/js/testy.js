@@ -1,19 +1,25 @@
 // Jednoduché browser testy pro čisté JS funkce frontendu (spouští se otevřením /testy.html).
 // Časové testy vyžadují zónu Europe/Prague, v jiném pásmu se přeskočí.
 
-import { legendaDnu, median, procento, tridaProcent, useky } from "./analyza.js";
+import { legendaDnu, median, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { jsouStara, posledniMereni } from "./cerstvost.js";
 import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
-import { MESICE, MESICE_EN, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, polomeryOsamelych, pripojDotyk, radyDnu,
-  vyberBezPrekryvu } from "./graf.js";
+import { MESICE, MESICE_EN, bodyPredpovedi, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, polomeryOsamelych, pripojDotyk,
+  radyDnu, rozestup, vyberBezPrekryvu } from "./graf.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
 import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } from "./led.js";
 import { Naseptavac } from "./naseptavac.js";
-import { dalPoProudu, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./mapa.js";
+import { procento, tridaProcent } from "./mapa-povodi.js";
+import { hlavaStranky, ramecekStanice } from "./oddily.js";
+import { POJMY, pojem, polohaVysvetlivky } from "./pojmy.js";
+import { predpovediChmuHtml, souhrnPresnosti, tabulkaChmu, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
 import { proHledani, shodaStanice } from "./seznam.js";
+import { casovaOsa, nazvyReky, oknoObdobi, platneMeritko, pridelMista, souhrnRady, srovnejNaOsu, staniceNaRece, vMeritku,
+  vzdalenost, vzhledRady } from "./srovnani.js";
 import { PORADI, POVODNOVE, STAVY, TENDENCE, znacka } from "./stavy.js";
+import { dalPoProudu, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./zaklad-mapy.js";
 
 const vysledky = [];
 function test(nazev, telo) {
@@ -249,7 +255,7 @@ test("dotykové ovládání grafu: směrový zámek, podržení, ťuknutí a pot
     rovno(menuPriDotyku.defaultPrevented, true);
     dotyk("touchend", []);
 
-    // 4. podržení mimo plochu grafu nezamkne scroll; krátké ťuknutí ukáže bod bez ořezu
+    // 4. podržení mimo plochu grafu nezamkne scroll, krátké ťuknutí ukáže bod bez ořezu
     ukazano.length = 0;
     uvnitrVysledek = false;
     dotyk("touchstart", [[10, 10]]);
@@ -562,6 +568,210 @@ test("procenta česky s nezlomitelnou mezerou", () => {
 
 anglicky("anglicky: procenta bez mezery", () => {
   rovno([f.procenta(0), f.procenta(0.35)], ["0%", "35%"]);
+});
+
+// Předpovědi a výstrahy IMGW
+
+test("předpověď IMGW v grafu vychází z měření v době vydání", () => {
+  const predpoved = { pocatek: "2026-12-23T06:00:00Z", body: [{ cas: "2026-12-24T06:00:00Z", hodnota: 310 }] };
+  const mereni = [{ x: cas("2026-12-23T05:50:00Z"), y: 300 }, { x: cas("2026-12-23T06:00:00Z"), y: null },
+    { x: cas("2026-12-23T07:00:00Z"), y: 305 }];
+  const konec = { x: cas("2026-12-24T06:00:00Z"), y: 310 };
+  rovno(bodyPredpovedi(predpoved, mereni, "imgw"), [{ x: cas("2026-12-23T06:00:00Z"), y: 300, pocatek: true }, konec]);
+  // bez blízkého měření jen samotná předpověď, stejně jako vždycky u ČHMÚ
+  rovno(bodyPredpovedi(predpoved, [{ x: cas("2026-12-22T06:00:00Z"), y: 290 }], "imgw"), [konec]);
+  rovno(bodyPredpovedi(predpoved, mereni, "chmu"), [konec]);
+});
+
+const prvekStanice = (id, udaje) => ({ id, properties: { zdroj: "imgw", dbc: id, tok: "Odra", ...udaje } });
+
+test("tabulka předpovědí IMGW: jen platné, nejdřív výstražné stavy a pak podle velikosti změny", () => {
+  const prvky = [["a", "Słubice", 200], ["b", "Gozdowice", 300], ["c", "Chałupki", 250], ["d", "Nowa Sól", null]].map(([id, nazev, H]) =>
+    prvekStanice(id, { nazev, H, cas: H === null ? null : "2026-12-23T10:00:00Z" }));
+  const predpoved = (stanice, hodnoty, zdroj = "imgw") => ({ stanice, zdroj, pocatek: "2026-12-23T06:00:00Z",
+    body: hodnoty.map(([denMesice, hodnota, stav = "normalni"]) => ({ cas: `2026-12-${denMesice}T06:00:00Z`, hodnota, stav })) });
+  const { radky, dny, pocatek } = tabulkaImgw([
+    predpoved("a", [[24, 205], [25, 190]]),
+    predpoved("b", [[24, 340]]),
+    predpoved("c", [[24, 251], [25, 301, "pl_vystrazny"]]),
+    predpoved("d", [[23, 100]]),           // bez měření se bere celá předpověď
+    predpoved("a", [[24, 1]], "chmu"),     // cizí zdroj
+    predpoved("neznama", [[24, 1]]),
+  ], prvky);
+  rovno(radky.map((r) => [r.prvek.properties.nazev, r.stav, r.zmena]),
+    [["Chałupki", "pl_vystrazny", 51], ["Gozdowice", null, 40], ["Słubice", null, -10], ["Nowa Sól", null, 0]]);
+  rovno([dny.map((d) => d.slice(8, 10)), pocatek], [["23", "24", "25"], "2026-12-23T06:00:00Z"]);
+  // hodnota pro dobu, která už je změřená, v tabulce není
+  rovno(tabulkaImgw([predpoved("a", [[23, 199]])], prvky).radky, []);
+});
+
+// stanice ČHMÚ s hladinou 100 cm (měření 23. 12. v 10:00) a její předpověď s nejvyšší hodnotou ve 20:00
+const cilChmu = (id, udaje) => prvekStanice(id, { zdroj: "chmu", nazev: id, H: 100, cas: "2026-12-23T10:00:00Z", ...udaje });
+const predpovedChmu = (stanice, hodnota, { stav = "normalni", cas: kdy = "2026-12-23T20:00:00Z", ...udaje } = {}) => ({
+  stanice, zdroj: "chmu", velicina: "H", jednotka: "cm", pocatek: "2026-12-23T06:00:00Z", konec: "2026-12-25T06:00:00Z",
+  nejvyssi: { cas: kdy, hodnota, stav }, ...udaje,
+});
+
+test("tabulka předpovědí ČHMÚ: nejdřív SPA podle závažnosti, pak vzestupy a průtoky až za hladinami", () => {
+  const prvky = [..."abcdefgh"].map((id) => cilChmu(id, id === "e" ? { H: null, Q: 5 } : id === "h" ? { H: null, cas: null } : {}));
+  const { platne, radky } = tabulkaChmu([
+    predpovedChmu("a", 104),
+    predpovedChmu("b", 150, { stav: "spa1" }),
+    predpovedChmu("c", 130),
+    predpovedChmu("d", 95, { stav: "spa2", cas: "2026-12-23T08:00:00Z" }),   // vrchol už proběhl, SPA ale trvá
+    predpovedChmu("e", 80, { velicina: "Q", jednotka: "m3/s" }),
+    predpovedChmu("f", 100),                                                  // hladina se nezvedne
+    predpovedChmu("g", 140, { cas: "2026-12-23T09:00:00Z", stav: "sucho" }),  // maximum před posledním měřením
+    predpovedChmu("h", 200, { konec: "2026-12-23T09:00:00Z" }),               // předpověď skončila před posledním měřením
+    predpovedChmu("a", 999, { zdroj: "imgw" }),
+    predpovedChmu("neznama", 999),
+  ], prvky, "2026-12-23T10:00:00Z");
+  rovno(radky.map((r) => [r.prvek.id, r.stav, r.zmena]), [["d", "spa2", null], ["b", "spa1", 50], ["c", null, 30], ["a", null, 4], ["e", null, 75]]);
+  rovno(platne.map((r) => r.prvek.id), ["a", "b", "c", "d", "e", "f", "g"]);
+  rovno(platne.filter((r) => r.sucho).map((r) => r.prvek.id), ["g"]);
+});
+
+test("karta předpovědí ČHMÚ: počet řádků, všechny SPA jsou vidět a věty v obou jazycích", () => {
+  const prvky = Array.from({ length: 12 }, (_, i) => cilChmu(`s${i}`));
+  const html = (predpovedi, volby = {}) => predpovediChmuHtml(predpovedi, prvky, { radku: 4, rozbaleno: false, obeZeme: true, cip: () => "", ...volby });
+  const radku = (text) => text.split("<tr><td").length - 1;
+  const vzestupy = prvky.map((p, i) => predpovedChmu(p.id, 101 + i));
+  rovno([html(vzestupy), html(vzestupy, { rozbaleno: true }), html(vzestupy.slice(0, 6))].map(radku), [4, 12, 6]);
+  rovno(html(vzestupy).includes("Zobrazit všech 12"), true);
+  rovno(html(vzestupy).includes("na stanici s11, do 23.\u00a012. o 12\u00a0cm"), true);
+  const spa = prvky.map((p, i) => predpovedChmu(p.id, 200, i < 6 ? { stav: "spa1" } : {}));
+  rovno(radku(html(spa)), 6);
+  rovno(html(spa).includes("předpovězeno na 6 stanicích v Česku"), true);
+  rovno([html([]), html(vzestupy.slice(0, 1).map((p) => ({ ...p, nejvyssi: { ...p.nejvyssi, hodnota: 90 } })))].map(radku), [0, 0]);
+  nastavJazyk("en");
+  try {
+    rovno(html(vzestupy).includes("covers 12 stations"), true);
+    rovno(html(spa.slice(0, 1)).includes("forecast at 1 station in Czechia"), true);
+  } finally { nastavJazyk("cs"); }
+});
+
+test("přesnost předpovědí za ústav je vážená počtem porovnání", () => {
+  const stanice = [
+    { predstih: { 24: { dvojic: 30, abs_chyba: 2, setrvalost: 6 }, 48: { dvojic: 0, abs_chyba: null, setrvalost: null } } },
+    { predstih: { 24: { dvojic: 10, abs_chyba: 6, setrvalost: 10 }, 48: { dvojic: 0, abs_chyba: null, setrvalost: null } } },
+  ];
+  rovno(souhrnPresnosti(stanice, [24, 48]), [{ hodin: 24, dvojic: 40, stanic: 2, chyba: 3, setrvalost: 7 }]);
+});
+
+test("výstrahy IMGW: souhrnná věta, sucho bez stupně a zkrácení dlouhého seznamu", () => {
+  const vystraha = (udaje) => ({ cislo: "1", druh: "vzestup", stupen: 1, od: "2026-12-24T06:00:00Z", do: "2026-12-25T07:00:00Z", jev: "",
+    pravdepodobnost: 80, prubeh: null, oblasti: [{ nazev: "Olza <b>", vojvodstvi: [] }], ...udaje });
+  const html = (vystrahy, volby) => vystrahyHtml({ zkontrolovano: "2026-12-24T10:00:00Z", vystrahy }, { ted: cas("2026-12-24T11:00:00Z"), ...volby });
+  const sucho = html([vystraha(), vystraha({ druh: "sucho", stupen: null, do: null })]);
+  rovno(["1 výstrahu před vzestupem hladin a 1 výstrahu před hydrologickým suchem", "do odvolání", "1. stupeň", "Olza &lt;b&gt;"]
+    .map((text) => sucho.includes(text)), [true, true, true, true]);
+  rovno(sucho.includes("null"), false);
+  const pocetPolozek = (text) => text.split('<li class="vystraha"').length - 1;
+  const mnoho = Array.from({ length: 8 }, () => vystraha());
+  rovno([pocetPolozek(html(mnoho)), pocetPolozek(html(mnoho, { rozbaleno: true })), pocetPolozek(html(mnoho.slice(0, 6)))], [5, 8, 6]);
+  rovno(html([]).includes("žádnou hydrologickou výstrahu"), true);
+  rovno(html([], { ted: cas("2026-12-24T15:00:00Z") }).includes("nemusí být aktuální"), true);
+  rovno(vystrahyHtml({ zkontrolovano: null, vystrahy: [] }).includes("při příštím stahování"), true);
+});
+
+// Rozdělení stránek
+
+test("rámeček stanice má v hlavičce její název, tok, zemi a značku podle stavu", () => {
+  const prvek = document.createElement("div");
+  prvek.innerHTML = ramecekStanice({ nazev: "Olza <b>", tok: "Odra", zdroj: "imgw", stav: "pl_vystrazny" }, { kod: "stanice", uroven: 4 }, "<p>obsah</p>");
+  rovno([prvek.querySelector("h4").textContent, prvek.querySelector(".stanice-nazev p").textContent, prvek.querySelector(".stanice-volby")],
+    ["Olza <b>", "Odra · Polsko", null]);
+  rovno([...prvek.querySelector(".znacka").classList], ["znacka", "pl_vystrazny", "imgw"]);
+  rovno(prvek.firstElementChild.getAttribute("aria-labelledby"), prvek.querySelector("h4").id);
+  // stanice z adresy, která v databázi není
+  prvek.innerHTML = ramecekStanice({ nazev: "123", stav: "bez_dat" }, { kod: "stanice" }, "");
+  rovno([prvek.querySelector("h3").textContent, prvek.querySelector(".stanice-nazev p").textContent, prvek.querySelector(".znacka .ikona") !== null], ["123", "", true]);
+});
+
+test("rozcestník stránky má tlačítko ke každému oddílu, chybějící oddíl vybrat nejde", () => {
+  const prvek = document.createElement("div");
+  prvek.innerHTML = hlavaStranky("Analýza", "popis", [["povodi", "mapa", "Povodí"], ["srovnani", "srovnat", "Srovnání", true]]);
+  rovno([...prvek.querySelectorAll("nav button")].map((b) => [b.dataset.oddil, b.textContent.trim(), b.disabled]),
+    [["povodi", "Povodí", false], ["srovnani", "Srovnání", true]]);
+});
+
+// Vysvětlivky
+
+test("vysvětlivky mají název a text v obou jazycích", () => {
+  rovno(Object.entries(POJMY).filter(([, udaje]) => udaje.length !== 4 || udaje.some((text) => !text.trim())), []);
+  rovno(pojem("spa", "SPA").includes('data-pojem="spa"'), true);
+});
+
+test("vysvětlivka se vejde do okna, u dolního okraje je nad pojmem", () => {
+  const okno = { sirka: 400, vyska: 600 }, velikost = { sirka: 300, vyska: 100 };
+  rovno(polohaVysvetlivky({ left: 20, top: 50, bottom: 70 }, velikost, okno), { vlevo: 20, shora: 78, nahoru: false });
+  rovno(polohaVysvetlivky({ left: 350, top: 550, bottom: 570 }, velikost, okno), { vlevo: 92, shora: 442, nahoru: true });
+  // když není místo nahoře ani dole, zůstane aspoň celá v okně
+  rovno(polohaVysvetlivky({ left: 20, top: 60, bottom: 80 }, velikost, { sirka: 400, vyska: 160 }), { vlevo: 20, shora: 52, nahoru: false });
+});
+
+// Srovnání stanic
+
+const zaokrouhli = (x, mist = 0) => Math.round(x * 10 ** mist) / 10 ** mist;
+
+test("vzdálenost po povrchu Země v kilometrech", () => {
+  // Bohumín až Gozdowice, na elipsoidu WGS 84 je to 422,0 km
+  rovno(zaokrouhli(vzdalenost([49.9196, 18.328], [52.7631, 14.3167]), 1), 421.3);
+  rovno(vzdalenost([50, 17], [50, 17]), 0);
+});
+
+test("hraniční řeka se najde pod českým i polským názvem, stanice jdou po proudu", () => {
+  rovno([nazvyReky("Olza"), nazvyReky("Olše"), nazvyReky("Odra")], [["Olše", "Olza"], ["Olše", "Olza"], ["Odra"]]);
+  const prvky = [
+    prvekStanice("I2", { tok: "Olza", km: 40 }), prvekStanice("I1", { tok: "Olza", km: 72 }), prvekStanice("I3", { tok: "Odra", km: 1 }),
+    prvekStanice("2", { zdroj: "chmu", tok: "Olše" }), prvekStanice("1", { zdroj: "chmu", tok: "Olše" }),
+  ];
+  rovno(staniceNaRece(prvky, "Olše").map((p) => p.id), ["1", "2", "I1", "I2"]);
+});
+
+test("řada si drží barvu, když se jiná stanice odebere", () => {
+  const mista = pridelMista(new Map(), ["a", "b", "c"]);
+  rovno([...mista], [["a", 0], ["b", 1], ["c", 2]]);
+  rovno([...pridelMista(mista, ["a", "c"])], [["a", 0], ["c", 2]]);
+  rovno([...pridelMista(mista, ["a", "c", "d", "e"])], [["a", 0], ["c", 2], ["d", 1], ["e", 3]]);
+});
+
+test("barvy řad se nevymýšlejí, od deváté se opakují s čárkováním", () => {
+  const vzhledy = Array.from({ length: 32 }, (_, misto) => JSON.stringify(vzhledRady(misto)));
+  rovno(new Set(vzhledy).size, 32);
+  rovno([vzhledRady(0), vzhledRady(7).barva, vzhledRady(8).barva], [{ barva: "--rada-1", carkovani: [] }, "--rada-8", "--rada-1"]);
+  rovno([vzhledRady(8).carkovani.length > 0, vzhledRady(32), vzhledRady(90)],
+    [true, { barva: "--rada-dalsi", carkovani: [] }, { barva: "--rada-dalsi", carkovani: [] }]);
+});
+
+test("období srovnání: poslední dny včetně toho s posledním měřením, celý rok a neúplný rok", () => {
+  rovno(oknoObdobi("30d", "2026-12-24"), { krok: "hodina", od: "2026-11-25", do: "2026-12-24" });
+  rovno(oknoObdobi("vse", "2026-12-24"), { krok: "mesic", od: "1800-01-01", do: "2026-12-24" });
+  rovno(oknoObdobi("1997", "2026-12-24"), { krok: "den", od: "1997-01-01", do: "1997-12-31" });
+  rovno(oknoObdobi("2026", "2026-12-24"), { krok: "den", od: "2026-01-01", do: "2026-12-24" });
+});
+
+test("společná osa srovnání a body na ní", () => {
+  const dny = casovaOsa("den", cas("2026-02-27T00:00:00Z"), cas("2026-03-02T00:00:00Z"));
+  rovno(dny.map((x) => new Date(x).getUTCDate()), [27, 28, 1, 2]);
+  rovno(casovaOsa("mesic", cas("2025-11-01T00:00:00Z"), cas("2026-02-01T00:00:00Z")).map((x) => new Date(x).getUTCMonth() + 1), [11, 12, 1, 2]);
+  rovno(casovaOsa("hodina", cas("2026-02-27T10:20:00Z"), cas("2026-02-27T12:59:00Z")).length, 3);
+  rovno(srovnejNaOsu([{ cas: "2026-02-28T00:00:00Z", hodnota: 0 }, { cas: "2026-03-02T00:00:00Z", hodnota: 5 }], dny), [null, 0, null, 5]);
+});
+
+test("souhrn řady a měřítka osy", () => {
+  rovno(souhrnRady([null, 4, 2, null, 6]), { pocet: 3, prumer: 4, min: 2, max: 4 });
+  rovno(souhrnRady([null, null]), null);
+  const udaje = { prumer: 40, plocha: 4000 };
+  rovno(["hodnoty", "procenta", "odchylka", "km2"].map((meritko) => vMeritku(50, meritko, udaje)), [50, 125, 10, 12.5]);
+  rovno([vMeritku(null, "procenta", udaje), vMeritku(5, "procenta", { prumer: 0 }), vMeritku(5, "km2", { prumer: 1, plocha: null })], [null, null, null]);
+  rovno([platneMeritko("Q", "km2"), platneMeritko("H", "km2"), platneMeritko("T", "odchylka")], ["km2", "hodnoty", "hodnoty"]);
+});
+
+test("popisky na konci čar se nepřekryjí a zůstanou v grafu", () => {
+  rovno(rozestup([10, 12, 80], 16, 8, 100), [10, 26, 80]);
+  rovno(rozestup([90, 95, 99], 16, 8, 100), [68, 84, 100]);
+  rovno(rozestup([2], 16, 8, 100), [8]);
 });
 
 // Výpis výsledků

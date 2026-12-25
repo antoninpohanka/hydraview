@@ -36,7 +36,7 @@ export function hydrologickyRok(datum) {
   return mesic >= 11 ? rok + 1 : rok;
 }
 
-// Zimy bez záznamu IMGW neuvádí, v rozsahu od-do je doplníme nulami (graf pak nemá mezery mezi sloupci).
+// zimy bez záznamu doplníme nulami, aby graf neměl mezery mezi sloupci
 export function doplnZimy(zimy, od, doRoku) {
   const podle = new Map(zimy.map((z) => [z.rok, z]));
   const prvni = Math.min(od ?? Infinity, ...zimy.map((z) => z.rok));
@@ -50,8 +50,7 @@ export function doplnZimy(zimy, od, doRoku) {
   return vysledek;
 }
 
-// Zimy od-do rozdělené po desetiletích jako u klimatických normálů (hydrologické roky 1981 až 1990 atd.).
-// Krátký okraj řady (méně než 5 zim) připojíme k sousednímu desetiletí, aby průměr nestál na jedné či dvou zimách.
+// dělení po desetiletích (krátký okraj pod 5 zim připojíme k sousednímu úseku)
 export function desetiletiZim(prvni, posledni) {
   const useky = [];
   for (let od = Math.floor((prvni - 1) / 10) * 10 + 1; od <= posledni; od += 10) {
@@ -62,7 +61,7 @@ export function desetiletiZim(prvni, posledni) {
   return useky;
 }
 
-// Průměrný počet dní s ledem za zimu v daném rozsahu (zimy bez záznamu jako nula).
+// průměr dní s ledem za zimu v zadaném rozsahu (zimy bez záznamu jako 0)
 export function prumerDniLedu(zimy, od, doRoku) {
   const vyber = zimy.filter((z) => z.rok >= od && z.rok <= doRoku);
   return vyber.length ? vyber.reduce((soucet, z) => soucet + z.dni_ledu, 0) / vyber.length : null;
@@ -72,7 +71,7 @@ export function legendaLedu() {
   return SKUPINY_LEDU.map((s) => `<span><b style="color:var(${s.barva})">■</b> ${f.bezpecne(t(s.cs, s.en))}</span>`).join("");
 }
 
-// Popis jednoho dne do bublinky kalendáře: jev (polsky), podíl pokrytí, tloušťka ledu a zarůstání.
+// text do popisky dne v kalendáři (jev, pokrytí, tloušťka ledu, zarůstání)
 function popisDne(den) {
   const casti = [];
   if (den.kod !== null && den.kod !== undefined) {
@@ -85,7 +84,7 @@ function popisDne(den) {
   return `${f.datum(den.den)}: ${casti.join(", ")}`;
 }
 
-// Kalendář zimy: řádky jsou měsíce (listopad až duben a případně další měsíce s ledem), sloupce dny 1 až 31.
+// kalendář zimy: řádky jsou měsíce (listopad až duben a případně další s ledem), sloupce dny 1 až 31
 export function kalendarZimy(dny, rok) {
   const led = dny.filter((d) => d.kod !== null && d.kod !== undefined);
   const podle = new Map(led.map((d) => [d.den, d]));
@@ -123,12 +122,12 @@ export function kalendarZimy(dny, rok) {
     <span></span>${cisla.join("")}${radky.join("")}</div>`;
 }
 
-// Věta o jedné zimě: počet dní s ledem, první a poslední den, nejzávažnější jev a nejvyšší tloušťka ledu.
+// souhrnná věta o jedné zimě
 export function vetaZimy(zima) {
   if (!zima) return "";
   if (!zima.dni_ledu && !zima.dni_zarustani) {
-    return t(`V zimě ${nazevZimy(zima.rok)} IMGW na stanici žádné ledové jevy neuvádí.`,
-      `IMGW reports no ice phenomena at the station in winter ${nazevZimy(zima.rok)}.`);
+    return t(`V zimě ${nazevZimy(zima.rok)} IMGW u této stanice neuvádí žádné ledové jevy.`,
+      `IMGW reports no ice phenomena at this station in winter ${nazevZimy(zima.rok)}.`);
   }
   const dni = (n) => f.pocet(n, ["den", "dny", "dní"], ["day", "days"]);
   const casti = [];
@@ -148,7 +147,7 @@ export function vetaZimy(zima) {
   return casti.join(" ");
 }
 
-// Sloupcový graf dní s ledovými jevy po zimách, rozdělený podle skupin jevů.
+// sloupcový graf dní s ledovými jevy po zimách rozdělený podle skupin
 export function grafZim(canvas, zimy, { priVyberu = null } = {}) {
   return new JednoduchyGraf(canvas, () => ({
     type: "bar",

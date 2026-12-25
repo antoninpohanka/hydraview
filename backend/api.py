@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend import analyza, db, dotazy, export
 
-VERZE = "1.3"
+VERZE = "1.4"
 MAX_RADKU_EXPORTU = 1_000_000        # limit listu v Excelu je 1 048 576
 
 POPIS_API = """
@@ -121,15 +121,30 @@ def stanice(spojeni: Spojeni,
 
 
 @router.get("/predpovedi", tags=["přehled"],
-            summary="Poslední běh předpovědi ČHMÚ u všech stanic území: nejvyšší hodnota a stav")
-def predpovedi_uzemi(spojeni: Spojeni):
-    return dotazy.prehled_predpovedi(spojeni)
+            summary="Poslední běh předpovědi ČHMÚ a IMGW u všech stanic území: nejvyšší hodnota a stav")
+def predpovedi_uzemi(spojeni: Spojeni, zdroj: Annotated[Zdroj | None, Query(
+        description="jen předpovědi ČHMÚ (chmu, po hodinách) nebo IMGW (imgw, jedna hodnota na den, 6:00 UTC), "
+                    "bez něj obě")] = None):
+    return dotazy.prehled_predpovedi(spojeni, zdroj)
+
+
+@router.get("/predpovedi/presnost", tags=["přehled"],
+            summary="Přesnost předpovědí vodního stavu ČHMÚ a IMGW u všech stanic území, 24, 48 a 72 hodin předem")
+def presnost_uzemi(spojeni: Spojeni, dni: Annotated[int, Query(
+        ge=7, le=3653, description="kolik dní do posledního běhu předpovědi")] = dotazy.DNI_PRESNOSTI):
+    return dotazy.presnost_uzemi(spojeni, dni)
+
+
+@router.get("/vystrahy", tags=["přehled"],
+            summary="Platné hydrologické výstrahy IMGW pro povodí Odry (povodně, prudké vzestupy hladin a sucho)")
+def vystrahy(spojeni: Spojeni):
+    return dotazy.vystrahy(spojeni, datetime.now(timezone.utc))
 
 
 @router.get("/analyza/povodi", tags=["analýza"],
             summary="Průtok za posledních N dní proti dlouhodobému měsíčnímu průměru, všechny stanice území")
 def analyza_povodi(spojeni: Spojeni, dni: Annotated[int, Query(
-        ge=7, le=365, description="kolik dní do posledního měření v území")] = analyza.DNI_POVODI,
+        ge=1, le=365, description="kolik dní do posledního měření v území")] = analyza.DNI_POVODI,
         zdroj: Annotated[Zdroj, Query(description="české stanice s normály ČHMÚ (chmu), nebo polské s normály "
                                                   "z měsíčních průměrů IMGW za 1991–2020 (imgw)")] = "chmu"):
     return analyza.povodi_proti_normalu(spojeni, dni, zdroj)
@@ -152,10 +167,11 @@ def rada(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelici
 
 
 @router.get("/stanice/{stanice_id}/predpoved", tags=["data"],
-            summary="Předpověď ČHMÚ (bez počátku poslední běh)")
+            summary="Předpověď ČHMÚ nebo IMGW (bez počátku poslední běh)")
 def predpoved(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelicinaPredpovedi = "H",
               pocatek: Annotated[str | None, Query(
-                  description="počátek běhu (čas jeho první hodnoty), např. 2026-10-18T05:00:00Z")] = None):
+                  description="počátek běhu, např. 2026-10-18T05:00:00Z (u ČHMÚ čas první hodnoty, u IMGW 6:00 UTC "
+                              "dne komunikátu)")] = None):
     s = _stanice_nebo_404(spojeni, stanice_id)
     vysledek = dotazy.predpoved(spojeni, s["id"], velicina, pocatek)
     if vysledek is None:
@@ -183,7 +199,7 @@ def behy(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelici
 
 
 @router.get("/stanice/{stanice_id}/presnost", tags=["data"],
-            summary="Přesnost předpovědí ČHMÚ podle předstihu, se srovnáním se setrvalým stavem")
+            summary="Přesnost předpovědí ČHMÚ nebo IMGW podle předstihu, se srovnáním se setrvalým stavem")
 def presnost(stanice_id: OznaceniStanice, spojeni: Spojeni, velicina: ParametrVelicinaPredpovedi = "H",
              od: Annotated[str | None, Query(description="jen běhy s počátkem od, včetně")] = None,
              do: Annotated[str | None, Query(description="jen běhy s počátkem do, včetně")] = None):

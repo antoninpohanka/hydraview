@@ -24,7 +24,7 @@ from backend import db
 from backend.pipeline import fetch, imgw, imgw_archiv, load, parse, run
 from backend.pipeline.imgw_archiv import Souhrn
 from backend.pipeline.parse import ChybaFormatu, rozeber_imgw, rozeber_metadata
-from tests.server_chmu import ServerCHMU
+from tests.server_chmu import ServerCHMU, bez_predpovedi_imgw
 from tests.test_imgw import CHALUPKI, SIENIAWKA, ciselnik, obal_imgw, zaznam_imgw
 from tests.test_parse import obal_metadat, vzorek_metadata_stanic
 
@@ -56,7 +56,7 @@ def telemetrie(radky: dict, rok=2026, mesic=11) -> bytes:
                       for kod, seznam in radky.items()})
 
 
-# Denní soubory v podobách, ve kterých je IMGW vydal (kódování, oddělovače a uvozovky se liší)
+# denní soubory v různých formátech IMGW (kódování, oddělovače, uvozovky)
 
 def radek_2022(cislo, rok, poradi, den, h, q, t, kalendarni, nazev="CHAŁUPKI"):
     return f'" {cislo}","{nazev}","Odra (1)","{rok}","{poradi:02d}","{den:02d}",{h},{q},{t},"{kalendarni:02d}"'
@@ -80,8 +80,7 @@ def denni(jmeno: str, radky: list, kodovani="cp1250", bom=False) -> bytes:
     return zip_bajty({jmeno.removesuffix(".zip") + ".csv": (b"\xef\xbb\xbf" if bom else b"") + text})
 
 
-# Ledové jevy (zjaw) v podobách do roku 2022, 2023, 2024 a 2025. Měsíční charakteristiky (mies) mají stejné
-# sloupce jako denní data (místo dne ukazatel extrému), píšou se proto pomocí radek_2022 až radek_2025.
+# ledové jevy (zjaw) pro ročníky <= 2022, 2023, 2024 a 2025 (mies sdílí radek_2022 až radek_2025)
 
 def jev_2022(cislo, rok, poradi, den, tloustka, kod, podil, zarustani):
     return (f'" {cislo}","CHAŁUPKI","Odra (1)","{rok}","{poradi:02d}","{den:02d}",{tloustka},"{kod}","{podil}",'
@@ -103,9 +102,7 @@ def jev_2025(cislo, rok, poradi, den, tloustka, kod, podil, zarustani):
                     + [f'"{pole}"' if pole else "" for pole in (kod, podil, zarustani)])
 
 
-# Půlroční a roční charakteristiky (polr), výskyt od a do jako "RRRR,MM,DD,HH,MI" (bez hodiny a minuty, nebo jen
-# rok a měsíc). Do roku 2022 rok, měsíc, den a hodina, v roce 2023 se středníky a se sekundou, ale pole do má podle
-# veličiny 6, 5 nebo 3 pole, od roku 2024 s minutou a v roce 2024 s hlavičkou.
+# půlroční a roční charakteristiky (polr) s různým počtem polí výskytu od/do podle ročníku
 
 def _pole_vyskytu(text, poli, uvozovky):
     casti = text.split(",") if text else []
@@ -745,7 +742,7 @@ class TestZapis(SeSouborem):
         self.assertEqual([radek for radek in self.hodnoty("H") if radek[1].startswith("2026-11")], [])
 
 
-# Stahování proti lokálnímu serveru (archiv IMGW, API IMGW i historický číselník ČHMÚ na jednom serveru)
+# Stahování proti lokálnímu serveru
 
 def vypis_apache(polozky: dict, nadrazena="/data/") -> str:
     radky = ['<html><body><table>',
@@ -1189,6 +1186,7 @@ class TestKolo(SeServerem):
 
     def setUp(self):
         super().setUp()
+        bez_predpovedi_imgw(self)
         self.vydej_denni(2025, "codz_2025.zip", DENNI_2025, CAS_2025)
         self.server.pridej("Hydro/2026/Hydro_2026-11.zip", TELEMETRIE_11)
         self.server.pridej("hydrology/historical/metadata/meta2.json", historicky_ciselnik(),
@@ -1209,7 +1207,7 @@ class TestKolo(SeServerem):
         pocty = dict(spojeni.execute("SELECT tscon_id, COUNT(*) FROM observation GROUP BY tscon_id").fetchall())
         self.assertEqual(pocty, {"H": 4, "Q": 3, "TH": 1, "HD": 2, "QD": 2, "TD": 1})
         self.assertTrue(os.path.exists(os.path.join(self.s["metadata_hist"], "meta2.json")))
-        self.assertIn("databáze, měření: 0 -> 13 (+13)", self.zpravy())
+        self.assertIn("databáze, měření: +13\n", self.zpravy())
 
     def test_hodinove_kolo_doplnuje_telemetrii_a_rocni_archiv(self):
         with mock.patch.object(run, "_kolo"), mock.patch.object(run.imgw, "krok"), \

@@ -103,7 +103,7 @@ export function cislo(hodnota, velicina = null) {
   return zapisovac(Intl.NumberFormat, CISLA[velicina] ?? CISLA.obecny).format(hodnota);
 }
 
-// podíl 0–1 jako celá procenta podle jazyka (česky „70 %“ s nezlomitelnou mezerou, anglicky „70%“)
+// podíl 0 až 1 jako celá procenta podle jazyka (česky „70 %“ s nezlomitelnou mezerou, anglicky „70%“)
 export function procenta(podil) {
   return zapisovac(Intl.NumberFormat, { style: "percent", maximumFractionDigits: 0 }).format(podil);
 }
@@ -135,8 +135,7 @@ export function datum(text) {
   return zapisovac(Intl.DateTimeFormat, datumVolby()).format(cas);
 }
 
-// Výskyt extrému IMGW: "YYYY-MM-DD HH:MM" nebo "YYYY-MM-DD" ukážeme jako datum, "YYYY-MM" jako měsíc,
-// bez data aspoň hydrologický rok.
+// výskyt extrému IMGW: datum, měsíc, nebo aspoň hydrologický rok
 export function datumVyskytu(vyskyt) {
   if (!vyskyt) return "";
   if (vyskyt.datum && /^\d{4}-\d{2}-\d{2}/.test(vyskyt.datum)) return datum(vyskyt.datum.slice(0, 10));

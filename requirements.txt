@@ -7,5 +7,6 @@ pyogrio          # čtení mapových vrstev pro geopandas
 openpyxl         # soubory Excelu: vymez_povodi.py a export z API
 fastapi          # webové API (backend/api.py)
 uvicorn          # server, na kterém API běží
+pypdf            # denní komunikát IMGW v PDF s předpovědí vodních stavů (backend/pipeline/imgw_komunikat.py)
 httpx2           # jen pro testy API (TestClient)
 tzdata           # časová pásma na Windows: místní čas v exportu z API a ve výpisech archivu IMGW

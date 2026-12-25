@@ -49,7 +49,7 @@ def krok(prubeh, zkouska: bool = False, ted: datetime | None = None) -> None:
             log.exception("IMGW: neočekávaná chyba při zápisu dílčích povodí")
 
 
-# {číslo stanice: dílčí povodí}, nebo None, když seznam chybí nebo nejde přečíst.
+# vrací {číslo stanice: povodí}, při chybě None
 def stanice_ke_stazeni(prubeh, zkouska: bool) -> dict | None:
     try:
         stanice = nacti_seznam(SEZNAM_STANIC)
@@ -137,8 +137,7 @@ def stahni(prubeh, stanice: dict, ted: datetime) -> str | None:
     return _uloz(prubeh, ted, obal)
 
 
-# Záznamy stanic ze seznamu v pořadí seznamu, beze změny (číslo jako text kontroluje až parser).
-# Vrátí (záznamy, čísla stanic, které v odpovědi nejsou).
+# vybere záznamy v pořadí seznamu (formát čísla ověří až parser), vrací (záznamy, chybějící)
 def vyber_stanice(odpoved: list, stanice: dict) -> tuple[list[dict], list[str]]:
     podle_cisla = {}
     opakovane = set()
@@ -212,7 +211,7 @@ def zapis_cekajici(prubeh) -> int:
     return souboru
 
 
-# ZIP s jediným souborem JSON má asi desetinu velikosti. Původní se smaže až po uložení archivu.
+# ZIP má zhruba desetinu velikosti JSONu, původní soubor mažeme až po uložení archivu
 def archivuj(cesta: str, cil: str) -> None:
     with open(cesta, "rb") as soubor:
         obsah = soubor.read()
@@ -240,8 +239,7 @@ def _odloz(prubeh, cesta: str) -> None:
         prubeh.chyba(f"{cesta}: soubor nejde přejmenovat na {VADNY} ({chyba}), příští kolo ho zkusí znovu")
 
 
-# Dílčí povodí stanic v databázi podle seznamu. Stanice mimo seznam (i vypnuté znakem #) dostanou NULL,
-# stejně jako české stanice mimo vymezení v chp_2.
+# aktualizuje dílčí povodí podle seznamu (stanice mimo seznam a zakomentované dostanou NULL)
 def zapis_povodi(prubeh, stanice: dict) -> int:
     prirazeni = {parse.PREDPONA_IMGW + cislo: povodi for cislo, povodi in stanice.items()}
     try:

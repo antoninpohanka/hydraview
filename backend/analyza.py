@@ -20,7 +20,7 @@ MAX_DNU = 400 * 366
 MIN_POKRYTI_CHMU = 0.9        # min. pokrytí období pro srovnání s Qa z ČHMÚ (i s SSQ z IMGW)
 
 DNI_POVODI = 30
-MIN_DNU_POVODI = 20
+MIN_DNU_POVODI = 20           # u kratších období stačí dvě třetiny dní
 
 
 def denni_rada(spojeni, stanice_id: str, velicina: str) -> list[tuple[date, float, bool]]:
@@ -176,9 +176,7 @@ def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
     }
 
 
-# Údaje z charakteristik IMGW pro zvolenou veličinu: roční extrémy po hydrologických letech (okamžité hodnoty
-# z půlročních charakteristik), charakteristické hodnoty NN až WW, srovnání průměru SS s průměrem denních dat
-# a ledové jevy po zimách (ty na veličině nezávisí).
+# údaje z charakteristik IMGW pro zvolenou veličinu (roční extrémy, NN až WW, srovnání SS a ledové jevy)
 def _udaje_imgw(spojeni, stanice_id: str, velicina: str, rada) -> dict:
     roky = dotazy.rocni_imgw(spojeni, stanice_id, velicina)
     charakteristicke = dotazy._charakteristicke(roky)
@@ -194,8 +192,7 @@ def _udaje_imgw(spojeni, stanice_id: str, velicina: str, rada) -> dict:
     }
 
 
-# Průměr SS, který IMGW uvádí po hydrologických letech normálového období, proti průměru denních dat v databázi
-# za stejné období (1. 11. 1990 až 31. 10. 2020).
+# průměr SS za normálové období proti průměru denních dat v DB (1. 11. 1990 až 31. 10. 2020)
 def _srovnani_s_imgw(rada, charakteristicke: dict | None) -> dict | None:
     if not charakteristicke or charakteristicke["SS"] is None:
         return None
@@ -300,8 +297,7 @@ def _dny_ve_stavech(rada, velicina: str, limity: dict, spa_podle: str | None) ->
     }
 
 
-# Počty dní ve výstražném a poplachovém stavu (podle vodního stavu) a v suchu (průtok pod SNQ) u polské
-# stanice, pravidla jako v dotazy.urci_stav_imgw.
+# počty dní ve výstražném/poplachovém stavu (H) a v suchu pod SNQ (Q), pravidla jako dotazy.urci_stav_imgw
 def _dny_ve_stavech_imgw(rada, velicina: str, limity: dict) -> dict | None:
     vystrazny, poplachovy, sucho = limity.get("vystrazny"), limity.get("poplachovy"), limity.get("sucho")
     if velicina == "H" and vystrazny is None and poplachovy is None:
@@ -330,11 +326,10 @@ def _dny_ve_stavech_imgw(rada, velicina: str, limity: dict) -> dict | None:
     }
 
 
-# Průměrný průtok za posledních N dní proti dlouhodobým měsíčním normálům: u českých stanic QM_AVG z ČHMÚ,
-# u polských průměr měsíčních průtoků IMGW za normálové období (měsíc musí mít aspoň MIN_LET_NORMALU let).
+# průměrný průtok za posledních N dní proti měsíčním normálům (QM_AVG u ČHMÚ, průměr IMGW za normálové období)
 def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") -> dict:
     nejnovejsi = dotazy.nejnovejsi_mereni(spojeni, zdroj)
-    vysledek = {"zdroj": zdroj, "od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, dni),
+    vysledek = {"zdroj": zdroj, "od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, math.ceil(dni * 2 / 3)),
                 "obdobi_normalu": None, "stanice": []}
     if nejnovejsi is None:
         return vysledek
@@ -381,8 +376,7 @@ def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") ->
     return vysledek
 
 
-# Měsíční normály průtoku polských stanic {stanice: {kalendářní měsíc: průměr}} z měsíčních průměrů IMGW
-# za normálové období. Měsíce jsou v souborech IMGW po hydrologickém roce (1 = listopad).
+# měsíční normály průtoku polských stanic {stanice: {kalendářní měsíc: průměr}} z IMGW (1 = listopad)
 def _normaly_imgw(spojeni) -> dict:
     normaly = {}
     for station_id, poradi, prumer in spojeni.execute("""

@@ -601,7 +601,8 @@ class TestStavbaDatabaze(unittest.TestCase):
         self.addCleanup(spojeni.close)
         self.assertEqual(db.pocty(spojeni), {"indicator": 0, "station": 0, "station_limit": 0, "station_imgw": 0,
                                              "observation": 0, "forecast": 0, "characteristic": 0,
-                                             "rating_curve": 0, "phenomenon_imgw": 0, "period_imgw": 0})
+                                             "rating_curve": 0, "phenomenon_imgw": 0, "period_imgw": 0,
+                                             "warning_imgw": 0})
 
     def test_databaze_vznikne_i_se_slozkou(self):
         db.pripoj(self.databaze).close()

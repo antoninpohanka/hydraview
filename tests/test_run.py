@@ -26,7 +26,7 @@ from unittest import mock
 
 from backend import db
 from backend.pipeline import fetch, imgw, load, parse, run
-from tests.server_chmu import ServerCHMU
+from tests.server_chmu import ServerCHMU, bez_predpovedi_imgw
 from tests.test_imgw import CHALUPKI, CIZI_ZAZNAM, POVODI, SIENIAWKA, zaznam_imgw
 from tests.test_parse import (VYMEZENI_CSV, obal_metadat, umely_radek_katalogu, vzorek_ciselnik,
                               vzorek_ciselnik_historical, vzorek_denni, vzorek_katalog, vzorek_krivka,
@@ -132,6 +132,7 @@ class TestKola(unittest.TestCase):
         self.hodiny_imgw = zaplata.start()
         self.addCleanup(zaplata.stop)
         self.nastav_hodiny_imgw(TED + timedelta(minutes=5))
+        bez_predpovedi_imgw(self)
         with open(os.path.join(self.koren, run.VYMEZENI), "w", encoding="utf-8", newline="") as soubor:
             soubor.write(VYMEZENI_CSV)
         self.naplnit_server()
@@ -182,7 +183,7 @@ class TestKola(unittest.TestCase):
 
     # Pomocné metody
 
-    # Celý seznam stanic IMGW: Chałupki, Sieniawka a stanice, která v seznamu ke stahování není.
+    # celý seznam stanic IMGW: Chałupki, Sieniawka a jedna cizí stanice
     def odpoved_imgw(self, **zmeny_chalupek):
         self.server_imgw.pridej("", [zaznam_imgw(CHALUPKI, **zmeny_chalupek), zaznam_imgw(SIENIAWKA),
                                      zaznam_imgw(CIZI_ZAZNAM)])
@@ -244,7 +245,12 @@ class TestKola(unittest.TestCase):
 class TestBeznyProvoz(TestKola):
 
     def test_prvni_kolo(self):
-        self.assertEqual(self.kolo(), 0)
+        # řádky velkých tabulek kolo nepočítá, na databázi se stovkami milionů měření to trvá několik minut
+        with mock.patch.object(db, "pocet_radku", side_effect=AssertionError("kolo počítá řádky tabulek")):
+            self.assertEqual(self.kolo(), 0)
+        for tabulka in ("observation", "forecast", "station", "characteristic", "rating_curve"):
+            pribylo = self.dotaz(f"SELECT COUNT(*) FROM {tabulka}")[0][0]
+            self.assertIn(f"databáze, {db.TABULKY[tabulka]}: +{pribylo}\n", self.zpravy())
         self.assertTrue(self.existuje("metadata", "meta1-20261009.json"))
         self.assertTrue(self.existuje("metadata", "meta2-20261009.json"))
         self.assertFalse(self.existuje("metadata", "meta1-20261008.json"))
@@ -273,6 +279,7 @@ class TestBeznyProvoz(TestKola):
         self.vymaz_zpravy()
         self.assertEqual(self.kolo(recent_od=None), 0)
         self.assertEqual(self.pocty(), pred)
+        self.assertNotIn("databáze, ", self.zpravy())
         self.assertEqual(self.server.pocet_dotazu("recent/metadata/"), 0)
         self.assertIn("now: beze změny: 2", self.zpravy())
         self.assertEqual(self.dotazy_recent(), [f"recent/data/20261008_{BUDISOV}.json"])
@@ -1298,7 +1305,7 @@ class TestIMGW(TestKola):
                         zpravy.index("IMGW: stanic v seznamu: 2, v odpovědi: 2 (z 3 záznamů)"))
         self.assertIn("IMGW: zapsáno souborů: 1, měření: 5 (nových: 5)", zpravy)
         self.assertIn("IMGW: dílčí povodí nastaveno nebo změněno u stanic: 2", zpravy)
-        self.assertIn("databáze, údaje stanic IMGW: 0 -> 2 (+2)", zpravy)
+        self.assertIn("databáze, údaje stanic IMGW: +2\n", zpravy)
 
     def test_kazde_kolo_novy_soubor(self):
         self.kolo()
@@ -1387,7 +1394,7 @@ class TestIMGW(TestKola):
         self.assertNotIn("IMGW", self.zpravy())
 
     def test_databaze_jde_postavit_znovu_ze_souboru(self):
-        # i z komprimovaného archivu; dílčí povodí v souborech nejsou, load je vezme ze seznamu stanic
+        # i z komprimovaného archivu, dílčí povodí si load vezme ze seznamu stanic
         self.kolo()
         self.odpoved_imgw(stan_wody="150", stan_wody_data_pomiaru="2026-10-10 12:20:00")
         self.kolo(ted=TED + timedelta(hours=1), recent_od=None)

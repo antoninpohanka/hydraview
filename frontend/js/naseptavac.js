@@ -1,4 +1,5 @@
-// Našeptávač stanic pro hledání na záložkách Přehled a Analýza (na Mapě se filtruje přímo seznam).
+// Našeptávač stanic pro hledání na záložkách Přehled a Analýza (na Mapě se filtruje přímo seznam) a pro přidávání
+// stanic do srovnání.
 
 import * as f from "./format.js";
 import { locale, t } from "./jazyk.js";
@@ -8,10 +9,12 @@ import { stav, stylBarvy, znacka } from "./stavy.js";
 const NEJVIC = 8;
 
 export class Naseptavac {
-  constructor(pole, seznam, { priVyberu }) {
+  // predpona odliší id návrhů, když je na stránce našeptávačů víc
+  constructor(pole, seznam, { priVyberu, predpona = "navrh" }) {
     this.pole = pole;
     this.seznam = seznam;
     this.priVyberu = priVyberu;
+    this.predpona = predpona;
     this.stanice = [];
     this.nalezene = [];
     this.aktivni = -1;
@@ -78,7 +81,7 @@ export class Naseptavac {
 
   #vykresli() {
     this.seznam.innerHTML = this.nalezene.length ? this.nalezene.map((s, i) => `
-      <li id="navrh-${i}" role="option" data-id="${f.bezpecne(s.id)}" aria-selected="${i === this.aktivni}"
+      <li id="${this.predpona}-${i}" role="option" data-id="${f.bezpecne(s.id)}" aria-selected="${i === this.aktivni}"
           style="${stylBarvy(s.stav)}">
         ${znacka(s.stav, s.zdroj)}
         <span class="text"><strong>${f.bezpecne(s.nazev)}</strong>
@@ -95,7 +98,7 @@ export class Naseptavac {
       li.setAttribute("aria-selected", String(i === this.aktivni));
       if (i === this.aktivni) li.scrollIntoView({ block: "nearest" });
     });
-    if (this.aktivni >= 0) this.pole.setAttribute("aria-activedescendant", `navrh-${this.aktivni}`);
+    if (this.aktivni >= 0) this.pole.setAttribute("aria-activedescendant", `${this.predpona}-${this.aktivni}`);
     else this.pole.removeAttribute("aria-activedescendant");
   }
 
@@ -103,4 +106,20 @@ export class Naseptavac {
     this.zavri();
     this.priVyberu(id);
   }
+}
+
+// napojení prostého vyhledávacího pole s vyčištěním po výběru (hlavní hledání řeší app.js)
+export function pripojPole(naseptavac) {
+  const { pole, priVyberu } = naseptavac;
+  naseptavac.priVyberu = (id) => {
+    pole.value = "";
+    priVyberu(id);
+  };
+  pole.addEventListener("input", () => naseptavac.zobraz(pole.value));
+  pole.addEventListener("focus", () => naseptavac.zobraz(pole.value));
+  pole.addEventListener("blur", () => naseptavac.zavri());
+  pole.addEventListener("keydown", (u) => {
+    if (naseptavac.klavesa(u) || u.key !== "Escape") return;
+    pole.value = "";
+  });
 }

@@ -2,6 +2,7 @@
 # Ruční import: python -m backend.pipeline.load <soubory nebo složky> (i soubory z archivu IMGW, ty zapisuje imgw_archiv.py)
 
 import glob
+import json
 import logging
 import os
 import sqlite3
@@ -12,14 +13,17 @@ from backend import db
 from backend.pipeline import parse
 
 PRIPONA_PREDPOVEDI = "_F"
+KONTROLA_VYSTRAH = "imgw_vystrahy"      # řádek tabulky source_check s časem posledního stažení výstrah
 PRIPONY = (".json", ".json.zip", ".json.gz", ".csv")   # .json.zip a starší .json.gz jsou archiv IMGW
 # seznamy stanic IMGW v data/ čte stahování, ve složce je import přeskočí (zadané jménem ne)
 NEIMPORTOVAT = ("stanice_imgw.csv", "povodi_imgw.csv", "stanice_imgw_rucne.csv")
 
 # pořadí zápisu kvůli cizím klíčům (IMGW sdílí číselník ukazatelů ČHMÚ, stanice IMGW zakládají soubory z API)
 PORADI_DRUHU = ("ciselnik", "katalog", "metadata_stanic", "vymezeni", "charakteristiky", "merna_krivka", "data",
-                "imgw_hydro", "imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni")
-ARCHIV_IMGW = ("imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni")
+                "imgw_hydro", "imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni",
+                "imgw_komunikat", "imgw_komunikaty", "imgw_vystrahy")
+KOMUNIKATY_IMGW = ("imgw_komunikat", "imgw_komunikaty")
+ARCHIV_IMGW = ("imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni", "imgw_polrocni", *KOMUNIKATY_IMGW)
 
 SQL_UKAZATEL = """
 INSERT INTO indicator (tscon_id, name, unit_id, unit, source_created)
@@ -88,6 +92,23 @@ ON CONFLICT (station_id) DO UPDATE SET
 WHERE excluded.source_created >= station_imgw.source_created
 """
 
+# stejná výstraha chodí v každém kole, dokud platí nebo dokud ji IMGW nezruší
+SQL_VYSTRAHA_IMGW = """
+INSERT INTO warning_imgw (office, number, issued_ts, level, event, valid_from, valid_to, probability, course, comment,
+                          areas, first_seen, last_seen)
+VALUES (:office, :number, :issued_ts, :level, :event, :valid_from, :valid_to, :probability, :course, :comment,
+        :areas, :seen, :seen)
+ON CONFLICT (office, number, issued_ts) DO UPDATE SET
+    level = excluded.level, event = excluded.event, valid_from = excluded.valid_from, valid_to = excluded.valid_to,
+    probability = excluded.probability, course = excluded.course, comment = excluded.comment, areas = excluded.areas,
+    first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen)
+"""
+
+SQL_KONTROLA_ZDROJE = """
+INSERT INTO source_check (source, checked_ts) VALUES (?, ?)
+ON CONFLICT (source) DO UPDATE SET checked_ts = max(checked_ts, excluded.checked_ts)
+"""
+
 SQL_PREDPOVED = """
 INSERT INTO forecast (station_id, tscon_id, origin_ts, ts, value)
 VALUES (:station_id, :tscon_id, :origin_ts, :ts, :value)
@@ -140,6 +161,10 @@ def zapis(spojeni: sqlite3.Connection, obsah: dict) -> str:
     if druh == "imgw_hydro":
         stanic, mereni, nove = zapis_imgw(spojeni, obsah)
         return f"data IMGW stažená {obsah['stazeno']}: stanic: {stanic}, měření: {mereni} (nových: {nove})"
+    if druh == "imgw_vystrahy":
+        novych = zapis_vystrah_imgw(spojeni, obsah)
+        return (f"výstrahy IMGW stažené {obsah['stazeno']}: pro povodí Odry: {len(obsah['vystrahy'])} "
+                f"(nových: {novych}), v celém Polsku: {obsah['celkem']}")
     mereni, predpovedi = zapis_zaznamy(spojeni, obsah["zaznamy"])
     return f"zapsáno měření: {mereni}, hodnot předpovědi: {predpovedi}"
 
@@ -268,8 +293,7 @@ def zapis_imgw(spojeni: sqlite3.Connection, obsah: dict) -> tuple[int, int, int]
     return len(stanice), len(obsah["mereni"]), nove
 
 
-# Dílčí povodí polských stanic ({station_id: kód nebo None}). Stanice, které v přiřazení nejsou, dostanou
-# NULL. Mění jen řádky, kde se hodnota liší, a vrátí jejich počet.
+# nastaví dílčí povodí polských stanic ({station_id: kód nebo None}), mění jen rozdílné řádky
 def zapis_povodi_imgw(spojeni: sqlite3.Connection, prirazeni: dict) -> int:
     with spojeni:
         zmeny = [(prirazeni.get(station_id), station_id)
@@ -277,6 +301,18 @@ def zapis_povodi_imgw(spojeni: sqlite3.Connection, prirazeni: dict) -> int:
                  if prirazeni.get(station_id) != basin]
         spojeni.executemany("UPDATE station_imgw SET basin = ? WHERE station_id = ?", zmeny)
     return len(zmeny)
+
+
+# zapíše výstrahy a čas kontroly (i když žádná neplatí), vrací počet nově přidaných
+def zapis_vystrah_imgw(spojeni: sqlite3.Connection, obsah: dict) -> int:
+    radky = [dict(v, areas=json.dumps(v["areas"], ensure_ascii=False), seen=obsah["stazeno"])
+             for v in obsah["vystrahy"]]
+    pocet = "SELECT count(*) FROM warning_imgw"
+    with spojeni:
+        pred = spojeni.execute(pocet).fetchone()[0]
+        spojeni.executemany(SQL_VYSTRAHA_IMGW, radky)
+        spojeni.execute(SQL_KONTROLA_ZDROJE, (KONTROLA_VYSTRAH, obsah["stazeno"]))
+        return spojeni.execute(pocet).fetchone()[0] - pred
 
 
 def _dopln_pocatek(predpovedi: list[dict]) -> list[dict]:
@@ -412,7 +448,7 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
     return 1 if nepodarilo else 0
 
 
-# Archiv IMGW obsahuje všechny polské stanice, zapisují se jen stanice ze seznamu, které už jsou v databázi.
+# archiv IMGW obsahuje všechny polské stanice, bereme jen ty ze seznamu už založené v DB
 def _stanice_archivu(spojeni: sqlite3.Connection) -> set[str] | Exception:
     from backend.pipeline import imgw, imgw_archiv   # až tady, oba moduly importují load.py
     try:
@@ -427,14 +463,15 @@ def _stanice_archivu(spojeni: sqlite3.Connection) -> set[str] | Exception:
 
 
 def _zapis_archivu(spojeni: sqlite3.Connection, cesta: str, stanice) -> str:
-    from backend.pipeline import imgw_archiv
+    from backend.pipeline import imgw_archiv, imgw_komunikat
     if isinstance(stanice, Exception):
         raise stanice
+    if parse.druh_archivu_imgw(cesta) in KOMUNIKATY_IMGW:
+        return imgw_komunikat.zapis_soubor(spojeni, cesta, stanice)
     return imgw_archiv.zapis_soubor(spojeni, cesta, stanice)
 
 
-# Dílčí povodí polských stanic nejsou v souborech, ale v seznamu stanic (data/stanice_imgw.csv),
-# podle kterého je nastavuje každé kolo. Po zápisu se nastaví stejně, ať je obnovená databáze úplná.
+# doplní dílčí povodí polských stanic ze seznamu stanice_imgw.csv, aby byla obnovená DB úplná
 def _povodi_imgw(spojeni: sqlite3.Connection) -> bool:
     if not spojeni.execute("SELECT 1 FROM station_imgw LIMIT 1").fetchone():
         return True

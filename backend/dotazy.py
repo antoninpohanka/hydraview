@@ -3,6 +3,7 @@
 # České stanice (ČHMÚ) mají povodí II. řádu (chp_2), polské (IMGW) dílčí povodí Odry PL-01 až PL-16.
 
 import csv
+import json
 import math
 import os
 import re
@@ -20,7 +21,7 @@ POVODI = {
     "2-04": "Lužická Nisa a povodí polských přítoků Odry v ČR",
 }
 
-# Dílčí povodí polské části Odry, názvy z data/povodi_imgw.csv (vytváří ho vymez_povodi_imgw.py)
+# dílčí povodí polské části Odry, názvy z data/povodi_imgw.csv (vytváří vymez_povodi_imgw.py)
 SOUBOR_POVODI_IMGW = os.path.join("data", "povodi_imgw.csv")
 VZOR_POVODI = re.compile(r"2-0[1-4]|PL-(?:0[1-9]|1[0-6])")
 ZDROJE = {"chmu": "CHMU", "imgw": "IMGW"}
@@ -40,7 +41,7 @@ PROVOZNI = {"H": "H", "Q": "Q", "T": "TH"}       # 10min provozní ukazatele
 
 KROKY = ("puvodni", "hodina", "den", "mesic")
 
-# kód ČHMÚ -> (veličina, krok, ověřeno); historical je validované, now/recent ne
+# kód ČHMÚ -> (veličina, krok, ověřeno), historical je validované, now/recent ne
 RADY = {
     "H": ("H", "puvodni", False),
     "HH": ("H", "hodina", True),
@@ -91,7 +92,9 @@ STAVY = {
     "pl_poplachovy": "Stan alarmowy – poplachový stav",
 }
 
-# Kódy ledových jevů IMGW -> (český název, polský název, skupina)
+NAZEV_PREDPOVEDI_IMGW = "Předpověď vodního stavu z komunikátu IMGW"
+
+# kódy ledových jevů IMGW -> (český název, polský název, skupina)
 KODY_LEDU = {
     1: ("ledová kaše", "śryż", "plovouci"),
     2: ("ledové kry", "kra", "plovouci"),
@@ -116,6 +119,19 @@ SKUPINY_LEDU = {
 # zarůstání koryta: číslice kódu dpw postupně pro rostliny ponořené, plovoucí a vynořené
 ROSTLINY = ("ponořené", "plovoucí", "vynořené")
 STUPNE_ZARUSTANI = {"0": None, "1": "do 1/3 průřezu", "2": "do 2/3 průřezu", "3": "téměř celý průřez"}
+
+# hydrologické výstrahy IMGW: jev v polštině -> (kód, český název)
+JEVY_VYSTRAH = {
+    "susza hydrologiczna": ("sucho", "hydrologické sucho"),
+    "gwałtowne wzrosty stanów wody": ("vzestup", "prudké vzestupy hladin"),
+    "wezbranie z przekroczeniem stanów ostrzegawczych": ("vystrazny", "vzestup nad výstražné stavy"),
+    "wezbranie z przekroczeniem stanów alarmowych": ("poplachovy", "vzestup nad poplachové stavy"),
+}
+
+# přesnost předpovědí za celé území: předstihy v hodinách a délka vyhodnocovaného období
+PREDSTIHY = (24, 48, 72)
+DNI_PRESNOSTI = 365
+PREDPOVED_IMGW_DNI = timedelta(days=14)   # stanice, u kterých IMGW naposledy předpovídal dřív, v přehledu nejsou
 
 TENDENCE = {
     "rychle_klesajici": "rychle klesající",
@@ -216,8 +232,7 @@ def precti_cas(text: str, parametr: str, konec_dne: bool = False) -> datetime:
 
 # Stav stanice a tendence
 
-# Pravidla podle ČHMÚ: SPA od dosažení limitu, extrémní povodeň = 3. SPA + Q50,
-# sucho u Q ostře pod limitem, u H <= DRYH.
+# pravidla ČHMÚ: SPA od dosažení limitu, extrémní povodeň = 3. SPA + Q50, sucho u Q ostře pod a u H <= DRYH
 def urci_stav(spa_typ, limity: dict, h, q) -> str:
     if h is None and q is None:
         return "bez_dat"
@@ -249,8 +264,7 @@ def urci_stav(spa_typ, limity: dict, h, q) -> str:
     return "normalni"
 
 
-# Polské stanice: výstražný a poplachový stav (stan ostrzegawczy a alarmowy) podle vodního stavu, hydrologické
-# sucho (zagrożenie suszą hydrologiczną) při průtoku pod průměrným ročním minimem SNQ.
+# polské stanice: výstražný/poplachový stav podle vodního stavu, sucho při průtoku pod SNQ
 def urci_stav_imgw(limity: dict, h, q) -> str:
     if h is None and q is None:
         return "bez_dat"
@@ -295,8 +309,7 @@ def _posledni(spojeni, stanice_id: str, ukazatel: str):
     """, (stanice_id, ukazatel)).fetchone()
 
 
-# Stáří dat porovnáváme vůči nejnovějšímu měření v území stejného poskytovatele (ne vůči aktuálnímu času),
-# takže při výpadku stahování ČHMÚ nebo IMGW nezešednou všechny jeho stanice najednou.
+# stáří dat srovnáváme s posledním měřením téhož poskytovatele, aby při výpadku nezešedly všechny stanice
 def nejnovejsi_mereni(spojeni, zdroj: str = "chmu") -> str | None:
     vyber = VYBER_ZDROJE[zdroj]
     return spojeni.execute(f"""
@@ -379,8 +392,7 @@ def _jednotky(spojeni) -> dict:
     return dict(spojeni.execute("SELECT tscon_id, unit FROM indicator").fetchall())
 
 
-# Limity podle stanic: u českých stupně SPA a sucho z katalogu ČHMÚ, u polských výstražný a poplachový stav
-# z API IMGW a jako mez sucha SNQ z charakteristik IMGW.
+# limity podle stanic: ČHMÚ stupně SPA a sucho, IMGW výstražný/poplachový stav z API a SNQ z charakteristik
 def _limity(spojeni, stanice_id: str | None = None) -> dict:
     jednotky = _jednotky(spojeni)
     vysledek = {}
@@ -420,13 +432,13 @@ def _limity(spojeni, stanice_id: str | None = None) -> dict:
     return vysledek
 
 
-# SNQ (průměrné roční minimum průtoku) za normálové období. IMGW uvádí minima za zimní a letní půlrok,
-# roční minimum je menší z nich; počítají se jen roky s oběma půlroky.
+# SNQ (průměrné roční minimum Q) za normálové období jen z let s oběma půlroky
 def _snq_imgw(spojeni, stanice_id: str | None = None) -> list[tuple]:
-    return spojeni.execute("""
+    jen_stanice = "station_id = :stanice AND" if stanice_id else ""   # s podmínkou OR by se nepoužil index
+    return spojeni.execute(f"""
         SELECT station_id, AVG(minimum), COUNT(*) FROM (
             SELECT station_id, hydro_year, MIN(value) AS minimum FROM period_imgw
-            WHERE (:stanice IS NULL OR station_id = :stanice) AND quantity = 'Q' AND period IN (13, 14)
+            WHERE {jen_stanice} quantity = 'Q' AND period IN (13, 14)
               AND stat = 1 AND hydro_year BETWEEN :od AND :do
             GROUP BY station_id, hydro_year HAVING COUNT(*) = 2)
         GROUP BY station_id HAVING COUNT(*) >= :min_let
@@ -458,7 +470,7 @@ def najdi_stanici(spojeni, oznaceni: str) -> dict | None:
     return _stanice(radek) if radek else None
 
 
-# Názvy polských dílčích povodí {kód: {"nazev", "nazev_pl", "toky"}}, soubor se čte znovu jen po změně.
+# názvy polských dílčích povodí (cache podle mtime souboru)
 _POVODI_IMGW = {}
 
 
@@ -578,9 +590,7 @@ def charakteristiky(spojeni, stanice_id: str) -> dict | None:
     }
 
 
-# Roční hodnoty polské stanice z půlročních charakteristik IMGW po hydrologických letech:
-# {rok: {"minimum", "minimum_od", "maximum", "maximum_od", "maximum_vyskytu", "prumer", "uplny"}}.
-# Roční minimum a maximum je extrém zimního a letního půlroku (okamžité hodnoty), průměr IMGW uvádí za rok.
+# roční hodnoty polské stanice z půlročních charakteristik IMGW po hydrologických letech
 def rocni_imgw(spojeni, stanice_id: str, velicina: str) -> dict:
     roky = {}
     for rok, obdobi, stat, hodnota, od, vyskytu in spojeni.execute("""
@@ -609,7 +619,7 @@ def _prumer(hodnoty: list):
     return _zaokrouhli(math.fsum(hodnoty) / len(hodnoty)) if hodnoty else None
 
 
-# Charakteristické hodnoty veličiny: NN a WW z celé řady, SN, SS a SW jako průměry za normálové období.
+# charakteristické hodnoty: NN a WW z celé řady, SN, SS a SW průměry za normálové období
 def _charakteristicke(roky: dict) -> dict | None:
     if not roky:
         return None
@@ -632,15 +642,12 @@ def _charakteristicke(roky: dict) -> dict | None:
     }
 
 
-# Měsíc hydrologického roku IMGW (1 = listopad až 12 = říjen) na kalendářní měsíc.
+# převod měsíce hydrologického roku (1 = listopad až 12 = říjen) na kalendářní měsíc
 def kalendarni_mesic(poradi: int) -> int:
     return (poradi + 9) % 12 + 1
 
 
-# Měsíční normály: průměr, nejmenší a největší měsíční průměr kalendářního měsíce za normálové období.
-# Měsíční normály polské stanice za normálové období: průměr měsíčních průměrů a nejnižší a nejvyšší hodnota
-# daného měsíce (z měsíčních minim a maxim IMGW, tedy obdoba QM_MIN a QM_MAX z ČHMÚ). Každý měsíc musí mít
-# průměr aspoň z MIN_LET_NORMALU let, jinak se normály nevrací vůbec.
+# měsíční normály polské stanice za normálové období (průměr, min, max), každý měsíc musí mít aspoň MIN_LET_NORMALU let
 def _mesicni_normaly(spojeni, stanice_id: str, velicina: str) -> list[dict]:
     po_mesicich = {}
     for poradi, stat, hodnota in spojeni.execute("""
@@ -658,8 +665,7 @@ def _mesicni_normaly(spojeni, stanice_id: str, velicina: str) -> list[dict]:
              "let": len(prumery[mesic])} for mesic in range(1, 13)]
 
 
-# Charakteristiky polské stanice ze souborů IMGW. Klíče jako u ČHMÚ (průměrný průtok a měsíční průtoky), ať
-# karta a graf měsíčních průtoků fungují stejně, navíc charakteristické stavy a průtoky a měsíční normály stavu.
+# charakteristiky polské stanice ve stejné struktuře jako ČHMÚ + charakteristické hodnoty a měsíční normály H
 def charakteristiky_imgw(spojeni, stanice_id: str) -> dict | None:
     veliciny = {}
     for velicina in VELICINY:
@@ -707,8 +713,7 @@ def _udaje_imgw(spojeni, s: dict) -> dict:
     }
 
 
-# Ledové jevy a zarůstání koryta polské stanice: souhrn po zimách (hydrologických letech) a dny zvoleného roku
-# (bez roku ten poslední s ledem, jinak poslední s jakýmkoli jevem).
+# ledové jevy a zarůstání polské stanice po zimách a dny vybraného roku
 def ledove_jevy(spojeni, stanice_id: str, rok: int | None = None) -> dict:
     zimy = {}
     for den, kod, tloustka, zarustani in spojeni.execute("""
@@ -779,7 +784,7 @@ def merna_krivka(spojeni, stanice_id: str) -> dict:
 
 # Časové řady a agregace
 
-# Přednost mají ověřené řady s krokem co nejbližším požadovanému, provozní data jen doplňují zbytek.
+# přednost mají ověřené řady s krokem co nejbližším požadovanému, provozní data doplňují zbytek
 def _zdroje(velicina: str, krok: str) -> list[tuple]:
     poradi = KROKY.index(krok)
     zdroje = [(kod, krok_rady, overeno) for kod, (v, krok_rady, overeno) in RADY.items()
@@ -815,8 +820,7 @@ def _zarovnej(zacatek: datetime, konec: datetime, krok: str) -> tuple:
     return _zacatek_obdobi(zacatek, krok), konec
 
 
-# Automatický krok podle délky okna; pokud hrubší řada sahá dřív (např. přechod přes Nový rok
-# do historických denních dat), zvolí se hrubší.
+# automatický krok podle délky okna, pokud hrubší řada sahá dřív, zvolí se hrubší
 def _zvol_krok(spojeni, stanice_id: str, velicina: str, zacatek: datetime, konec: datetime) -> str:
     delka = konec - zacatek
     if delka <= timedelta(days=10):
@@ -984,6 +988,8 @@ def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = Non
         return None
 
     nazev, jednotka = _ukazatel(spojeni, kod)
+    if spojeni.execute("SELECT provider FROM station WHERE station_id = ?", (stanice_id,)).fetchone()[0] == "IMGW":
+        nazev = NAZEV_PREDPOVEDI_IMGW          # v katalogu ČHMÚ je to "Modelová předpověď", komunikát o modelu nemluví
     return {
         "stanice": stanice_id,
         "velicina": velicina,
@@ -1005,11 +1011,12 @@ def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | Non
         return None
     nejvyssi = max(s_hodnotou, key=lambda b: b["hodnota"])
     stav = None
-    spa_typ = spojeni.execute("SELECT spa_typ FROM station WHERE station_id = ?", (stanice_id,)).fetchone()
-    if spa_typ and spa_typ[0] == velicina:
+    spa_typ, provider = spojeni.execute("SELECT spa_typ, provider FROM station WHERE station_id = ?",
+                                        (stanice_id,)).fetchone() or (None, None)
+    if velicina == ("H" if provider == "IMGW" else spa_typ):
         limity = _limity(spojeni, stanice_id).get(stanice_id, {})
         h, q = (nejvyssi["hodnota"], None) if velicina == "H" else (None, nejvyssi["hodnota"])
-        stav = urci_stav(velicina, limity, h, q)
+        stav = urci_stav_imgw(limity, h, q) if provider == "IMGW" else urci_stav(velicina, limity, h, q)
     return {"cas": nejvyssi["cas"], "hodnota": nejvyssi["hodnota"], "stav": stav, "stav_nazev": STAVY.get(stav)}
 
 
@@ -1051,8 +1058,7 @@ def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
     }
 
 
-# Vyhodnocení přesnosti předpovědí podle předstihu (v hodinách) + srovnání se setrvalým stavem
-# (poslední měření max hodinu před počátkem běhu).
+# přesnost předpovědí podle předstihu v hodinách a srovnání se setrvalým stavem
 def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None) -> dict:
     od_text, do_text = _okno_pocatku(od, do)
     parametry = {"stanice": stanice_id, "kod_f": velicina + "_F", "kod_o": PROVOZNI[velicina],
@@ -1118,7 +1124,98 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
     }
 
 
-def prehled_predpovedi(spojeni) -> list[dict]:   # předpovědi má jen ČHMÚ
+# přesnost předpovědí vodního stavu za celé území (24, 48, 72 h) včetně setrvalosti
+def presnost_uzemi(spojeni, dni: int = DNI_PRESNOSTI) -> dict:
+    stanice = [(station_id, zdroj, posledni) for zdroj, vyber in VYBER_ZDROJE.items()
+               for station_id, posledni in spojeni.execute(f"""
+                   SELECT v.station_id, (SELECT MAX(origin_ts) FROM forecast f
+                                         WHERE f.station_id = v.station_id AND f.tscon_id = 'H_F')
+                   FROM ({vyber}) v""") if posledni is not None]
+    konec = max((posledni for _, _, posledni in stanice), default=None)
+    od = na_text(z_textu(konec) - timedelta(days=dni)) if konec else None
+    vysledek = []
+    for station_id, zdroj, posledni in stanice:
+        if posledni < od:
+            continue
+        predstih = {}
+        for hodin in PREDSTIHY:
+            dvojic, chyba, abs_chyba, setrvalost = _presnost_predstihu(spojeni, station_id, od, hodin)
+            if dvojic:
+                predstih[str(hodin)] = {"dvojic": dvojic, "chyba": _zaokrouhli(chyba),
+                                        "abs_chyba": _zaokrouhli(abs_chyba), "setrvalost": _zaokrouhli(setrvalost)}
+        if predstih:
+            vysledek.append({"stanice": station_id, "zdroj": zdroj, "predstih": predstih})
+    return {"dni": dni, "od": od, "do": konec, "velicina": "H",
+            "jednotka": _ukazatel(spojeni, PROVOZNI["H"])[1], "predstihy": list(PREDSTIHY), "stanice": vysledek}
+
+
+# počátky běhů hledáme skokem po indexu, CROSS JOIN drží pořadí spojení proti full scanu měření
+def _presnost_predstihu(spojeni, stanice_id: str, od: str, hodin: int) -> tuple:
+    return spojeni.execute("""
+        WITH RECURSIVE behy (pocatek) AS (
+            SELECT MIN(origin_ts) FROM forecast WHERE station_id = :stanice AND tscon_id = 'H_F' AND origin_ts >= :od
+            UNION ALL
+            SELECT (SELECT MIN(origin_ts) FROM forecast
+                    WHERE station_id = :stanice AND tscon_id = 'H_F' AND origin_ts > pocatek)
+            FROM behy WHERE pocatek IS NOT NULL
+        ), dvojice AS (
+            SELECT f.value AS predpoved, o.value AS skutecnost,
+                   (SELECT value FROM observation m
+                    WHERE m.station_id = :stanice AND m.tscon_id = 'H' AND m.value IS NOT NULL AND m.ts < b.pocatek
+                      AND m.ts >= strftime('%Y-%m-%dT%H:%M:%SZ', b.pocatek, '-1 hour')
+                    ORDER BY m.ts DESC LIMIT 1) AS vychozi
+            FROM behy b
+            CROSS JOIN forecast f ON f.station_id = :stanice AND f.tscon_id = 'H_F' AND f.origin_ts = b.pocatek
+                           AND f.ts = strftime('%Y-%m-%dT%H:%M:%SZ', b.pocatek, :predstih)
+            CROSS JOIN observation o ON o.station_id = :stanice AND o.tscon_id = 'H' AND o.ts = f.ts
+            WHERE f.value IS NOT NULL AND o.value IS NOT NULL
+        )
+        SELECT COUNT(*), AVG(predpoved - skutecnost), AVG(ABS(predpoved - skutecnost)), AVG(ABS(vychozi - skutecnost))
+        FROM dvojice WHERE vychozi IS NOT NULL
+    """, {"stanice": stanice_id, "od": od, "predstih": f"+{hodin} hours"}).fetchone()
+
+
+# poslední běh předpovědi pro stanice území (ČHMÚ hodinové, IMGW denní)
+def prehled_predpovedi(spojeni, zdroj: str | None = None) -> list[dict]:
+    vysledek = []
+    if zdroj in (None, "chmu"):
+        vysledek += _predpovedi_chmu(spojeni)
+    if zdroj in (None, "imgw"):
+        vysledek += _predpovedi_imgw(spojeni)
+    return vysledek
+
+
+# u polských stanic včetně stavů jednotlivých dnů (vypršení při víkendu se pozná podle konce předpovědi)
+def _predpovedi_imgw(spojeni) -> list[dict]:
+    posledni = [(station_id, pocatek) for station_id, pocatek in spojeni.execute("""
+        SELECT s.station_id, (SELECT MAX(origin_ts) FROM forecast f
+                              WHERE f.station_id = s.station_id AND f.tscon_id = 'H_F')
+        FROM station s JOIN station_imgw i ON i.station_id = s.station_id
+        WHERE i.basin IS NOT NULL ORDER BY i.basin, s.dbc""") if pocatek is not None]
+    if not posledni:
+        return []
+    hranice = na_text(z_textu(max(pocatek for _, pocatek in posledni)) - PREDPOVED_IMGW_DNI)
+    limity = _limity(spojeni)
+    vysledek = []
+    for station_id, pocatek in posledni:
+        if pocatek < hranice:
+            continue
+        beh = predpoved(spojeni, station_id, "H")
+        vysledek.append({
+            "stanice": station_id,
+            "zdroj": "imgw",
+            "velicina": "H",
+            "jednotka": beh["jednotka"],
+            "pocatek": pocatek,
+            "konec": beh["body"][-1]["cas"],
+            "nejvyssi": beh["nejvyssi"],
+            "body": [dict(bod, stav=urci_stav_imgw(limity.get(station_id, {}), bod["hodnota"], None))
+                     for bod in beh["body"]],
+        })
+    return vysledek
+
+
+def _predpovedi_chmu(spojeni) -> list[dict]:
     vysledek = []
     for station_id, spa_typ in spojeni.execute("""
             SELECT station_id, spa_typ FROM station s
@@ -1134,6 +1231,7 @@ def prehled_predpovedi(spojeni) -> list[dict]:   # předpovědi má jen ČHMÚ
             continue
         vysledek.append({
             "stanice": station_id,
+            "zdroj": "chmu",
             "velicina": velicina,
             "jednotka": beh["jednotka"],
             "pocatek": beh["pocatek"],
@@ -1154,6 +1252,42 @@ def pocatky_predpovedi(spojeni, stanice_id: str, velicina: str, pocet: int = 50)
             """, (stanice_id, velicina + "_F", pocet))]
 
 
+# výstrahy IMGW platné při poslední kontrole a dosud neexpirované k času ted
+def vystrahy(spojeni, ted: datetime) -> dict:
+    kontrola = spojeni.execute("SELECT checked_ts FROM source_check WHERE source = 'imgw_vystrahy'").fetchone()
+    if kontrola is None:
+        return {"zkontrolovano": None, "vystrahy": []}
+    radky = spojeni.execute("""
+        SELECT number, office, issued_ts, level, event, valid_from, valid_to, probability, course, comment, areas
+        FROM warning_imgw WHERE last_seen >= ? AND (valid_to IS NULL OR valid_to > ?)
+        ORDER BY level DESC, issued_ts DESC, number
+    """, (kontrola[0], na_text(ted))).fetchall()
+    vysledek = []
+    for cislo, kancelar, vydano, stupen, jev, od, do, pravdepodobnost, prubeh, komentar, oblasti in radky:
+        druh, nazev = JEVY_VYSTRAH.get(jev.lower(), ("jiny", jev))
+        vysledek.append({
+            "cislo": cislo, "kancelar": kancelar, "vydano": vydano, "od": od, "do": do,   # do: null = do odvolání
+            "stupen": stupen if stupen > 0 else None,                                     # sucho stupeň nemá
+            "druh": druh, "nazev": nazev, "jev": jev, "pravdepodobnost": pravdepodobnost,
+            "prubeh": prubeh, "komentar": komentar, "oblasti": _oblasti_vystrahy(json.loads(oblasti), jev),
+        })
+    return {"zkontrolovano": kontrola[0], "vystrahy": vysledek}
+
+
+# IMGW v popisu oblasti opakuje vojvodství i jev, odřízneme je a sloučíme duplicitní oblasti
+def _oblasti_vystrahy(oblasti: list[dict], jev: str) -> list[dict]:
+    podle_nazvu = {}
+    for oblast in oblasti:
+        casti = [cast.strip() for cast in oblast["opis"].split(",") if cast.strip()]
+        if len(casti) > 1 and casti[0].lower() == oblast["wojewodztwo"].lower():
+            casti = casti[1:]
+        if len(casti) > 1 and casti[-1].lower() == jev.lower():
+            casti = casti[:-1]
+        podle_nazvu.setdefault(", ".join(casti), []).append(oblast["wojewodztwo"])
+    return [{"nazev": nazev, "vojvodstvi": sorted({v for v in vojvodstvi if v})}
+            for nazev, vojvodstvi in podle_nazvu.items()]
+
+
 # Přehled a číselníky
 
 def info(spojeni) -> dict:
@@ -1170,6 +1304,11 @@ def info(spojeni) -> dict:
                     WHERE f.station_id = s.station_id AND f.tscon_id = 'H_F'))
         FROM station s WHERE s.chp_2 IS NOT NULL
     """).fetchone()[0]
+    posledni_predpoved_pl = spojeni.execute("""
+        SELECT MAX((SELECT MAX(origin_ts) FROM forecast f
+                    WHERE f.station_id = i.station_id AND f.tscon_id = 'H_F'))
+        FROM station_imgw i WHERE i.basin IS NOT NULL
+    """).fetchone()[0]
     jednotky = _jednotky(spojeni)
     return {
         "posledni_mereni": nejnovejsi_mereni(spojeni),
@@ -1185,6 +1324,7 @@ def info(spojeni) -> dict:
         "tendence": [{"kod": k, "nazev": n} for k, n in TENDENCE.items()],
         "imgw": {
             "posledni_mereni": nejnovejsi_mereni(spojeni, "imgw") if povodi_pl else None,
+            "posledni_predpoved": posledni_predpoved_pl,
             "stanic": sum(n for _, n in povodi_pl),
             "povodi": [{"kod": kod, "nazev": (nazvy_pl.get(kod) or {}).get("nazev", kod),
                         "nazev_pl": (nazvy_pl.get(kod) or {}).get("nazev_pl"),

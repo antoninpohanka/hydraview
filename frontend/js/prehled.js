@@ -1,5 +1,6 @@
-// Záložka Přehled: souhrn stavu povodí v Česku i v Polsku, stoupající stanice, výhled podle předpovědí ČHMÚ
-// a grafy závěrových profilů Bohumín (česká část povodí) a Gozdowice (dolní Odra v Polsku).
+// Záložka Přehled má tři oddíly: aktuální situaci (stav povodí, výstrahy IMGW, stoupající hladiny, stanice bez dat),
+// Odru v závěrových profilech Bohumín a Gozdowice a předpovědi ČHMÚ a IMGW s jejich přesností.
+// Všechno jde omezit jen na Česko nebo jen na Polsko.
 
 import { cerstvost } from "./cerstvost.js";
 import { api } from "./api.js";
@@ -7,65 +8,119 @@ import * as f from "./format.js";
 import { GrafRady } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { t } from "./jazyk.js";
+import { hlavaStranky, oddil, ramecekStanice, skocNaOddil, sloupec, spojene, tlacitkoHlavicky, vedleSebe } from "./oddily.js";
+import { prepinacUzemi } from "./ovladani.js";
+import { pojem, pojemVeliciny } from "./pojmy.js";
+import { predpovediChmuHtml, predpovediImgwHtml, presnostHtml, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
 import { PORADI, POVODNOVE, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
 
-// Bohumín uzavírá českou část povodí. Gozdowice jsou poslední stanice IMGW na Odře s měřeným průtokem
-// (pod soutokem s Vartou), proto je bereme jako závěrový profil celého povodí.
+// Bohumín uzavírá českou část, Gozdowice jsou poslední profil IMGW na Odře s měřeným průtokem pod Vartou
 export const ZAVERY = [
-  { dbc: "294000", nazev: ["Závěrový profil Bohumín (Odra)", "Outlet station Bohumín (Odra)"] },
   {
-    dbc: "152140020", nazev: ["Dolní Odra, Gozdowice", "Lower Odra, Gozdowice"],
-    popis: ["Poslední stanice na Odře s měřeným průtokem, pod soutokem s Vartou. Data IMGW-PIB.",
-      "The last station on the Odra with measured discharge, below the confluence with the Warta. Data by IMGW-PIB."],
+    dbc: "294000", zdroj: "chmu", kde: ["v Bohumíně", "at Bohumín"],
+    popis: ["Bohumín je závěrový profil české části povodí.", "Bohumín is the outlet of the Czech part of the basin."],
+  },
+  {
+    dbc: "152140020", zdroj: "imgw", kde: ["v Gozdowicích", "at Gozdowice"],
+    popis: ["Gozdowice jsou posledním profilem na Odře s měřeným průtokem pod soutokem s Vartou.",
+      "Gozdowice is the furthest downstream station on the Odra with measured discharge, below the confluence with the Warta."],
   },
 ];
 const CESKE = ["extremni", "spa3", "spa2", "spa1"];
 const POLSKE = ["pl_poplachovy", "pl_vystrazny"];
-const SKUPINY = [...POVODNOVE, "sucho", "bez_dat"];
+const SKUPINY = [...POVODNOVE, "sucho"];
+const RADKU_PREDPOVEDI = 6;
 const STOUPA = ["rychle_stoupajici", "stoupajici"];
 const CIPU_VE_SKUPINE = 12;
 const NA_STANICICH = [["stanici", "stanicích", "stanicích"], ["station", "stations"]];
+const DNI_PRESNOSTI = 365;
+const PLATNOST_PRESNOSTI = 36e5;   // přesnost se mění jen s novým dnem, častěji než jednou za hodinu ji nepočítáme
 
 const jePolska = (p) => p?.properties.zdroj === "imgw";
 
 export class Prehled {
-  constructor(prvek, { priVyberu }) {
+  constructor(prvek, { priVyberu, priZmene, priAnalyze }) {
     this.prvek = prvek;
     this.info = null;
-    this.prvky = [];
-    this.predpovedi = null;      // null = načítá se, false = chyba
-    this.zavery = new Map();     // dbc -> null (načítá se), false (chybí nebo chyba), nebo načtená data
+    this.vsechny = [];           // stanice celého povodí
+    this.uzemi = "vse";          // "vse", "chmu" (Česko), nebo "imgw" (Polsko)
+    this.predpovedi = null;      // null = načítá se, false = chyba (stejně výstrahy a přesnost)
+    this.vystrahy = null;
+    this.presnost = null;
+    this.presnostNactena = 0;
+    this.zavery = new Map();     // dbc -> null (načítá se), false (chyba), nebo načtená data
     this.grafy = new Map();      // dbc -> GrafRady
-    this.rozbalene = new Set();  // skupiny stavů, u kterých uživatel chce vidět všechny stanice
+    this.rozbalene = new Set();  // delší seznamy (stavy, výstrahy, předpovědi), které chce uživatel vidět celé
     prvek.addEventListener("click", (u) => {
+      if (skocNaOddil(prvek, u)) return;
+      const uzemi = u.target.closest("button[data-uzemi]");
+      if (uzemi) {
+        this.zobraz(this.info, this.vsechny, { uzemi: uzemi.dataset.uzemi });
+        this.prvek.querySelector(`button[data-uzemi="${this.uzemi}"]`)?.focus();
+        priZmene(this.uzemi);
+        return;
+      }
       const rozbal = u.target.closest("[data-rozbal]");
       if (rozbal) {
         this.#rozbal(rozbal.dataset.rozbal);
         return;
       }
+      const analyza = u.target.closest("[data-analyza]");
+      if (analyza) priAnalyze(analyza.dataset.analyza);
       const cil = u.target.closest("[data-stanice]");
       if (cil) priVyberu(cil.dataset.stanice);
     });
   }
 
-  async zobraz(info, prvky, { znovu = false } = {}) {
+  async zobraz(info, prvky, { znovu = false, uzemi = this.uzemi } = {}) {
     this.info = info;
-    this.prvky = prvky;
-    if (znovu) this.zavery.clear();
+    this.vsechny = prvky;
+    this.uzemi = uzemi;
     this.#vykresli();
     const ulohy = [];
-    if (znovu || this.predpovedi === null) ulohy.push(this.#nactiPredpovedi());
-    for (const zaver of ZAVERY) {
-      if (!this.zavery.has(zaver.dbc)) ulohy.push(this.#nactiZaver(zaver));
+    if (znovu || this.predpovedi === null) {
+      ulohy.push(this.#nacti("predpovedi", api.predpovediUzemi, () => { this.#vyplnPredpovedi(); this.#vyplnPredpovediImgw(); }));
+    }
+    if (znovu || this.vystrahy === null) ulohy.push(this.#nacti("vystrahy", api.vystrahy, () => this.#vyplnVystrahy()));
+    if (Date.now() - this.presnostNactena > PLATNOST_PRESNOSTI || (znovu && this.presnost === false)) {
+      this.presnostNactena = Date.now();
+      ulohy.push(this.#nacti("presnost", () => api.presnostUzemi(DNI_PRESNOSTI), () => this.#vyplnPresnost()));
+    }
+    for (const zaver of this.#zavery()) {
+      if (znovu || !this.zavery.has(zaver.dbc)) ulohy.push(this.#nactiZaver(zaver));
     }
     await Promise.all(ulohy);
+  }
+
+  async #nacti(co, dotaz, vypln) {
+    try {
+      this[co] = await dotaz();
+    } catch {
+      this[co] = false;
+    }
+    vypln();
+  }
+
+  // stanice vybraného území
+  get prvky() {
+    return this.uzemi === "vse" || !this.#obeZeme() ? this.vsechny
+      : this.vsechny.filter((p) => jePolska(p) === (this.uzemi === "imgw"));
+  }
+
+  #obeZeme() {
+    return this.vsechny.some(jePolska) && !this.vsechny.every(jePolska);
+  }
+
+  // závěrové profily vybraného území, které jsou v databázi
+  #zavery() {
+    return ZAVERY.map((z) => ({ ...z, prvek: this.prvky.find((p) => p.properties.dbc === z.dbc) })).filter((z) => z.prvek);
   }
 
   preloz() {
     if (this.info) this.#vykresli();
   }
 
-  // které země mají stanice v databázi ("chmu", "imgw"); bez stanic se chováme jako dřív, jen pro Česko
+  // země zastoupené v databázi ("chmu", "imgw"), při prázdné DB výchozí Česko
   #zeme() {
     const zeme = new Set(this.prvky.map((p) => (jePolska(p) ? "imgw" : "chmu")));
     return zeme.size ? zeme : new Set(["chmu"]);
@@ -95,27 +150,44 @@ export class Prehled {
           "Current hydrological situation at gauging stations in the Polish part of the Odra basin (IMGW-PIB). Select a station to view its detail and location on the map.")
         : t("Aktuální hydrologická situace na stanicích české části povodí Odry. Výběrem stanice zobrazíte její detail a polohu na mapě.",
           "Current hydrological situation at gauging stations in the Czech part of the Odra basin. Select a station to view its detail and location on the map.");
-    const zavery = ZAVERY.filter((z) => this.zavery.get(z.dbc) !== false);
+    const zavery = this.#zavery();
+    const karta = (trida, ikonaKarty, nadpis) => `
+        <section class="karta ${trida}" aria-label="${nadpis}">
+          <div class="karta-hlava">${ikona(ikonaKarty)}<h4>${nadpis}</h4></div>
+          <div class="obsah"></div>
+        </section>`;
+    const stoupani = this.#kartaStoupani();
+    const bezDat = this.#kartaBezDat();
+    const presnost = karta("karta-presnosti", "presnost", t("Přesnost předpovědí vodního stavu", "Accuracy of water level forecasts"));
+    const vyhledy = [
+      ceske && karta("karta-predpovedi", "predpoved", t("Výhled podle předpovědí ČHMÚ", "CHMI forecast outlook")),
+      polske && karta("karta-predpovedi-imgw", "predpoved", t("Výhled podle předpovědí IMGW", "IMGW forecast outlook")),
+    ].filter(Boolean);
+    const situace = t("Aktuální situace", "Current situation");
+    const predpovedi = t("Předpovědi", "Forecasts");
     this.prvek.innerHTML = `
-      <div class="stranka-hlava">
-        <h2>${t("Přehled povodí", "Basin overview")}</h2>
-        <p>${uvod}</p>
-      </div>
-      <div class="mrizka">
-        ${this.#kartaStavu()}
-        ${this.#kartaStoupani()}
-        <section class="karta karta-predpovedi" aria-label="${t("Předpovědi ČHMÚ", "CHMI forecasts")}">
-          <div class="karta-hlava">${ikona("predpoved")}<h3>${t("Výhled podle předpovědí ČHMÚ", "CHMI forecast outlook")}</h3></div>
-          <div class="obsah"></div>
-        </section>
-        ${zavery.map((z) => `
-        <section class="karta siroka karta-zaver" data-zaver="${z.dbc}" aria-label="${f.bezpecne(t(...z.nazev))}">
-          <div class="karta-hlava">${ikona("vlny")}<h3>${f.bezpecne(t(...z.nazev))}</h3></div>
-          ${z.popis ? `<p class="popis t-body-sm">${f.bezpecne(t(...z.popis))}</p>` : ""}
-          <div class="obsah"></div>
-        </section>`).join("")}
-      </div>`;
+      ${hlavaStranky(t("Přehled povodí", "Basin overview"), uvod, [
+    ["situace", "vlny", situace],
+    ...(zavery.length ? [["profily", "krivka", zavery.map((z) => z.prvek.properties.nazev).join(t(" a ", " and "))]] : []),
+    ["predpovedi", "predpoved", predpovedi],
+  ], this.#obeZeme() ? prepinacUzemi(this.uzemi) : "")}
+      ${oddil({ kod: "situace", nadpis: situace }, spojene(this.#kartaStavu(), polske
+    ? vedleSebe(karta("karta-vystrahy", "varovani", t("Hydrologické výstrahy IMGW", "IMGW hydrological warnings")), sloupec(stoupani, bezDat))
+    : vedleSebe(stoupani, bezDat)))}
+      ${zavery.length ? oddil({
+    kod: "profily", nadpis: `${t("Odra", "The Odra")} ${zavery.map((z) => t(...z.kde)).join(t(" a ", " and "))}`,
+    popis: zavery.map((z) => t(...z.popis)).join(" "),
+  }, `<div class="ramecky">${zavery.map((z) => ramecekStanice(z.prvek.properties, {
+    kod: `profil-${z.dbc}`, uroven: 4,
+    akce: tlacitkoHlavicky("analyza", t("Analýza", "Analysis"), `data-analyza="${f.bezpecne(z.prvek.id)}"`)
+      + tlacitkoHlavicky("mapa", t("Na mapě", "On the map"), `data-stanice="${f.bezpecne(z.prvek.id)}"`),
+  }, `<div class="karta karta-zaver" data-zaver="${z.dbc}"></div>`)).join("")}</div>`) : ""}
+      ${oddil({ kod: "predpovedi", nadpis: predpovedi },
+    spojene(...(vyhledy.length > 1 ? [vedleSebe(...vyhledy), presnost] : [vedleSebe(...vyhledy, presnost)])))}`;
+    this.#vyplnVystrahy();
     this.#vyplnPredpovedi();
+    this.#vyplnPredpovediImgw();
+    this.#vyplnPresnost();
     for (const zaver of zavery) this.#vyplnZaver(zaver);
     if (posun !== undefined) this.prvek.closest(".stranka").scrollTop = posun;
   }
@@ -180,7 +252,7 @@ export class Prehled {
         <span class="cisla">${pocet(kod)}</span></span>`).join("");
 
     return `
-      <section class="karta siroka zvyraznena prehled-hrdina" aria-label="${t("Stav povodí", "Basin status")}">
+      <section class="karta zvyraznena prehled-hrdina" aria-label="${t("Stav povodí", "Basin status")}">
         <p class="hlavni-veta">${hlavni}</p>
         <p class="veta">${doplnek ? `${doplnek} ` : ""}${vetaSucho} ${sledovanych}</p>
         ${this.#cerstvost()}
@@ -189,8 +261,18 @@ export class Prehled {
       </section>`;
   }
 
-  // skupina stanic v jednom stavu; u dlouhých skupin (typicky bez aktuálních dat) ukážeme jen začátek
+  // skupina stanic v jednom stavu
   #skupina(kod, prvky) {
+    return `
+      <div class="skupina-stavu" data-skupina="${kod}" style="${stylBarvy(kod)}">
+        <h4><span class="stav-tecka ${kod}"></span>${f.bezpecne(stav(kod).nazev)}
+          <span class="cisla" style="color:var(--md-sys-color-on-surface-variant)">${prvky.length}</span></h4>
+        ${this.#cipyStavu(kod, prvky)}
+      </div>`;
+  }
+
+  // čipy stanic v jednom stavu, u dlouhých skupin (typicky bez aktuálních dat) jen začátek
+  #cipyStavu(kod, prvky) {
     const serazene = [...prvky].sort((a, b) => Number(jePolska(a)) - Number(jePolska(b))
       || a.properties.nazev.localeCompare(b.properties.nazev, "cs"));
     const dlouha = serazene.length > CIPU_VE_SKUPINE + 2;
@@ -199,20 +281,30 @@ export class Prehled {
     const prepinac = dlouha ? `<button type="button" class="btn btn-text btn-sm ripple focus-ring-outer" data-rozbal="${kod}"
         aria-expanded="${rozbalena}">${rozbalena ? t("Zobrazit méně", "Show fewer")
       : t(`Zobrazit všech ${serazene.length}`, `Show all ${serazene.length}`)}</button>` : "";
-    return `
-      <div class="skupina-stavu${zobrazene.length > 4 ? " velka" : ""}" data-skupina="${kod}" style="${stylBarvy(kod)}">
-        <h4><span class="stav-tecka ${kod}"></span>${f.bezpecne(stav(kod).nazev)}
-          <span class="cisla" style="color:var(--md-sys-color-on-surface-variant)">${prvky.length}</span></h4>
-        <div class="cipy-stanic">${zobrazene.map((p) => this.#cip(p, kod)).join("")}${prepinac}</div>
-      </div>`;
+    return `<div class="cipy-stanic">${zobrazene.map((p) => this.#cip(p, kod)).join("")}${prepinac}</div>`;
   }
 
   #rozbal(kod) {
     if (this.rozbalene.has(kod)) this.rozbalene.delete(kod); else this.rozbalene.add(kod);
-    const karta = this.prvek.querySelector(".prehled-hrdina");
-    if (!karta) return;
-    karta.outerHTML = this.#kartaStavu();
+    if (kod === "vystrahy") this.#vyplnVystrahy();
+    else if (kod === "predpovedi") this.#vyplnPredpovedi();
+    else if (kod === "bez_dat") this.prvek.querySelector(".karta-bez-dat").outerHTML = this.#kartaBezDat();
+    else this.prvek.querySelector(".prehled-hrdina").outerHTML = this.#kartaStavu();
     this.prvek.querySelector(`[data-rozbal="${kod}"]`)?.focus();
+  }
+
+  #kartaBezDat() {
+    const bezDat = this.prvky.filter((p) => p.properties.stav === "bez_dat");
+    if (!bezDat.length) return "";
+    const nadpis = f.bezpecne(stav("bez_dat").nazev);
+    const stanic = f.pocet(bezDat.length, ["stanice", "stanice", "stanic"], ["station", "stations"]);
+    return `
+      <section class="karta karta-bez-dat" aria-label="${nadpis}" style="${stylBarvy("bez_dat")}">
+        <div class="karta-hlava">${ikona("cas")}<h4>${nadpis}</h4></div>
+        <p class="veta">${t(`Aktuální měření chybí u ${f.pocetSlovem(bezDat.length, "stanice", "stanic", "stanic")}${this.#kdeJsou(bezDat)}.`,
+    `Current measurements are missing at ${stanic}${this.#kdeJsou(bezDat)}.`)}</p>
+        ${this.#cipyStavu("bez_dat", bezDat)}
+      </section>`;
   }
 
   #cip(p, kod) {
@@ -226,10 +318,11 @@ export class Prehled {
   }
 
   #cerstvost() {
-    const posledniPredpoved = this.info?.posledni_predpoved;
+    const predpoved = { chmu: this.info?.posledni_predpoved, imgw: this.info?.imgw?.posledni_predpoved };
     const { stare, html } = cerstvost(this.info, {
-      doplnek: (zdroj) => (zdroj === "chmu" && posledniPredpoved
-        ? ` · ${t("poslední předpověď ČHMÚ", "latest CHMI forecast")} ${f.denACas(posledniPredpoved)}` : ""),
+      zdroje: [...this.#zeme()],
+      doplnek: (zdroj) => (predpoved[zdroj]
+        ? ` · ${t("poslední předpověď", "latest forecast")} ${f.denACas(predpoved[zdroj])}` : ""),
     });
     return `<p class="cerstvost${stare ? " stare" : ""}">${html}</p>`;
   }
@@ -243,7 +336,11 @@ export class Prehled {
     if (stoupa.length) {
       obsah = `<ul class="seznam">${stoupa.slice(0, 8).map((p) => this.#radek(p, `
         ${f.cislo(p.properties.H, "H")} cm`, `${f.znamenko(p.properties.zmena_3h, "H")} cm ${t("za 3 h", "in 3 h")}`)).join("")}</ul>`;
-      if (stoupa.length > 8) obsah += `<p class="popis">${t(`a dalších ${stoupa.length - 8}`, `and ${stoupa.length - 8} more`)}</p>`;
+      if (stoupa.length > 8) {
+        obsah += `<p class="popis">${t(`a ${f.pocet(stoupa.length - 8, ["další stanice", "další stanice", "dalších stanic"],
+          ["more station", "more stations"])}`, `and ${f.pocet(stoupa.length - 8, ["další stanice", "další stanice", "dalších stanic"],
+          ["more station", "more stations"])}`)}</p>`;
+      }
     } else {
       const nejvic = this.prvky.filter((p) => (p.properties.zmena_3h ?? 0) > 0)
         .sort((a, b) => b.properties.zmena_3h - a.properties.zmena_3h)[0];
@@ -255,7 +352,7 @@ export class Prehled {
     }
     return `
       <section class="karta karta-stoupani" aria-label="${t("Stanice se stoupající hladinou", "Stations with rising water levels")}">
-        <div class="karta-hlava">${ikona("stoupa")}<h3>${t("Stanice se stoupající hladinou", "Stations with rising water levels")}</h3></div>
+        <div class="karta-hlava">${ikona("stoupa")}<h4>${t("Stanice se stoupající hladinou", "Stations with rising water levels")}</h4></div>
         ${obsah}
       </section>`;
   }
@@ -270,85 +367,51 @@ export class Prehled {
     </button></li>`;
   }
 
-  // Předpovědi (vydává je jen ČHMÚ pro české stanice)
-
-  async #nactiPredpovedi() {
-    try {
-      this.predpovedi = await api.predpovediUzemi();
-    } catch {
-      this.predpovedi = false;
-    }
-    this.#vyplnPredpovedi();
-  }
-
-  #vyplnPredpovedi() {
-    const misto = this.prvek.querySelector(".karta-predpovedi .obsah");
+  // obsah karty čekající na API bez poskočení stránky
+  #vyplnKartu(trida, data, chyba, obsah) {
+    const misto = this.prvek.querySelector(`.${trida} .obsah`);
     if (!misto) return;
     const stranka = this.prvek.closest(".stranka");
     const posun = stranka?.scrollTop;
-    const jenCesko = this.#zeme().has("imgw")
-      ? `<p class="popis t-body-sm">${t("Polské stanice předpovědi nemají, IMGW-PIB je v otevřených datech nezveřejňuje.",
-        "Polish stations have no forecasts because IMGW-PIB does not publish them as open data.")}</p>` : "";
-    if (this.predpovedi === null) {
-      misto.innerHTML = '<div class="nacitani-blok"><div class="nacitani"></div></div>';
-      return;
-    }
-    if (this.predpovedi === false) {
-      misto.innerHTML = `<p class="prazdna-karta">${t("Předpovědi se nepodařilo načíst.", "The forecasts could not be loaded.")}</p>`;
-      return;
-    }
-    const podleId = new Map(this.prvky.map((p) => [p.id, p]));
-    // bereme jen předpovědi, které končí až za posledním měřením
-    const platne = this.predpovedi.filter((p) => {
-      const stanice = podleId.get(p.stanice);
-      const posledni = stanice?.properties.cas ?? this.info?.posledni_mereni;
-      return stanice && p.nejvyssi && (!posledni || p.konec >= posledni);
-    });
-    if (!platne.length) {
-      misto.innerHTML = `<p class="prazdna-karta">${t("V databázi nejsou aktuálně k dispozici žádné platné předpovědi ČHMÚ.",
-        "No valid CHMI forecasts are currently available in the database.")}</p>${jenCesko}`;
-      return;
-    }
-    const vazne = platne.filter((p) => CESKE.includes(p.nejvyssi.stav))
-      .sort((a, b) => PORADI.indexOf(a.nejvyssi.stav) - PORADI.indexOf(b.nejvyssi.stav) || a.nejvyssi.cas.localeCompare(b.nejvyssi.cas));
-    const sucho = platne.filter((p) => p.nejvyssi.stav === "sucho");
-    const konec = platne.reduce((max, p) => (p.konec > max ? p.konec : max), "");
-
-    const naStanicich = f.pocet(vazne.length, ...NA_STANICICH);
-    const vCesku = this.#zeme().has("imgw") ? t(" v Česku", " in Czechia") : "";
-    const veta = vazne.length
-      ? t(`Dosažení stupně povodňové aktivity je předpovězeno na ${naStanicich}${vCesku}.`,
-        `A flood activity level is forecast at ${naStanicich}${vCesku}.`)
-      : t(`Podle dostupných předpovědí nebude na žádné stanici${vCesku} dosažen stupeň povodňové aktivity.`,
-        `According to available forecasts, no station${vCesku} is expected to reach a flood activity level.`);
-    const radky = vazne.map((p) => {
-      const n = p.nejvyssi;
-      return this.#radek(podleId.get(p.stanice), `${f.cislo(n.hodnota, p.velicina)} ${f.jednotka(p.jednotka)}`,
-        f.denACas(n.cas), n.stav, t(`max. ${stav(n.stav).nazev}`, `up to ${stav(n.stav).nazev}`));
-    }).join("");
-    misto.innerHTML = `
-      <p class="veta">${veta}</p>
-      ${radky ? `<ul class="seznam">${radky}</ul>` : ""}
-      ${sucho.length ? `<div class="skupina-cipu"><p class="popis">${t("Předpovězené setrvání v hydrologickém suchu", "Forecast to remain in hydrological drought")}:</p>
-        <div class="cipy-stanic">${sucho.map((p) => this.#cip(podleId.get(p.stanice), "sucho")).join("")}</div></div>` : ""}
-      <p class="popis t-body-sm">${t(`Počet předpovědních profilů: ${platne.length}, horizont předpovědi do ${f.denACas(konec)}.
-        U jednotlivých stanic je uvedeno očekávané maximum a odpovídající stupeň podle platných limitů.`,
-      `Forecast profiles: ${platne.length}, forecast horizon until ${f.denACas(konec)}.
-        Each station displays the expected maximum and the corresponding level according to valid thresholds.`)}</p>
-      ${jenCesko}`;
+    const rozbalene = [...misto.querySelectorAll("details")].map((d) => d.open);
+    misto.innerHTML = data === null ? '<div class="nacitani-blok"><div class="nacitani"></div></div>'
+      : data === false ? `<p class="prazdna-karta">${chyba}</p>` : obsah();
+    misto.querySelectorAll("details").forEach((d, i) => { if (rozbalene[i]) d.open = true; });
     if (stranka && posun !== undefined) stranka.scrollTop = posun;
+  }
+
+  #vyplnVystrahy() {
+    this.#vyplnKartu("karta-vystrahy", this.vystrahy, t("Výstrahy se nepodařilo načíst.", "The warnings could not be loaded."),
+      () => vystrahyHtml(this.vystrahy, { rozbaleno: this.rozbalene.has("vystrahy") }));
+  }
+
+  #vyplnPresnost() {
+    this.#vyplnKartu("karta-presnosti", this.presnost, t("Přesnost předpovědí se nepodařilo načíst.", "The forecast accuracy could not be loaded."),
+      () => presnostHtml(this.presnost, this.prvky, [...this.#zeme()]));
+  }
+
+  // Předpovědi
+
+  #vyplnPredpovediImgw() {
+    this.#vyplnKartu("karta-predpovedi-imgw", this.predpovedi, t("Předpovědi se nepodařilo načíst.", "The forecasts could not be loaded."),
+      () => predpovediImgwHtml(this.predpovedi, this.prvky, this.info?.imgw?.posledni_predpoved));
+  }
+
+  // zarovnání výšky české tabulky podle polské, když stojí vedle sebe
+  #vyplnPredpovedi() {
+    const obeZeme = this.#zeme().size > 1;
+    this.#vyplnKartu("karta-predpovedi", this.predpovedi, t("Předpovědi se nepodařilo načíst.", "The forecasts could not be loaded."),
+      () => predpovediChmuHtml(this.predpovedi, this.prvky, {
+        posledni: this.info?.posledni_mereni, rozbaleno: this.rozbalene.has("predpovedi"), obeZeme, cip: (p, kod) => this.#cip(p, kod),
+        radku: Math.max(RADKU_PREDPOVEDI, obeZeme ? tabulkaImgw(this.predpovedi, this.prvky).radky.length : 0),
+      }));
   }
 
   // Závěrové profily (Bohumín, Gozdowice)
 
   async #nactiZaver(zaver) {
-    const prvek = this.prvky.find((p) => p.properties.dbc === zaver.dbc);
-    if (!prvek) {
-      this.zavery.set(zaver.dbc, false);
-      this.#vyplnZaver(zaver);
-      return;
-    }
-    this.zavery.set(zaver.dbc, null);
+    const { prvek } = zaver;
+    if (!this.zavery.get(zaver.dbc)) this.zavery.set(zaver.dbc, null);   // při obnově zůstanou vidět předchozí data
     try {
       const detail = await api.detail(prvek.id);
       const velicina = detail.spa_podle === "Q" && detail.veliciny.some((v) => v.velicina === "Q") ? "Q" : "H";
@@ -356,7 +419,7 @@ export class Prehled {
         api.rada(prvek.id, { velicina }),
         detail.predpovedi?.[velicina] ? api.predpoved(prvek.id, velicina).catch(() => null) : null,
       ]);
-      this.zavery.set(zaver.dbc, { prvek, detail, velicina, rada, predpoved });
+      this.zavery.set(zaver.dbc, { detail, velicina, rada, predpoved });
     } catch {
       this.zavery.set(zaver.dbc, false);
     }
@@ -364,55 +427,52 @@ export class Prehled {
   }
 
   #vyplnZaver(zaver) {
-    const karta = this.prvek.querySelector(`.karta-zaver[data-zaver="${zaver.dbc}"]`);
-    if (!karta) return;
+    const misto = this.prvek.querySelector(`.karta-zaver[data-zaver="${zaver.dbc}"]`);
+    if (!misto) return;
     const stranka = this.prvek.closest(".stranka");
     const posun = stranka?.scrollTop;
-    const misto = karta.querySelector(".obsah");
     this.grafy.get(zaver.dbc)?.znic();
     this.grafy.delete(zaver.dbc);
     const data = this.zavery.get(zaver.dbc);
-    if (data === false) {
-      karta.hidden = true;
-      return;
-    }
     if (!data) {
-      misto.innerHTML = '<div class="nacitani-blok"><div class="nacitani"></div></div>';
+      misto.innerHTML = data === false
+        ? `<p class="prazdna-karta">${t("Data stanice se nepodařilo načíst.", "The station data could not be loaded.")}</p>`
+        : '<div class="nacitani-blok"><div class="nacitani"></div></div>';
       return;
     }
-    const { prvek, detail, velicina, rada, predpoved } = data;
-    const a = prvek.properties;
+    const { detail, velicina, rada, predpoved } = data;
+    const a = zaver.prvek.properties;
     const tend = TENDENCE[a.tendence];
     const posledni = rada.body.length ? new Date(rada.body[rada.body.length - 1].cas).getTime() : null;
     const konecPredpovedi = predpoved?.body?.length ? new Date(predpoved.body[predpoved.body.length - 1].cas).getTime() : null;
     const platna = konecPredpovedi && (!posledni || konecPredpovedi > posledni);
-    const jednotka = f.jednotka(rada.jednotka);
-    const hodnoty = [a.H !== null && a.H !== undefined && `${f.cislo(a.H, "H")} cm`,
-      a.Q !== null && a.Q !== undefined && `${f.cislo(a.Q, "Q")} m³/s`].filter(Boolean).join(" · ");
-    const nazev = t(...zaver.nazev);
+    const nazev = f.bezpecne(a.nazev);
+    const ustav = zaver.zdroj === "imgw" ? "IMGW" : t("ČHMÚ", "CHMI");
     misto.innerHTML = `
+      <div class="hrdina-hodnoty">
+        ${[["H", "cm"], ["Q", "m³/s"]].filter(([v]) => a[v] !== null && a[v] !== undefined).map(([v, jednotka]) => `
+        <div class="velka-hodnota mala-hodnota"><span class="cislo">${f.cislo(a[v], v)}<small>${jednotka}</small></span>
+          <span class="co">${pojemVeliciny(v, f.nazevVeliciny(v))}</span></div>`).join("")}
+      </div>
       <div class="hrdina-radek">
-        <span class="stav-cip" style="${stylBarvy(a.stav)}"><span class="stav-tecka ${a.stav}${jePolska(prvek) ? " imgw" : ""}"></span>${f.bezpecne(stav(a.stav).nazev)}</span>
-        <span class="t-title-md cisla">${hodnoty || "–"}</span>
-        ${tend ? `<span class="tendence">${ikona(tend.ikona)}${f.bezpecne(tend.nazev)}</span>` : ""}
+        <span class="stav-cip" style="${stylBarvy(a.stav)}"><span class="stav-tecka ${a.stav}${jePolska(zaver.prvek) ? " imgw" : ""}"></span>${f.bezpecne(stav(a.stav).nazev)}</span>
+        ${tend ? `<span class="tendence">${ikona(tend.ikona)}${pojem("tendence", f.bezpecne(tend.nazev))}</span>` : ""}
         <span class="casove-razitko">${ikona("cas")}${f.denACas(a.cas)}</span>
       </div>
-      <div class="graf-obal"><canvas role="img" aria-label="${f.bezpecne(t(`Časová řada posledních dní, ${nazev}`,
-        `Time series of recent days, ${nazev}`))}"></canvas></div>
+      <div class="graf-obal"><canvas role="img" aria-label="${t(`Časová řada posledních dní, ${nazev}`, `Time series of recent days, ${nazev}`)}"></canvas></div>
       <div class="graf-legenda t-body-sm">
-        <span><b style="color:var(--md-sys-color-primary)">━</b> ${f.bezpecne(f.nazevVeliciny(velicina))} [${jednotka}]</span>
-        ${platna ? `<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ČHMÚ od ${f.denACas(predpoved.pocatek)}`,
-        `CHMI forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
-      </div>
-      <button type="button" class="btn btn-tonal btn-sm ripple focus-ring-outer odkaz-tlacitko" data-stanice="${f.bezpecne(prvek.id)}">
-        ${ikona("mapa")}${t("Otevřít stanici na mapě", "Open station on map")}</button>`;
+        <span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(velicina, f.bezpecne(f.nazevVeliciny(velicina)))} [${f.jednotka(rada.jednotka)}]</span>
+        ${platna ? `<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ${ustav} od ${f.denACas(predpoved.pocatek)}`,
+        `${ustav} forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
+      </div>`;
     const graf = new GrafRady(misto.querySelector("canvas"));
     this.grafy.set(zaver.dbc, graf);
     const od = rada.od ? new Date(rada.od).getTime() : undefined;
     let doCas = rada.do ? new Date(rada.do).getTime() : undefined;
-    if (platna && doCas) doCas = Math.max(doCas, konecPredpovedi);
+    if (platna && doCas) doCas = Math.max(doCas, konecPredpovedi + (zaver.zdroj === "imgw" ? 3 * 36e5 : 0));
     graf.zobraz({
       rada,
+      zdroj: zaver.zdroj,
       predpoved: platna ? predpoved : null,
       behy: null,
       limity: detail.limity?.[velicina],

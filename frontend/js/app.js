@@ -1,7 +1,7 @@
 // Vstupní bod frontendu: načítání dat, hash routing (#/, #/prehled, #/analyza, #/stanice/...),
 // propojení komponent, přepínání jazyka/motivu a periodická obnova dat.
 
-import { Analyza, VYCHOZI_ANALYZY } from "./analyza.js";
+import { Analyza, DNY_POVODI, VYCHOZI_ANALYZY } from "./analyza.js";
 import { api } from "./api.js";
 import { Detail, OBDOBI, VYCHOZI } from "./detail.js";
 import * as f from "./format.js";
@@ -10,8 +10,10 @@ import { ikona } from "./ikony.js";
 import { jazyk, nastavJazyk, priZmeneJazyka, t, vychoziJazyk } from "./jazyk.js";
 import { Mapa } from "./mapa.js";
 import { Naseptavac } from "./naseptavac.js";
+import { zapniVysvetlivky } from "./pojmy.js";
 import { Prehled } from "./prehled.js";
 import { Seznam, proHledani } from "./seznam.js";
+import { MERITKA, OBDOBI_SROVNANI } from "./srovnani.js";
 import { prevezmiNazvy } from "./stavy.js";
 
 nastavJazyk(vychoziJazyk());
@@ -43,9 +45,11 @@ const stav = {
   info: null, prvky: [], posledniObnova: 0, vybrana: null, chybaStartu: null,
   zalozka: "mapa",
   mapaAdresa: "#/",
+  prehledAdresa: "#/prehled",
   analyzaAdresa: null,
   zobrazenaMapa: null,
   zobrazenaAnalyza: null,
+  naStanici: false,   // analýzu otevřít rovnou u stanice
   hledaniOtevrene: false,
 };
 
@@ -79,8 +83,14 @@ function nastavMotiv(kod, ulozit = true) {
     try { kod ? localStorage.setItem("motiv", kod) : localStorage.removeItem("motiv"); } catch { /* ignorovat */ }
   }
   popisMotivu();
+  prebarviVse();
+}
+
+// plátna grafů a obrysy povodí se při změně motivu samy nepřekreslí
+function prebarviVse() {
   prekresliVse();
-  mapa?.prebarvi();
+  mapa.prebarvi();
+  analyza.prebarvi();
 }
 
 function popisMotivu() {
@@ -95,7 +105,7 @@ prvky.motiv.addEventListener("click", () => {
   nastavMotiv(MOTIVY[(index + 1) % MOTIVY.length].kod);
 });
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  if (!document.documentElement.dataset.motiv) { prekresliVse(); mapa?.prebarvi(); }
+  if (!document.documentElement.dataset.motiv) prebarviVse();
 });
 
 // Přepínač jazyka
@@ -179,7 +189,7 @@ prvky.zalozky.addEventListener("click", (u) => {
     prvky.stranky[zalozka]?.scrollTo({ top: 0, behavior: "smooth" });
     return;
   }
-  const cil = { mapa: stav.mapaAdresa, prehled: "#/prehled", analyza: stav.analyzaAdresa ?? "#/analyza" }[zalozka];
+  const cil = { mapa: stav.mapaAdresa, prehled: stav.prehledAdresa, analyza: stav.analyzaAdresa ?? "#/analyza" }[zalozka];
   if (location.hash === cil) podleAdresy();
   else location.hash = cil;
 });
@@ -243,11 +253,16 @@ const detail = new Detail(prvky.detail.querySelector(".pohled-obsah"), {
     const siroky = prvky.panel.classList.toggle("siroky");
     return siroky;
   },
-  priAnalyze: (id) => { location.hash = adresaAnalyzy(id, {}); },
+  priAnalyze: otevriAnalyzu,
 });
 
 const prehled = new Prehled(prvky.stranky.prehled.querySelector(".stranka-obsah"), {
   priVyberu: (id) => otevriStanici(id),
+  priZmene: (uzemi) => {
+    history.replaceState(history.state, "", uzemi === "vse" ? "#/prehled" : `#/prehled?uzemi=${uzemi}`);
+    stav.prehledAdresa = location.hash;
+  },
+  priAnalyze: otevriAnalyzu,
 });
 
 const analyza = new Analyza(prvky.stranky.analyza.querySelector(".stranka-obsah"), {
@@ -287,7 +302,7 @@ const naseptavac = new Naseptavac(prvky.hledani, prvky.naseptavac, {
 const dbcStanice = (id) => stav.prvky.find((p) => p.id === id)?.properties.dbc ?? id;
 const idStanice = (oznaceni) => stav.prvky.find((p) => p.id === oznaceni || p.properties.dbc === oznaceni)?.id ?? oznaceni;
 
-// Při otevření stanice z Přehledu/Analýzy si pamatujeme původní hash v history.state pro šipku Zpět.
+// při otevření z Přehledu/Analýzy ukládáme původní hash do history.state pro návrat
 function otevriStanici(id, { zHledani = Boolean(history.state?.hledani) } = {}) {
   const odkud = stav.zalozka === "mapa" ? null : location.hash;
   zavriHledani({ zHistorie: true });
@@ -311,14 +326,20 @@ function zavriStanici() {
   }
 }
 
+// tlačítko Analýza v detailu a v Přehledu
+function otevriAnalyzu(id) {
+  stav.naStanici = true;
+  location.hash = adresaAnalyzy(id, {});
+}
+
 function adresaAnalyzy(id, nastaveni) {
   const parametry = new URLSearchParams();
   for (const [klic, hodnota] of Object.entries(nastaveni)) {
     if (!(klic in VYCHOZI_ANALYZY) || hodnota === VYCHOZI_ANALYZY[klic] || hodnota === null || hodnota === undefined
-      || hodnota === false) continue;
-    parametry.set(klic, klic === "srovnani" ? dbcStanice(hodnota) : hodnota === true ? "1" : hodnota);
+      || hodnota === false || hodnota.length === 0) continue;
+    parametry.set(klic, klic === "srovnani" ? hodnota.map(dbcStanice).join(",") : hodnota === true ? "1" : hodnota);
   }
-  const dotaz = parametry.toString();
+  const dotaz = parametry.toString().replaceAll("%2C", ",");
   return `#/analyza/${encodeURIComponent(dbcStanice(id))}${dotaz ? `?${dotaz}` : ""}`;
 }
 
@@ -328,7 +349,10 @@ function prectiAdresu() {
   const [cesta, dotaz = ""] = location.hash.replace(/^#/, "").split("?");
   const casti = cesta.split("/").filter(Boolean);
   const parametry = new URLSearchParams(dotaz);
-  if (casti[0] === "prehled") return { zalozka: "prehled", stanice: null, nastaveni: {} };
+  if (casti[0] === "prehled") {
+    const uzemi = parametry.get("uzemi");
+    return { zalozka: "prehled", stanice: null, nastaveni: { uzemi: ["chmu", "imgw"].includes(uzemi) ? uzemi : "vse" } };
+  }
   if (casti[0] === "analyza") return {
     zalozka: "analyza", stanice: casti[1] ? decodeURIComponent(casti[1]) : null,
     nastaveni: nastaveniAnalyzy(parametry)
@@ -347,9 +371,14 @@ function nastaveniAnalyzy(parametry) {
   const n = {};
   if (["H", "Q", "T"].includes(parametry.get("velicina"))) n.velicina = parametry.get("velicina");
   if (["prumer", "maximum", "minimum"].includes(parametry.get("vyvoj"))) n.vyvoj = parametry.get("vyvoj");
-  if (parametry.get("srovnani")) n.srovnani = parametry.get("srovnani");
-  if (/^(12m|\d{4})$/.test(parametry.get("obdobi") ?? "")) n.obdobi = parametry.get("obdobi");
-  if (parametry.get("km2") === "1") n.km2 = true;
+  if (parametry.get("srovnani")) n.srovnani = parametry.get("srovnani").split(",").filter(Boolean);
+  const obdobi = parametry.get("obdobi") ?? "";
+  if (Object.hasOwn(OBDOBI_SROVNANI, obdobi) || /^\d{4}$/.test(obdobi)) n.obdobi = obdobi;
+  if (MERITKA.Q.includes(parametry.get("meritko")) || MERITKA.H.includes(parametry.get("meritko"))) n.meritko = parametry.get("meritko");
+  else if (parametry.get("km2") === "1") n.meritko = "km2";   // odkazy ze starší verze
+  if (parametry.get("log") === "1") n.log = true;
+  if (["chmu", "imgw"].includes(parametry.get("uzemi"))) n.uzemi = parametry.get("uzemi");
+  if (DNY_POVODI[parametry.get("dny")]) n.dny = parametry.get("dny");
   return n;
 }
 
@@ -368,20 +397,26 @@ function zapisAdresu(id, nastaveni) {
 
 async function podleAdresy() {
   const { zalozka, stanice: oznaceni, nastaveni } = prectiAdresu();
+  const { naStanici } = stav;
+  stav.naStanici = false;
   zobrazZalozku(zalozka);
   if (zalozka === "prehled") {
     nastavTitulek(t("Přehled", "Overview"));
-    if (stav.info) await prehled.zobraz(stav.info, stav.prvky);
+    stav.prehledAdresa = location.hash;
+    if (stav.info) await prehled.zobraz(stav.info, stav.prvky, nastaveni);
     return;
   }
   if (zalozka === "analyza") {
     stav.analyzaAdresa = location.hash;
     const id = oznaceni ? idStanice(oznaceni) : analyza.vychoziStanice();
     nastavTitulek(`${t("Analýza", "Analysis")}: ${stav.prvky.find((p) => p.id === id)?.properties.nazev ?? id ?? ""}`);
-    if (location.hash === stav.zobrazenaAnalyza) return;
+    if (location.hash === stav.zobrazenaAnalyza) {
+      if (naStanici) analyza.ukazStanici();
+      return;
+    }
     stav.zobrazenaAnalyza = location.hash;
-    if (nastaveni.srovnani) nastaveni.srovnani = idStanice(nastaveni.srovnani);
-    if (id) await analyza.otevri(id, nastaveni);
+    if (nastaveni.srovnani) nastaveni.srovnani = nastaveni.srovnani.map(idStanice);
+    if (id) await analyza.otevri(id, nastaveni, { naStanici });
     return;
   }
   stav.mapaAdresa = location.hash || "#/";
@@ -424,7 +459,7 @@ function zobrazSeznam() {
 
 function nastavTitulek(stanice) {
   const nazev = t("Hydrologická data povodí Odry", "Odra Basin Hydrological Data");
-  document.title = stanice ? `${stanice} – ${nazev}` : nazev;
+  document.title = stanice ? `${stanice} · ${nazev}` : nazev;
 }
 
 window.addEventListener("hashchange", podleAdresy);
@@ -612,6 +647,7 @@ priZmeneJazyka(() => {
 
 popisJazyka();
 popisZalozek();
+zapniVysvetlivky();
 prvky.hledatKruh.innerHTML = ikona("hledat");
 prvky.zavritHledani.innerHTML = ikona("zpet");
 nastavMotiv(nactiMotiv(), false);

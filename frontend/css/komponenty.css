@@ -267,7 +267,7 @@ body {
 }
 
 .karta>h3,
-.karta-hlava h3 {
+.karta-hlava :is(h3, h4, h5) {
   margin: 0;
   font: var(--md-sys-typescale-title-md);
   letter-spacing: var(--md-sys-typescale-title-md-tracking);
@@ -285,7 +285,7 @@ body {
   color: var(--md-sys-color-primary);
 }
 
-.karta-hlava h3 {
+.karta-hlava :is(h3, h4, h5) {
   flex: 1;
 }
 

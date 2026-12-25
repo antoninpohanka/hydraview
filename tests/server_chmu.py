@@ -14,9 +14,20 @@ import json
 import threading
 import time
 from datetime import datetime, timezone
+from unittest import mock
+
+from backend.pipeline import imgw_komunikat, imgw_vystrahy
 
 MESICE = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 VYCHOZI_CAS = datetime(2026, 10, 10, 0, 20, 7, tzinfo=timezone.utc)
+
+
+# kolo v testu nestahuje výstrahy a komunikáty IMGW, zkouší je test_imgw_predpovedi.py
+def bez_predpovedi_imgw(test) -> None:
+    for modul in (imgw_vystrahy, imgw_komunikat):
+        zaplata = mock.patch.object(modul, "krok")
+        zaplata.start()
+        test.addCleanup(zaplata.stop)
 
 
 class ServerCHMU:
@@ -152,7 +163,7 @@ class ServerCHMU:
         obsluha.wfile.write(obsah)
 
     def _vypis(self, slozka: str):
-        # nginx "Index of" výpis složky; False znamená neexistující složka
+        # nginx "Index of" výpis složky, False znamená neexistující složka
         soubory, podslozky = {}, {}
         for cesta, (obsah, cas) in self.soubory.items():
             if not cesta.startswith(slozka):

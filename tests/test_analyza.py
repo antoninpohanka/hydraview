@@ -374,7 +374,7 @@ class TestAdres(unittest.TestCase):
         p = self.json("/api/analyza/povodi")
         self.assertEqual(len(p["stanice"]), 2)
         self.assertEqual(self.json("/api/analyza/povodi?dni=7")["od"], "2026-02-03")
-        self.json("/api/analyza/povodi?dni=3", kod=422)
+        self.json("/api/analyza/povodi?dni=0", kod=422)
 
     def test_predpovedi(self):
         self.assertEqual({p["stanice"] for p in self.json("/api/predpovedi")}, {X, Y})

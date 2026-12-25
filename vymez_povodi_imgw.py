@@ -1,21 +1,7 @@
-# Vymezení polských stanic IMGW v povodí Odry a jejich rozdělení do dílčích povodí podle HydroBASINS.
-# Spouští se ručně, třeba když IMGW přidá nebo zruší stanice nebo když se mají změnit dílčí povodí:
-#   python vymez_povodi_imgw.py                   seznam stanic stáhne z API IMGW (jeden dotaz, asi 0,5 MB)
-#   python vymez_povodi_imgw.py --seznam X.json   použije uloženou odpověď https://danepubliczne.imgw.pl/api/data/hydro/
-#   python vymez_povodi_imgw.py --nanecisto       jen vypíše výsledek, nic nezapíše
-#   python vymez_povodi_imgw.py --jen-obrysy      jen znovu vygeneruje obrysy dílčích povodí (seznam stanic nemění)
-# Výstup data/stanice_imgw.csv čte stahování (backend/pipeline/imgw.py). Obrysy dílčích povodí pro mapu
-# a analýzu ve webu se zapíšou do frontend/data/povodi_imgw.geojson (bez české části povodí, kterou kreslí
-# rozvodnice ČHMÚ).
-#
-# Vstupy:
-#   data/hydrobasins/hybas_eu_lev07_v1c.shp    HydroBASINS v1c pro Evropu, úroveň 7 (stáhnout ručně, viz README)
-#   data/povodi_imgw.csv                       dílčí povodí: kód, název a jednotky HydroBASINS (PFAF_ID)
-#   data/stanice_imgw_rucne.csv                ruční opravy: ústí Odry, stanice bez souřadnic, chyby u rozvodnice
-#   frontend/data/povodi.geojson               obrysy českých povodí (ČHMÚ), odečtou se od polských
-# Polygony HydroBASINS ani obrysy z nich odvozené do Gitu nepatří (licence HydroSHEDS nedovoluje šířit data
-# samostatně). Obrysy pro kontrolu (data/obrysy_povodi_imgw.geojson) i pro web (frontend/data/povodi_imgw.geojson)
-# si proto každý vygeneruje sám a .gitignore je vynechává.
+# Vymezení polských stanic IMGW v povodí Odry a obrysů dílčích povodí z HydroBASINS (úroveň 7).
+# Zapisuje data/stanice_imgw.csv a lokální obrysy (data/obrysy_povodi_imgw.geojson, frontend/data/povodi_imgw.geojson).
+# Použití: python vymez_povodi_imgw.py [--seznam X.json] [--nanecisto | --jen-obrysy]
+# Vstupy: data/hydrobasins/hybas_eu_lev07_v1c.shp, data/povodi_imgw.csv, data/stanice_imgw_rucne.csv, frontend/data/povodi.geojson
 
 import argparse
 import csv
@@ -41,7 +27,7 @@ VYRADIT = "-"                       # ruční oprava: stanice se nestahuje, i kd
 VZOR_KODU = re.compile(r"PL-\d{2}", re.ASCII)
 SLOUPCE_VYSTUPU = ["id_stacji", "povodi", "nazev", "tok", "poznamka"]
 
-TOLERANCE = 0.002        # zjednodušení obrysů ve stupních (~150-220 m)
+TOLERANCE = 0.002        # zjednodušení obrysů ve stupních (~150 až 220 m)
 DESETINNYCH_MIST = 5     # ~1 m
 
 # obrysy pro web: odečtou se česká povodí ČHMÚ, zbytky užší než 2 × OTEVRENI_M podél české hranice (rozvodnice
@@ -75,9 +61,7 @@ def _nacti_csv(cesta: Path, nutne: list[str]) -> list[tuple[int, dict]]:
         raise ChybaVstupu(f"{cesta}: soubor není platné CSV ({chyba})") from None
 
 
-# Dílčí povodí: kód PL-01 až PL-99, název a jednotky HydroBASINS (začátky PFAF_ID oddělené mezerou).
-# Stanice patří do povodí, jehož jednotka má s PFAF_ID stanice nejdelší společný začátek, takže jde
-# z většího povodí vyčlenit menší (např. 242229 a 2422292). Povodí bez jednotek se plní jen ručně.
+# definice dílčích povodí PL-01 až PL-99 s předponami PFAF_ID (vyhrává nejdelší shoda)
 def nacti_definice(cesta: Path = DEFINICE) -> list[dict]:
     definice = []
     jednotky = {}
@@ -115,7 +99,7 @@ def povodi_jednotky(pfaf: str, definice: list[dict]) -> str | None:
     return nejlepsi
 
 
-# Ruční opravy: id_stacji -> kód povodí, nebo "-" pro vyřazení. Mají přednost před výpočtem.
+# ruční opravy: id_stacji -> kód povodí nebo "-" pro vyřazení, mají přednost před výpočtem
 def nacti_rucne(cesta: Path, definice: list[dict]) -> dict[str, dict]:
     kody = {povodi["kod"] for povodi in definice}
     rucne = {}
@@ -135,7 +119,7 @@ def nacti_rucne(cesta: Path, definice: list[dict]) -> dict[str, dict]:
     return rucne
 
 
-# Celý seznam stanic z API IMGW (pole záznamů). Souřadnice 0, 0 znamenají, že je IMGW nemá.
+# načte seznam stanic z API IMGW nebo z lokálního JSON (0, 0 znamená chybějící souřadnice)
 def nacti_stanice(zdroj: str | None = None) -> list[dict]:
     if zdroj:
         try:
@@ -220,7 +204,7 @@ def zkontroluj_pokryti(jednotky, definice: list[dict]) -> list[str]:
     return problemy
 
 
-# Vrátí {id_stacji: {"pfaf", "povodi", "hranice_m"}} pro stanice uvnitř povodí Odry.
+# vrátí {id_stacji: {"pfaf", "povodi", "hranice_m"}} pro stanice uvnitř povodí Odry
 def prirad(stanice: list[dict], jednotky, definice: list[dict]) -> dict[str, dict]:
     import geopandas as gpd
     from shapely.geometry import Point
@@ -248,8 +232,7 @@ def prirad(stanice: list[dict], jednotky, definice: list[dict]) -> dict[str, dic
     return vysledek
 
 
-# Seznam stanic ke stahování seřazený podle povodí, toku a kilometru (od pramene k ústí).
-# Poznámka je důvod ruční opravy, jinak zůstává poznámka z dosavadního seznamu.
+# seznam stanic ke stahování seřazený podle povodí, toku a říčního kilometru
 def sestav(stanice: list[dict], prirazeni: dict, rucne: dict, definice: list[dict],
            vypnute: set = frozenset(), poznamky: dict | None = None) -> list[dict]:
     poradi = {povodi["kod"]: i for i, povodi in enumerate(definice)}
@@ -271,8 +254,7 @@ def sestav(stanice: list[dict], prirazeni: dict, rucne: dict, definice: list[dic
     return radky
 
 
-# Dosavadní seznam: {id_stacji: povodi} všech stanic včetně vypnutých, stanice vypnuté znakem # (zůstanou
-# vypnuté) a {id_stacji: poznámka}. Řádek, který po # nemá číslo stanice, je komentář.
+# načte dosavadní seznam včetně zakomentovaných (#) stanic a poznámek
 def nacti_dosavadni(cesta: Path = VYSTUP) -> tuple[dict, set, dict]:
     if not cesta.exists():
         return {}, set(), {}
@@ -331,7 +313,7 @@ def obrysy_geojson(jednotky, definice: list[dict]) -> dict:
             "features": prvky}
 
 
-# Obrysy české části povodí Odry (ČHMÚ) pro odečtení od polských dílčích povodí. Bez souboru vrátí None.
+# obrysy české části povodí (ČHMÚ) pro odečtení od polských, None když chybí
 def nacti_ceska_povodi(cesta: Path = CESKA_POVODI):
     import geopandas as gpd
 
@@ -354,7 +336,7 @@ def _polygony(tvar) -> list:
     return [cast for dil in getattr(tvar, "geoms", []) for cast in _polygony(dil)]
 
 
-# Zahodí úzké zbytky a malé kousky povodí i malé díry, které po odečtení českých povodí zůstanou podél hranice.
+# odstraní úzké zbytky a malé ostrovy či díry po odečtení českých povodí
 def _ocisti(tvar):
     from shapely.geometry import MultiPolygon, Polygon
 
@@ -367,8 +349,7 @@ def _ocisti(tvar):
     return casti[0] if len(casti) == 1 else MultiPolygon(casti)
 
 
-# Obrysy dílčích povodí pro web: bez české části (tu kreslí rozvodnice ČHMÚ), bez úzkých zbytků podél hranice,
-# zjednodušené a s kódem, českým a polským názvem.
+# obrysy dílčích povodí pro web bez české části a úzkých zbytků podél hranice
 def obrysy_mapy(jednotky, definice: list[dict], ceska=None) -> dict:
     from shapely.ops import unary_union
 
@@ -402,7 +383,7 @@ def _zaokrouhli_na(souradnice, mist: int):
     return [_zaokrouhli_na(cast, mist) for cast in souradnice]
 
 
-# Zapíše obrysy pro kontrolu i pro web. Chyba zápisu obrysů nezastaví zbytek (seznam stanic je důležitější).
+# zapíše obrysy pro kontrolu i pro web, chyba zápisu nezastaví zbytek skriptu
 def zapis_obrysy(jednotky, definice: list[dict], obrysy: Path, obrysy_mapy_cesta: Path, ceska_povodi: Path) -> bool:
     from backend.pipeline import fetch
 

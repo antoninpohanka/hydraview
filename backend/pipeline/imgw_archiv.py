@@ -1,14 +1,6 @@
-# Starší data IMGW z archivu na danepubliczne.imgw.pl, vybraná po hydrologických letech
-# (hydrologický rok 2025 = 1. 11. 2024 až 31. 10. 2025):
-#   roční archiv od roku 1951 (IMGW ho vydává asi 10 měsíců po konci roku):
-#     denní ověřená data -> ukazatele HD, QD, TD v tabulce observation,
-#     ledové jevy a zarůstání koryta -> tabulka phenomenon_imgw,
-#     měsíční, půlroční a roční charakteristiky (minimum, průměr, maximum) -> tabulka period_imgw,
-#   desetiminutová provozní data z telemetrie od ledna 2008 (asi dva týdny po konci měsíce) -> H, Q, TH.
-# Původní soubory IMGW se ukládají do raw/imgw/archiv/denni/RRRR (denní data a ledové jevy), mesicni/RRRR,
-# polrocni/RRRR a telemetrie/RRRR (RRRR = hydrologický rok). Do databáze se zapíšou ještě před uložením, soubor
-# na disku tedy znamená data v databázi.
-# Spuštění: python -m backend.pipeline.run --jen-imgw --imgw-denni 1991-2025 --imgw-telemetrie 2027
+# Archivní data IMGW z danepubliczne.imgw.pl po hydrologických letech (1. 11. předchozího roku až 31. 10.).
+# Roční archiv (od 1951): denní data (HD, QD, TD), ledové jevy (phenomenon_imgw) a charakteristiky (period_imgw).
+# Telemetrie (od 01/2008): desetiminutová provozní data (H, Q, TH). Spuštění: --imgw-denni / --imgw-telemetrie.
 
 import csv
 import io
@@ -43,24 +35,19 @@ TELEMETRIE = "telemetrie"
 UZ_STAZENO = "už staženo"
 ROCNI_ARCHIV = "IMGW roční archiv"
 
-# Hodinové kolo jednou za den zkontroluje poslední hydrologický rok ročního archivu na disku (IMGW soubory občas
-# vydá znovu opravené) a od června po jeho vydání stáhne další rok. Bez ročního archivu na disku se nestahuje nic,
-# poprvé ho spustí volba --imgw-denni.
+# hodinové kolo jednou denně zkontroluje poslední rok na disku a od června hledá další rok
 DOPLNOVAT_ROCNI = True
 KONTROLA_ROCNIHO_PO = timedelta(hours=23)
 DALSI_ROK_OD_MESICE = 6             # rok RRRR IMGW vydává koncem léta roku RRRR+1, hledá se od června
 SOUBOR_KONTROLY = "posledni_kontrola_rocniho_archivu.txt"
 
-# Hodinové kolo samo stáhne další vydaný měsíc telemetrie, když řada na disku neskončila před víc než rokem.
-# Bez telemetrie na disku se nestahuje nic, poprvé ji spustí volba --imgw-telemetrie.
+# hodinové kolo samo doplní další vydaný měsíc telemetrie, pokud řada neskončila před víc než rokem
 DOPLNOVAT_TELEMETRII = True
 NAVAZAT_NEJVIC_PO = 12              # měsíců mezi posledním měsícem na disku a dneškem, jinak se řada sama neprodlužuje
 TELEMETRIE_OD_DNE = 10              # měsíc IMGW vydává asi 12. až 15. dne měsíce následujícího
-API_ZNOVU_PO = 10 * 60              # s; při dlouhém stahování archivu se mezitím stahují i aktuální data z API
+API_ZNOVU_PO = 10 * 60              # s, během dlouhého stahování archivu mezitím stahujeme aktuální API
 
-# Kód veličiny v telemetrii -> (ukazatel, jednotka). Kontrolní odečty pozorovatele v nepravidelných časech
-# (B00014A, do roku 2021) se nečtou. Teplota vody od pozorovatele (B00101A, do roku 2021) se zapisuje před
-# automatickou (B00100S), takže při shodném čase platí automatická.
+# kód veličiny -> (ukazatel, jednotka), B00014A se ignoruje, B00101A je před B00100S kvůli přepisu automatickou
 KODY_TELEMETRIE = {
     "B00020S": ("H", "CM"),
     "B00050S": ("Q", "M3_S"),
@@ -69,19 +56,14 @@ KODY_TELEMETRIE = {
 }
 UKAZATELE_TELEMETRIE = {"H": "CM", "Q": "M3_S", "TH": "0C"}
 
-# Denní soubor: kód stanice, název, tok, hydrologický rok, měsíc hydrologického roku (1 = listopad), den,
-# vodní stav [cm], průtok [m3/s], teplota vody [°C], kalendářní měsíc. Jména se nečtou, čísla jsou
-# posledních 7 polí (jméno s čárkou bez uvozovek tak nevadí).
-# Sloupec od konce řádku -> (ukazatel, jednotka, hodnota, kterou IMGW do roku 2023 značil chybějící údaj).
+# denní soubor: pole od konce řádku -> (ukazatel, jednotka, hodnota chybějícího údaje do 2023)
 SLOUPCE_DENNI = ((-4, "HD", "CM", 9999.0), (-3, "QD", "M3_S", 99999.999), (-2, "TD", "0C", 99.9))
 UKAZATELE_DENNI = {"HD": "CM", "QD": "M3_S", "TD": "0C"}
 
-# Měsíční soubor (mies): kód stanice, název, tok, hydrologický rok, měsíc hydrologického roku, ukazatel extrému
-# (1 minimum, 2 průměr, 3 maximum), vodní stav [cm], průtok [m3/s], teplota vody [°C], kalendářní měsíc.
-# Sloupec od konce řádku -> (veličina, hodnota, kterou IMGW do roku 2023 značil chybějící údaj).
+# měsíční soubor: pole od konce řádku -> (veličina, hodnota chybějícího údaje do 2023)
 SLOUPCE_MESICNI = ((-4, "H", 9999.0), (-3, "Q", 99999.999), (-2, "T", 99.9))
 VELICINY_OBDOBI = ("H", "Q", "T")
-# Hodnoty, kterými IMGW v půlročních a ročních souborech značil chybějící údaj (od roku 2024 jen prázdné pole).
+# hodnoty značící chybějící údaj v půlročních a ročních souborech (od 2024 prázdné pole)
 CHYBI_POLROCNI = {"H": (9999.0, 99999.999), "Q": (99999.999,), "T": (99.9, 99999.999)}
 OBDOBI_POLROCNI = ("13", "14", "15")     # zimní půlrok, letní půlrok, celý hydrologický rok
 EXTREMY = ("1", "2", "3")                # minimum, průměr, maximum
@@ -133,7 +115,7 @@ class Sekce(NamedTuple):
     ocekavane: tuple         # další soubory, které by tam měly být (RRRR = rok)
 
 
-# Sekce se skládají až při stahování, aby testy mohly adresy nahradit.
+# sekce skládáme za běhu, aby testy mohly přepsat adresy
 def sekce_archivu() -> tuple[Sekce, ...]:
     return (Sekce(ADRESA_DENNI, DENNI, "denní data a ledové jevy", "imgw_denni", ("zjaw_RRRR.zip",)),
             Sekce(ADRESA_MESICNI, MESICNI, "měsíční charakteristiky", "imgw_mesicni", ()),
@@ -147,7 +129,7 @@ def hydrologicky_rok(den: date) -> int:
     return den.year + 1 if den.month >= 11 else den.year
 
 
-# 1. měsíc hydrologického roku je listopad předchozího kalendářního roku, 12. je říjen.
+# 1. měsíc hydrologického roku = listopad předchozího roku, 12. = říjen
 def kalendarni_mesic(rok: int, poradi: int) -> tuple[int, int]:
     mesic = (poradi + 9) % 12 + 1
     return (rok - 1 if mesic >= 11 else rok), mesic
@@ -182,7 +164,7 @@ def _zacatek(mesic: tuple[int, int]) -> str:
     return f"{mesic[0]:04d}-{mesic[1]:02d}-01T00:00:00Z"
 
 
-# Měsíc, který už skončil a IMGW ho mezitím nejspíš vydal (od TELEMETRIE_OD_DNE. dne měsíce následujícího).
+# měsíc je vydaný zhruba od TELEMETRIE_OD_DNE. dne následujícího měsíce
 def je_vydany(mesic: tuple[int, int], ted: datetime) -> bool:
     nasledujici = _dalsi_mesic(mesic)
     return ted.date() >= date(nasledujici[0], nasledujici[1], TELEMETRIE_OD_DNE)
@@ -215,7 +197,7 @@ def cesta_denni(s: dict, rok: int, jmeno: str) -> str:
     return cesta_rocni(s, DENNI, rok, jmeno)
 
 
-# Hydrologický rok a pořadí měsíce (u souboru za celý rok None) podle jména denního souboru.
+# hydrologický rok a pořadí měsíce (None za celý rok) ze jména denního souboru
 def rok_denniho_souboru(jmeno: str) -> tuple[int, int | None] | None:
     shoda = parse.VZOR_DENNI_IMGW.fullmatch(jmeno)
     if shoda is None:
@@ -226,7 +208,7 @@ def rok_denniho_souboru(jmeno: str) -> tuple[int, int | None] | None:
     return int(shoda.group(1)), poradi
 
 
-# Hydrologický rok souboru ročního archivu (denní data, ledové jevy, měsíční, půlroční a roční charakteristiky).
+# hydrologický rok ze jména souboru ročního archivu
 def rok_rocniho_souboru(jmeno: str) -> int | None:
     for vzor in (parse.VZOR_JEVY_IMGW, parse.VZOR_MESICNI_IMGW, parse.VZOR_POLROCNI_IMGW):
         shoda = vzor.fullmatch(jmeno)
@@ -243,7 +225,7 @@ def mesic_telemetrie(jmeno: str) -> tuple[int, int] | None:
     return int(shoda.group(1)), int(shoda.group(2))
 
 
-# Období souboru jako (od, do) v UTC, do je vyloučené.
+# období souboru jako (od, do) v UTC, do je vyloučené
 def obdobi_souboru(jmeno: str) -> tuple[str, str]:
     mesic = mesic_telemetrie(jmeno)
     if mesic is not None:
@@ -271,8 +253,7 @@ def mesice_na_disku(s: dict) -> set[tuple[int, int]]:
 
 # Stanice
 
-# Z čísel stanic ze seznamu vrátí (ta, která jsou v databázi jako stanice IMGW, ta, která tam ještě nejsou).
-# Stanice zakládá kolo stahování z API, archiv nemá souřadnice ani údaje o stanicích.
+# rozdělí stanice ze seznamu na (v DB jako IMGW, zatím chybí), zakládá je až stahování z API
 def stanice_v_databazi(spojeni, seznam) -> tuple[set[str], list[str]]:
     v_databazi = {radek[0] for radek in spojeni.execute("SELECT station_id FROM station WHERE provider = 'IMGW'")}
     zapsat = {cislo for cislo in seznam if parse.PREDPONA_IMGW + cislo in v_databazi}
@@ -350,8 +331,7 @@ class Souhrn:
             log.debug("%s: nečtené veličiny: %s", self.jmeno, ", ".join(sorted(self.preskocene_kody)))
 
 
-# Měření z měsíčního souboru telemetrie jako (station_id, ukazatel, ts, hodnota), jen stanice ze seznamu.
-# Řádek: "149180010;B00020S;2026-11-01 00:10;82.0", do roku 2021 s desetinnou čárkou a středníkem na konci.
+# měření z měsíčního souboru telemetrie jako (station_id, ukazatel, ts, hodnota) pro vybrané stanice
 def mereni_telemetrie(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
     jmeno = jmeno or os.path.basename(cesta)
     mesic = mesic_telemetrie(jmeno)
@@ -442,16 +422,14 @@ def _cas_telemetrie(text: bytes, kde: str) -> str:
     return f"{datum}T{hodina}:{minuta}:00Z"
 
 
-# Řádek stanice mimo seznam se nečte. Kdyby ale v prvním poli nebylo číslo stanice, sloupce se nejspíš změnily
-# a ze souboru by se potichu nezapsalo nic. Výjimkou je hlavička na prvním řádku (IMGW ji v červenci 2026
-# krátce měl v opravených denních souborech z roku 1997).
+# cizí stanice nečteme, ale ověřujeme číselné ID proti tiché změně sloupců (kromě hlavičky na 1. řádku)
 def _kontroluj_cizi(cislo: str, muze_byt_hlavicka: bool, kde: str) -> None:
     if not muze_byt_hlavicka and not (cislo.isascii() and cislo.isdigit()):
         raise parse.ChybaFormatu(f"{kde}: první pole {_citelne(cislo[:20])!r} není číslo stanice, formát souboru "
                                  "se nejspíš změnil")
 
 
-# Text přečtený jako latin-1 zpět v původním kódování (UTF-8 nebo CP1250), jen pro hlášení chyb.
+# dekódování textu z latin-1 pro čitelná chybová hlášení
 def _citelne(text: str) -> str:
     bajty = text.encode("latin-1", "replace")
     try:
@@ -460,10 +438,7 @@ def _citelne(text: str) -> str:
         return bajty.decode("cp1250", "replace")
 
 
-# Řádky stanic ze seznamu jako (kde, číslo stanice, pole). IMGW soubory za různé roky generoval různě: kódování
-# CP1250 i UTF-8, čárky i středníky, uvozovky jen u některých polí, v roce 2024 celý řádek v uvozovkách, někde
-# s hlavičkou. Čteme jen ASCII pole, kódování proto nevadí. Čísla jsou na konci řádku, jméno stanice nebo toku
-# s čárkou bez uvozovek tak nevadí.
+# řádky vybraných stanic jako (kde, cislo, pole), čteme jen ASCII pole od konce kvůli různému kódování a čárkám
 def _radky_stanic(text: str, jmeno: str, stanice, souhrn: Souhrn):
     oddelovac = _oddelovac(text)
     muze_byt_hlavicka = True
@@ -488,8 +463,7 @@ def _aspon_poli(pole: list, pocet: int, kde: str) -> None:
         raise parse.ChybaFormatu(f"{kde}: řádek má {len(pole)} polí místo {pocet} ({_citelne(','.join(pole)[:80])!r})")
 
 
-# Hydrologický rok a měsíc hydrologického roku z polí -7 a -6 (denní, měsíční a ledové soubory), rok musí sedět
-# se jménem souboru.
+# hydrologický rok a pořadí měsíce z polí -7 a -6, rok musí sedět se jménem souboru
 def _rok_a_mesic(pole: list, rok: int, kde: str) -> int:
     rok_radku = _cele_cislo(pole[-7], kde, "hydrologický rok")
     poradi = _cele_cislo(pole[-6], kde, "měsíc hydrologického roku")
@@ -505,8 +479,7 @@ def _prazdne(text: str) -> bool:
     return not text or text.upper() == "NULL"
 
 
-# Číselná hodnota pole, None = IMGW údaj nemá (prázdné pole, NULL nebo hodnota pro chybějící údaj).
-# Nečitelná hodnota se zapíše do souhrnu a vrátí se jako nan.
+# číselná hodnota pole, None při chybějícím údaji, nan při nečitelném zápisu
 def _hodnota(text: str, chybi, souhrn: Souhrn, kde: str) -> float | None:
     if _prazdne(text):
         return None
@@ -520,9 +493,7 @@ def _hodnota(text: str, chybi, souhrn: Souhrn, kde: str) -> float | None:
     return None if hodnota in chybi else hodnota
 
 
-# Měření z denního souboru jako (station_id, ukazatel, ts, hodnota), hodnota None = IMGW údaj nemá.
-# Řádek: kód stanice, název, tok, hydrologický rok, měsíc hydrologického roku, den, vodní stav, průtok, teplota
-# vody, kalendářní měsíc.
+# měření z denního souboru jako (station_id, ukazatel, ts, hodnota), None značí chybějící údaj
 def mereni_denni(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
     jmeno = jmeno or os.path.basename(cesta)
     rok_a_poradi = rok_denniho_souboru(jmeno)
@@ -563,12 +534,7 @@ def mereni_denni(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
             yield station_id, ukazatel, ts, hodnota
 
 
-# Ledové jevy a zarůstání koryta (zjaw) jako (station_id, den, kód jevu, podíl, tloušťka ledu, zarůstání).
-# Řádek: kód stanice, název, tok, hydrologický rok, měsíc hydrologického roku, den, tloušťka ledu [cm], kód
-# ledového jevu, podíl jevu v desítkách procent, kód zarůstání koryta dpw (stupeň 0 až 3 pro rostliny ponořené,
-# plovoucí a vynořené). IMGW zapisuje jen dny, kdy pozorovatel jev zaznamenal. Tloušťka 0 znamená, že led nebyl
-# a neměřila se, 999 nebo prázdné pole, že se neměřila. Podíl 0 ve starších letech znamená, že ho pozorovatel
-# neuvedl, kód zarůstání 000 je bez rostlin. Řádek bez ledového jevu i bez zarůstání se přeskočí.
+# ledové jevy a zarůstání (zjaw), řádky bez obou se přeskočí (tloušťka 0/999 a zarůstání 000 = bez údaje)
 def jevy(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
     jmeno = jmeno or os.path.basename(cesta)
     rok = _rok_ze_jmena(jmeno, parse.VZOR_JEVY_IMGW, "ledovým jevům IMGW (zjaw_RRRR.zip)")
@@ -616,7 +582,7 @@ def jevy(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
         yield station_id, datum.isoformat(), kod, podil, tloustka, zarustani
 
 
-# Malé celé číslo z rozsahu (kód jevu, podíl), None = pole je prázdné nebo nečitelné.
+# malé celé číslo v rozsahu (kód jevu, podíl), None když je prázdné nebo nečitelné
 def _maly_kod(text: str, rozsah: range, souhrn: Souhrn, kde: str) -> int | None:
     if _prazdne(text):
         return None
@@ -634,10 +600,7 @@ def _rok_ze_jmena(jmeno: str, vzor: re.Pattern, popis: str) -> int:
     return int(shoda.groups()[-1])
 
 
-# Měsíční charakteristiky (mies) jako (station_id, veličina, hydrologický rok, měsíc hydrologického roku,
-# ukazatel extrému, hodnota, None, None, None). Minimum a maximum jsou okamžité hodnoty za měsíc, ne extrémy
-# denních průměrů. Řádek s kalendářním měsícem, který nesedí s měsícem hydrologického roku, se přeskočí
-# (v roce 2025 jich IMGW měl pár bez hodnot). Kdyby nesedělo víc než polovina řádků, sloupce se nejspíš změnily.
+# měsíční charakteristiky (mies), řádky s nesedícím kalendářním měsícem se přeskakují
 def mesicni(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
     jmeno = jmeno or os.path.basename(cesta)
     rok = _rok_ze_jmena(jmeno, parse.VZOR_MESICNI_IMGW, "měsíčním charakteristikám IMGW (mies_RRRR.zip)")
@@ -673,12 +636,7 @@ def mesicni(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
         yield station_id, velicina, rok, poradi, extrem, hodnota, None, None, None
 
 
-# Půlroční a roční charakteristiky (polr_H, polr_Q, polr_T) jako (station_id, veličina, hydrologický rok, období,
-# ukazatel extrému, hodnota, začátek prvního výskytu, konec posledního výskytu, počet výskytů). Řádek: kód
-# stanice, název, tok, hydrologický rok, období (13 zimní půlrok, 14 letní půlrok, 15 rok), veličina, ukazatel
-# extrému, hodnota, výskyt od a výskyt do (rok, měsíc, den, hodina, od roku 2023 i minuta, v roce 2023 i
-# sekunda, a to jen u některých souborů). Pole se proto hledají podle veličiny a roků, ne podle pořadí. IMGW
-# uvádí každý výskyt extrému na zvláštním řádku.
+# půlroční a roční charakteristiky (polr), pole hledáme podle kódu veličiny kvůli proměnlivému počtu sloupců
 def polrocni(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = None):
     jmeno = jmeno or os.path.basename(cesta)
     shoda = parse.VZOR_POLROCNI_IMGW.fullmatch(jmeno)
@@ -732,9 +690,7 @@ def _je_rok(text: str) -> bool:
     return len(text) == 4 and text.isascii() and text.isdigit()
 
 
-# Soubory polr_H_1997 a polr_Q_1997 mají mezi hodnotou a výskytem navíc sloupec s hydrologickým rokem
-# ("1997","1996","11","15","05",...). Pozná se podle toho, že za ním je hned další rok nebo už nic. Jinde je
-# za rokem měsíc.
+# soubory polr_H_1997 a polr_Q_1997 mají před výskytem sloupec s hydrologickým rokem navíc
 def _bez_roku_navic(pole: list, rok: int) -> list:
     zbytek = pole[1:]
     if pole and pole[0].strip() == str(rok) and (not any(cast.strip() for cast in zbytek) or _je_rok(zbytek[0])):
@@ -742,9 +698,7 @@ def _bez_roku_navic(pole: list, rok: int) -> list:
     return pole
 
 
-# Výskyt extrému z polí za hodnotou: skupina od a skupina do, každá začíná rokem (rok, měsíc, den a případně
-# hodina, minuta, sekunda). Vrátí (od, do) jako "RRRR-MM-DD" nebo "RRRR-MM-DD HH:MM", bez údaje (None, None).
-# U některých průtoků IMGW uvádí jen rok a měsíc, pak "RRRR-MM".
+# rozparsuje výskyt extrému (od, do) ze skupin polí za hodnotou
 def _vyskyt(pole: list, souhrn: Souhrn, kde: str) -> tuple[str | None, str | None]:
     pole = [cast.strip() for cast in pole]
     roky_ = [i for i, cast in enumerate(pole) if _je_rok(cast)]
@@ -816,7 +770,7 @@ def _cele_cislo(text: str, kde: str, nazev: str) -> int:
 
 # Zápis do databáze
 
-# Zapíše soubor archivu (jmeno určuje druh a období, cesta může být dočasný .part). Vrátí hlášení do logu.
+# zapíše soubor archivu podle druhu a období (cesta může být .part), vrací hlášení
 def zapis_soubor(spojeni, cesta: str, stanice, jmeno: str | None = None) -> str:
     jmeno = jmeno or os.path.basename(cesta)
     druh = parse.druh_archivu_imgw(jmeno)
@@ -860,8 +814,7 @@ def zapis_soubor(spojeni, cesta: str, stanice, jmeno: str | None = None) -> str:
     return hlaseni
 
 
-# Ledové jevy za hydrologický rok nahradí to, co v databázi o stanicích ze seznamu za ten rok bylo
-# (IMGW soubor vydává vždy celý a opravený soubor může mít některé dny méně).
+# ledové jevy za hydrologický rok kompletně nahradí předchozí data vybraných stanic
 def _zapis_jevu(spojeni, cesta: str, stanice, jmeno: str) -> str:
     rok = _rok_ze_jmena(jmeno, parse.VZOR_JEVY_IMGW, "ledovým jevům IMGW (zjaw_RRRR.zip)")
     souhrn = Souhrn(jmeno)
@@ -873,8 +826,7 @@ def _zapis_jevu(spojeni, cesta: str, stanice, jmeno: str) -> str:
             f"se zarůstáním koryta: {souhrn.hodnot['zarůstání']}{_zmena(pred, po, 'dní')}")
 
 
-# Měsíční charakteristiky za hydrologický rok, nebo půlroční a roční charakteristiky jedné veličiny, nahradí to,
-# co v databázi o stanicích ze seznamu bylo.
+# měsíční či půlroční charakteristiky kompletně nahradí předchozí data vybraných stanic
 def _zapis_obdobi(spojeni, cesta: str, stanice, jmeno: str, druh: str) -> str:
     souhrn = Souhrn(jmeno)
     if druh == "imgw_mesicni":
@@ -892,7 +844,7 @@ def _zapis_obdobi(spojeni, cesta: str, stanice, jmeno: str, druh: str) -> str:
     return f"stanic ze seznamu: {len(souhrn.stanice)}, hodnot: {rozpis or 'žádné'}{_zmena(pred, po, 'hodnot')}"
 
 
-# V jedné transakci smaže řádky stanic ze seznamu splňující podmínku a zapíše nové. Vrátí počty před a po.
+# v jedné transakci smaže odpovídající řádky stanic a zapíše nové, vrací (před, po)
 def _nahrad(spojeni, tabulka: str, stanice, podminka: tuple[str, tuple], sql: str, radky: list) -> tuple[int, int]:
     station_ids = sorted(parse.PREDPONA_IMGW + cislo for cislo in stanice)
     pred = _radky_stanic_v_tabulce(spojeni, "SELECT COUNT(*)", tabulka, station_ids, podminka)
@@ -902,7 +854,7 @@ def _nahrad(spojeni, tabulka: str, stanice, podminka: tuple[str, tuple], sql: st
     return pred, _radky_stanic_v_tabulce(spojeni, "SELECT COUNT(*)", tabulka, station_ids, podminka)
 
 
-# Spočítá nebo smaže řádky stanic (po 500 kvůli počtu parametrů v SQLite). Název tabulky je z kódu, ne z dat.
+# spočítá nebo smaže řádky po dávkách 500 kvůli limitu parametrů SQLite
 def _radky_stanic_v_tabulce(spojeni, prikaz: str, tabulka: str, station_ids: list[str],
                             podminka: tuple[str, tuple]) -> int:
     celkem = 0
@@ -921,7 +873,7 @@ def _zmena(pred: int, po: int, ceho: str) -> str:
     return text
 
 
-# Počet měření stanic a ukazatelů v období (od včetně, do bez); dotazy využijí primární klíč.
+# počet měření v intervalu [od, do), využije primární klíč
 def _pocet(spojeni, station_ids: list[str], ukazatele, od: str, do: str) -> int:
     celkem = 0
     for zacatek in range(0, len(station_ids), 500):
@@ -934,7 +886,7 @@ def _pocet(spojeni, station_ids: list[str], ukazatele, od: str, do: str) -> int:
     return celkem
 
 
-# Stanice pro ruční import (load): ze seznamu data/stanice_imgw.csv ty, které jsou v databázi.
+# stanice ze seznamu stanice_imgw.csv, které už jsou v DB (pro ruční import)
 def stanice_pro_import(spojeni) -> set[str]:
     zapsat, _ = stanice_v_databazi(spojeni, imgw.nacti_seznam(imgw.SEZNAM_STANIC))
     return zapsat
@@ -942,11 +894,11 @@ def stanice_pro_import(spojeni) -> set[str]:
 
 # Stahování
 
-# Krok kola po stažení z API: denní data a telemetrie za zadané hydrologické roky (od, do).
+# krok pipeline po stažení z API: roční archiv a telemetrie za zadané hydrologické roky
 def krok(prubeh, denni: tuple[int, int] | None = None, telemetrie: tuple[int, int] | None = None,
          zkouska: bool = False, ted: datetime | None = None) -> None:
     ted = ted or datetime.now(timezone.utc)
-    stanice = _stanice(prubeh, zkouska, hlasit=True)
+    stanice = stanice_archivu(prubeh, zkouska, hlasit=True)
     if not stanice:
         return
     hlidac = Hlidac(prubeh, zkouska)
@@ -965,7 +917,7 @@ def _chybi(prubeh, co: str, ukazatele: dict) -> bool:
     return bool(problemy)
 
 
-def _stanice(prubeh, zkouska: bool, hlasit: bool) -> set[str] | None:
+def stanice_archivu(prubeh, zkouska: bool, hlasit: bool) -> set[str] | None:
     seznam = imgw.stanice_ke_stazeni(prubeh, zkouska)
     if seznam is None:
         if hlasit:
@@ -999,8 +951,7 @@ class Hlidac:
             self.posledni_api = time.monotonic()
 
 
-# Roční archiv za hydrologické roky (od, do): po letech denní data a ledové jevy, měsíční charakteristiky
-# a půlroční a roční charakteristiky. Stáhne jen soubory, které na disku nejsou nebo je IMGW mezitím změnil.
+# roční archiv po hydrologických letech (denní data, jevy, měsíční a půlroční charakteristiky)
 def stahni_denni(prubeh, obdobi: tuple[int, int], stanice: set[str], hlidac: Hlidac) -> None:
     od, do = obdobi
     vydane = {}
@@ -1125,7 +1076,7 @@ def stahni_mesic(prubeh, rok: int, mesic: int, stanice: set[str]) -> str:
     return stav
 
 
-# V hodinovém kole naváže na řadu telemetrie na disku dalším vydaným měsícem (nejvýš jeden měsíc za kolo).
+# v hodinovém kole doplní další vydaný měsíc telemetrie (max 1 za kolo)
 def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
     if not DOPLNOVAT_TELEMETRII:
         return None
@@ -1142,7 +1093,7 @@ def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
         mesic = _dalsi_mesic(mesic)
     if not kandidati:
         return None
-    stanice = _stanice(prubeh, zkouska=False, hlasit=False)
+    stanice = stanice_archivu(prubeh, zkouska=False, hlasit=False)
     if not stanice:
         return None
     for rok, cislo in kandidati:
@@ -1154,7 +1105,7 @@ def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
     return fetch.CHYBI
 
 
-# Hydrologické roky, za které jsou na disku denní data z ročního archivu.
+# hydrologické roky s denními daty na disku
 def roky_na_disku(s: dict) -> set[int]:
     slozka = os.path.join(s["imgw_archiv"], DENNI)
     roky_ = set()
@@ -1167,9 +1118,7 @@ def roky_na_disku(s: dict) -> set[int]:
     return roky_
 
 
-# V hodinovém kole jednou za den zkontroluje poslední hydrologický rok ročního archivu na disku (doplní části,
-# které na disku nejsou, a soubory, které IMGW vydal znovu) a od června po jeho vydání hledá další rok. Řada, která
-# skončila před víc než dvěma roky, se sama neprodlužuje. Vrátí, jestli se kontrolovalo.
+# jednou denně zkontroluje poslední rok na disku a od června hledá další (starší řadu neprodlužuje)
 def doplnuj_rocni(prubeh, ted: datetime) -> bool:
     if not DOPLNOVAT_ROCNI:
         return False
@@ -1180,10 +1129,10 @@ def doplnuj_rocni(prubeh, ted: datetime) -> bool:
     if posledni < hydrologicky_rok(ted.date()) - 2:
         return False
     znacka = os.path.join(prubeh.s["imgw_archiv"], SOUBOR_KONTROLY)
-    minule = _cas_kontroly(znacka)
+    minule = cas_kontroly(znacka)
     if minule is not None and minule <= ted < minule + KONTROLA_ROCNIHO_PO:
         return False
-    stanice = _stanice(prubeh, zkouska=False, hlasit=False)
+    stanice = stanice_archivu(prubeh, zkouska=False, hlasit=False)
     if not stanice or chybi_ukazatele(prubeh.spojeni, UKAZATELE_DENNI):
         return False
     do = posledni + 1 if ted.date() >= date(posledni + 2, DALSI_ROK_OD_MESICE, 1) else posledni
@@ -1194,7 +1143,7 @@ def doplnuj_rocni(prubeh, ted: datetime) -> bool:
     return True
 
 
-def _cas_kontroly(cesta: str) -> datetime | None:
+def cas_kontroly(cesta: str) -> datetime | None:
     try:
         with open(cesta, encoding="ascii") as soubor:
             return datetime.strptime(soubor.read().strip(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)

@@ -8,9 +8,9 @@ import sys
 VYCHOZI_DATABAZE = os.path.join("data", "hydro.sqlite")
 
 # verze schématu v PRAGMA user_version (3: characteristic + rating_curve, 4: station.provider + station_imgw,
-# 5: station_imgw.basin, 6: phenomenon_imgw + period_imgw)
-VERZE_STAVBY = 6
-PREVODITELNE = (2, 3, 4, 5)
+# 5: station_imgw.basin, 6: phenomenon_imgw + period_imgw, 7: warning_imgw + source_check)
+VERZE_STAVBY = 7
+PREVODITELNE = (2, 3, 4, 5, 6)
 
 TABULKY = {
     "indicator": "číselník ukazatelů",
@@ -23,9 +23,10 @@ TABULKY = {
     "rating_curve": "měrné křivky",
     "phenomenon_imgw": "ledové jevy a zarůstání IMGW",
     "period_imgw": "měsíční a roční charakteristiky IMGW",
+    "warning_imgw": "výstrahy IMGW",
 }
 
-# NOT NULL u PK musí být výslovně, SQLite jinak dovolí NULL; source_created slouží k hlídání novějších metadat
+# NOT NULL u PK musí být výslovně, SQLite jinak dovolí NULL, source_created hlídá novější metadata
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS indicator (
     tscon_id        TEXT NOT NULL PRIMARY KEY,   -- H, Q, H_F, HD, QM ...
@@ -140,6 +141,30 @@ CREATE TABLE IF NOT EXISTS period_imgw (
     occurrences     INTEGER,                     -- kolikrát extrém v období nastal (IMGW uvádí každý výskyt zvlášť)
     PRIMARY KEY (station_id, quantity, hydro_year, period, stat)
 ) WITHOUT ROWID;
+
+-- hydrologické výstrahy IMGW, které se týkají povodí Odry (ostrzeżenia hydrologiczne)
+CREATE TABLE IF NOT EXISTS warning_imgw (
+    office          TEXT NOT NULL,               -- biuro, které výstrahu vydalo (každé má vlastní číslování)
+    number          TEXT NOT NULL,               -- číslo výstrahy
+    issued_ts       TEXT NOT NULL,               -- vydáno (UTC)
+    level           INTEGER NOT NULL,            -- stupeň 1 až 3, -1 = hydrologické sucho
+    event           TEXT NOT NULL,               -- jev (polsky)
+    valid_from      TEXT NOT NULL,
+    valid_to        TEXT,                        -- NULL = do odvolání
+    probability     INTEGER,                     -- %
+    course          TEXT,                        -- očekávaný průběh (polsky)
+    comment         TEXT,
+    areas           TEXT NOT NULL,               -- JSON [{"wojewodztwo", "opis", "kody"}]
+    first_seen      TEXT NOT NULL,               -- kdy ji stahování vidělo v seznamu platných poprvé a naposledy
+    last_seen       TEXT NOT NULL,
+    PRIMARY KEY (office, number, issued_ts)
+) WITHOUT ROWID;
+
+-- kdy se zdroj naposledy podařilo zkontrolovat (i když se v něm nic nezměnilo)
+CREATE TABLE IF NOT EXISTS source_check (
+    source          TEXT NOT NULL PRIMARY KEY,   -- imgw_vystrahy
+    checked_ts      TEXT NOT NULL
+) WITHOUT ROWID;
 """
 
 
@@ -203,6 +228,23 @@ def pocet_radku(spojeni: sqlite3.Connection, tabulka: str = "observation") -> in
 
 def pocty(spojeni: sqlite3.Connection) -> dict:
     return {tabulka: pocet_radku(spojeni, tabulka) for tabulka in TABULKY}
+
+
+# přírůstky tabulek pro log stahování přes dočasné triggery (COUNT(*) by na velké DB trval minuty)
+def sleduj_zmeny(spojeni: sqlite3.Connection) -> None:
+    spojeni.execute("CREATE TEMP TABLE zmena (tabulka TEXT NOT NULL PRIMARY KEY, radku INTEGER NOT NULL) WITHOUT ROWID")
+    with spojeni:
+        spojeni.executemany("INSERT INTO temp.zmena VALUES (?, 0)", [(tabulka,) for tabulka in TABULKY])
+    for tabulka in TABULKY:
+        # přepsání hodnoty přes ON CONFLICT DO UPDATE trigger AFTER INSERT nespustí
+        for udalost, krok in (("INSERT", "+ 1"), ("DELETE", "- 1")):
+            spojeni.execute(f"CREATE TEMP TRIGGER zmena_{tabulka}_{udalost.lower()} AFTER {udalost} ON main.{tabulka} "
+                            f"BEGIN UPDATE zmena SET radku = radku {krok} WHERE tabulka = '{tabulka}'; END")
+
+
+# o kolik řádků tabulky přibyly od sleduj_zmeny, jen ty změněné
+def zmeny(spojeni: sqlite3.Connection) -> dict:
+    return dict(spojeni.execute("SELECT tabulka, radku FROM temp.zmena WHERE radku <> 0").fetchall())
 
 
 def prehled_stanic(spojeni: sqlite3.Connection) -> tuple:
@@ -324,6 +366,7 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
         delky = delky_behu(spojeni)
         typy, krivky = prehled_charakteristik(spojeni)
         jevy, obdobi_imgw = prehled_jevu_a_obdobi(spojeni)
+        kontrola_vystrah = spojeni.execute("SELECT max(checked_ts) FROM source_check").fetchone()[0]
     finally:
         spojeni.close()
 
@@ -373,6 +416,8 @@ def main(cesta: str = VYCHOZI_DATABAZE) -> int:
     for druh, (stanic_druhu, n, od, do) in obdobi_imgw.items():
         if n:
             print(f"  {druh}: stanic: {stanic_druhu}, hodnot: {n}, hydrologické roky {od} až {do}")
+    print(f"výstrahy IMGW pro povodí Odry (tabulka warning_imgw): {pocet['warning_imgw']}"
+          + (f", poslední kontrola: {kontrola_vystrah}" if kontrola_vystrah else ""))
     return 0
 
 

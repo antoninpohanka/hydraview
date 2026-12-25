@@ -11,7 +11,8 @@ import sys
 import zipfile
 import zlib
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,9 @@ NAZVY_DRUHU = {
     "imgw_jevy": "ledové jevy IMGW z archivu",
     "imgw_mesicni": "měsíční charakteristiky IMGW z archivu",
     "imgw_polrocni": "půlroční a roční charakteristiky IMGW z archivu",
+    "imgw_komunikat": "denní komunikát IMGW s předpovědí stavů",
+    "imgw_komunikaty": "měsíční archiv denních komunikátů IMGW",
+    "imgw_vystrahy": "hydrologické výstrahy IMGW",
 }
 
 # mapování polí z obalu IMGW (skládá ho imgw.py)
@@ -69,9 +73,19 @@ VZOR_TELEMETRIE_IMGW = re.compile(r"Hydro_(\d{4})-(\d{2})\.zip", re.ASCII | re.I
 VZOR_JEVY_IMGW = re.compile(r"zjaw_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
 VZOR_MESICNI_IMGW = re.compile(r"mies_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
 VZOR_POLROCNI_IMGW = re.compile(r"polr_([HQT])_(\d{4})\.zip", re.ASCII | re.IGNORECASE)
+# denní komunikát (imgw_komunikat.py), opravené vydání má za datem "aktualizacja", a jeho měsíční archiv
+VZOR_KOMUNIKAT_IMGW = re.compile(r"BIULETYN_CODZIENNY_(\d{4})(\d{2})(\d{2})(\D[^/\\]*)?\.pdf", re.IGNORECASE)
+VZOR_KOMUNIKATY_IMGW = re.compile(r"codzienny_(\d{4})-(\d{2})\.tar", re.ASCII | re.IGNORECASE)
 REZERVA_HODIN = timedelta(minutes=10)   # tolerance rozchodu hodin mezi měřením a stažením
 
-# charType -> (první sloupec tabulky, cílové char_type v DB); QM nese navíc Qa a Pa
+# výstrahy IMGW uvádějí místní čas a kódy oblastí (hydrografické číslo: 1 Odra, 3 záliv/Dziwna, 2 Visla)
+PASMO_IMGW = "Europe/Warsaw"
+VZOR_OBLASTI_IMGW = re.compile(r"[A-Z]_[A-Z]_[A-Z]{2}_(\d+)(?:_\w+)?", re.ASCII)
+CISLA_POVODI_ODRY = ("1", "3")
+BIURO_ODRY = "we Wrocławiu"             # když oblast nemá čitelný kód, rozhodne kancelář pro povodí Odry
+SUCHO_IMGW = -1
+
+# charType -> (první sloupec tabulky, cílové char_type v DB), QM nese navíc Qa a Pa
 TYPY_CHARAKTERISTIK = {
     "QM": ("m", ("QM", "QA", "PA")),
     "QM_AVG": ("M", ("QM_AVG",)),
@@ -97,7 +111,8 @@ def precti(cesta: str) -> dict:
     if druh_archivu_imgw(cesta):
         # miliony řádků se nečtou do paměti najednou, zapisuje je imgw_archiv.py po částech
         raise ChybaFormatu(f"{cesta}: soubor z archivu IMGW se zapisuje do databáze příkazem "
-                           "python -m backend.pipeline.load nebo při stahování (run --imgw-denni, --imgw-telemetrie)")
+                           "python -m backend.pipeline.load nebo při stahování (run --imgw-denni, --imgw-telemetrie, "
+                           "--imgw-predpovedi)")
     return rozeber_obsah(nacti_json(cesta), zdroj=cesta)
 
 
@@ -111,6 +126,8 @@ def rozeber_obsah(data, zdroj: str = "vstup") -> dict:
         return rozeber_mernou_krivku(data, zdroj=zdroj)
     if druh == "imgw_hydro":
         return rozeber_imgw(data, zdroj=zdroj)
+    if druh == "imgw_vystrahy":
+        return rozeber_vystrahy(data, zdroj=zdroj)
     return rozeber_metadata(data, zdroj=zdroj)
 
 
@@ -120,13 +137,13 @@ def druh_souboru(cesta: str) -> str:
     return druh_archivu_imgw(cesta) or urci_druh(nacti_json(cesta), cesta)
 
 
-# Archiv IMGW se pozná podle jména souboru ("imgw_denni", "imgw_telemetrie", "imgw_jevy", "imgw_mesicni",
-# "imgw_polrocni", jinak None).
+# rozpozná archiv IMGW podle jména souboru (imgw_denni, imgw_telemetrie, imgw_jevy, ..., jinak None)
 def druh_archivu_imgw(cesta: str) -> str | None:
     jmeno = cesta.replace("\\", "/").rsplit("/", 1)[-1]
     for vzor, druh in ((VZOR_DENNI_IMGW, "imgw_denni"), (VZOR_TELEMETRIE_IMGW, "imgw_telemetrie"),
                        (VZOR_JEVY_IMGW, "imgw_jevy"), (VZOR_MESICNI_IMGW, "imgw_mesicni"),
-                       (VZOR_POLROCNI_IMGW, "imgw_polrocni")):
+                       (VZOR_POLROCNI_IMGW, "imgw_polrocni"), (VZOR_KOMUNIKAT_IMGW, "imgw_komunikat"),
+                       (VZOR_KOMUNIKATY_IMGW, "imgw_komunikaty")):
         if vzor.fullmatch(jmeno):
             return druh
     return None
@@ -136,7 +153,7 @@ def precti_soubor(cesta: str) -> list[dict]:
     return rozeber(nacti_json(cesta), zdroj=cesta)
 
 
-# Archiv IMGW (.zip s jedním JSON, starší .gz) se čte rozbalený.
+# archiv IMGW (.zip s jedním JSON, starší .gz) čteme rozbalený
 def nacti_json(cesta: str):
     try:
         if cesta.lower().endswith(".zip"):
@@ -171,9 +188,9 @@ def urci_druh(data, zdroj: str = "vstup") -> str:
 
     # obal IMGW nemá objID ani datumVytvoreni
     if data.get("zdroj") == ZDROJ_IMGW:
-        if data.get("druh") != "hydro":
+        if data.get("druh") not in ("hydro", "vystrahy"):
             raise ChybaFormatu(f"{zdroj}: neznámý druh dat IMGW {data.get('druh')!r}")
-        return "imgw_hydro"
+        return f"imgw_{data['druh']}"
     if "objID" in data and "charList" in data:
         return "charakteristiky"
     if "objID" in data and "curveData" in data:
@@ -431,6 +448,82 @@ def cas_imgw(text, kde: str) -> str:
     if cas.strftime(TVAR_CASU_IMGW) != text:
         raise ChybaFormatu(f"{kde}: čas {text!r} nemá tvar RRRR-MM-DD HH:MM:SS")
     return cas.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# hydrologické výstrahy IMGW pro povodí Odry (vadná výstraha se přeskočí s varováním)
+def rozeber_vystrahy(data, zdroj: str = "vstup") -> dict:
+    if urci_druh(data, zdroj) != "imgw_vystrahy":
+        raise ChybaFormatu(f"{zdroj}: nejsou to výstrahy IMGW")
+    stazeno = _zkontroluj_cas(_vezmi(data, "stazeno", zdroj), f"{zdroj}, stazeno")
+    zaznamy = _vezmi(data, "vystrahy", zdroj, list)
+    vystrahy, vadne = [], []
+    for poradi, zaznam in enumerate(zaznamy, start=1):
+        try:
+            vystraha = _vystraha(zaznam, f"{zdroj}, výstraha č. {poradi}")
+        except ChybaFormatu as chyba:
+            vadne.append(str(chyba))
+            continue
+        if _tyka_se_odry(vystraha):
+            vystrahy.append(vystraha)
+    if vadne:
+        if len(vadne) == len(zaznamy):
+            raise ChybaFormatu(f"{zdroj}: žádná z výstrah ({len(zaznamy)}) nejde přečíst, formát se nejspíš změnil "
+                               f"(první chyba: {vadne[0]})")
+        log.warning(f"{zdroj}: výstrah, které nejdou přečíst: {len(vadne)} (první: {vadne[0]})")
+    return {"druh": "imgw_vystrahy", "stazeno": stazeno, "vystrahy": vystrahy, "celkem": len(zaznamy)}
+
+
+def _vystraha(zaznam, kde: str) -> dict:
+    if not isinstance(zaznam, dict):
+        raise ChybaFormatu(f"{kde}: má být objekt, je to {type(zaznam).__name__}")
+    oblasti = []
+    for oblast in _vezmi(zaznam, "obszary", kde, list):
+        if not isinstance(oblast, dict):
+            raise ChybaFormatu(f"{kde}: oblast má být objekt, je to {type(oblast).__name__}")
+        kody = oblast.get("kod_zlewni") or []
+        oblasti.append({"wojewodztwo": str(oblast.get("wojewodztwo") or "").strip(),
+                        "opis": str(oblast.get("opis") or "").strip(),
+                        "kody": [str(kod).strip() for kod in (kody if isinstance(kody, list) else [kody])]})
+    stopien = _vezmi(zaznam, "stopień", kde)
+    try:
+        stupen = int(stopien)
+    except (TypeError, ValueError):
+        raise ChybaFormatu(f"{kde}: stopień {stopien!r} není číslo") from None
+    pravdepodobnost = str(zaznam.get("prawdopodobienstwo") or "").strip()
+    do = _vezmi(zaznam, "data_do", kde)
+    return {
+        "office": _text(_vezmi(zaznam, "biuro", kde), kde, "biuro"),
+        "number": _text(str(_vezmi(zaznam, "numer", kde)), kde, "numer"),
+        "issued_ts": cas_v_polsku(_vezmi(zaznam, "opublikowano", kde), f"{kde}, opublikowano"),
+        "level": stupen,
+        "event": _text(_vezmi(zaznam, "zdarzenie", kde), kde, "zdarzenie"),
+        "valid_from": cas_v_polsku(_vezmi(zaznam, "data_od", kde), f"{kde}, data_od"),
+        # do odvolání = "9999-12-31 23:59:59"
+        "valid_to": None if str(do).startswith("9999") else cas_v_polsku(do, f"{kde}, data_do"),
+        "probability": int(pravdepodobnost) if pravdepodobnost.isascii() and pravdepodobnost.isdigit() else None,
+        "course": str(zaznam.get("przebieg") or "").strip() or None,
+        "comment": str(zaznam.get("komentarz") or "").strip() or None,
+        "areas": oblasti,
+    }
+
+
+def _tyka_se_odry(vystraha: dict) -> bool:
+    cisla = [shoda.group(1) for oblast in vystraha["areas"] for kod in oblast["kody"]
+             if (shoda := VZOR_OBLASTI_IMGW.fullmatch(kod))]
+    if cisla:
+        return any(cislo.startswith(CISLA_POVODI_ODRY) for cislo in cisla)
+    return BIURO_ODRY in vystraha["office"]
+
+
+# místní čas v Polsku bez pásma na UTC ("2026-12-24 15:17:36" -> "2026-12-24T14:17:36Z")
+def cas_v_polsku(text, kde: str) -> str:
+    cas = datetime.fromisoformat(cas_imgw(text, kde)[:-1])
+    try:
+        pasmo = ZoneInfo(PASMO_IMGW)
+    except ZoneInfoNotFoundError:
+        raise ChybaFormatu(f"{kde}: chybí údaje o časovém pásmu {PASMO_IMGW}, nainstalujte balíček tzdata: "
+                           "python -m pip install -r requirements.txt") from None
+    return cas.replace(tzinfo=pasmo).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # z IMGW chodí čísla jako text ("92", "7.89"), ale vezmeme i normální číslo
@@ -765,6 +858,9 @@ def popis_metadat(obsah: dict) -> str:
         rozpis = ", ".join(f"{kod}: {n}" for kod, n in sorted(pocty.items())) or "žádná"
         chyby = f", stanic s chybou stažení: {len(obsah['chyby'])}" if obsah["chyby"] else ""
         return f"data IMGW stažená {obsah['stazeno']}: stanic: {len(obsah['stanice'])}, měření {rozpis}{chyby}"
+    if druh == "imgw_vystrahy":
+        return (f"výstrahy IMGW stažené {obsah['stazeno']}: v celém Polsku: {obsah['celkem']}, "
+                f"v povodí Odry: {len(obsah['vystrahy'])}")
     if druh == "merna_krivka":
         stavy = [b["h"] for b in obsah["body"]]
         platnost = f", platná od {obsah['valid_from']}" if obsah["valid_from"] else ""

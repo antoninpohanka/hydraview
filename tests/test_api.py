@@ -887,7 +887,7 @@ class TestPolskychStanic(SPolskymiStanicemi):
         self.assertEqual(self.prvky[A]["properties"]["zdroj"], "chmu")
 
     def test_stavy_a_staří_dat_po_poskytovatelich(self):
-        # Chałupki: stav pod výstražným, průtok 7,89 pod SNQ = sucho. Sieniawka: 205 cm nad poplachovým (200).
+        # Chałupki: stav pod výstražným, Q 7,89 pod SNQ -> sucho, Sieniawka: 205 cm nad poplachovým (200)
         ch, si = self.prvky[CH]["properties"], self.prvky[SI]["properties"]
         self.assertEqual((ch["stav"], ch["cas"], ch["H"], ch["Q"], ch["T"]), ("sucho", PL_NEJNOVEJSI, 143.0, 7.89, None))
         self.assertEqual((si["stav"], si["stav_nazev"], si["T"]), ("pl_poplachovy", "Stan alarmowy – poplachový stav", 8.4))
@@ -1392,8 +1392,7 @@ class TestFrontendu(unittest.TestCase):
                     self.assertTrue(13.8 < lon < 20.0 and 49.3 < lat < 54.1, (lon, lat))
 
     def test_pritoky_maji_vsechny_toky_se_stanicemi(self):
-        # každý tok a jezero ze seznamů stanic je na mapě pod jménem, které mu dává seznam. Seznam ČHMÚ se při
-        # aktualizaci katalogu doplňuje sám, stanice na novém toku proto test neshodí, dokud jich není víc.
+        # každý tok a jezero ze seznamů stanic musí být v pritoky.geojson (u ČHMÚ tolerance 2 nových toků z katalogu)
         with open(os.path.join(FRONTEND, "data", "pritoky.geojson"), encoding="utf-8") as soubor:
             vlastnosti = [p["properties"] for p in json.load(soubor)["features"]]
         nakreslene = {v[klic].casefold() for v in vlastnosti for klic in ("nazev", "druhy_nazev") if klic in v}

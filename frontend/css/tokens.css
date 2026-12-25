@@ -84,16 +84,15 @@
   --stav-pl-poplachovy: var(--stav-spa3);
   --stav-bez-limitu: light-dark(#8f97a0, #99a1ab);
   --stav-bez-dat: light-dark(#b0b0b0, #6d6d6d);
+  --hrdina-zaklad: light-dark(#f1f3f8, #1a2230);
 
-  /* řeky na mapě: Odra má tmavou petrolejovou, přítoky s jezery světlejší modrou, lem v barvě povrchu je oddělí
-     od podkladu. Obrysy povodí jsou šedé, aby se s řekami nepletly. */
+  /* řeky na mapě: Odra má tmavou petrolejovou, přítoky světlejší modrou, obrysy povodí zůstávají šedé */
   --reka: light-dark(#006d77, #5fe0ee);
   --pritoky: light-dark(#1e88e5, #3b8ee6);
   --reka-lem: light-dark(#ffffff, #070e1b);
   --obrys-povodi: light-dark(#6b6f76, #8b8f98);
 
-  /* ledové jevy IMGW: jednobarevná pořadová škála od plovoucího ledu po ledovou zácpu
-     (ověřeno validátorem palet proti povrchu karet, v tmavém režimu od tmavší k světlejší) */
+  /* ledové jevy IMGW: jednobarevná škála od plovoucího ledu po ledovou zácpu (v tmavém režimu obráceně) */
   --led-plovouci: light-dark(#6aabf1, #2370cd);
   --led-brehovy: light-dark(#257de0, #519ced);
   --led-pokryvka: light-dark(#1757ac, #9dc8f7);
@@ -105,6 +104,17 @@
   --normal-obvykle: light-dark(#8e9aab, #6f7b8d);
   --normal-vice: light-dark(#79a8e0, #4f78a8);
   --normal-mnohem-vice: light-dark(#1f5fae, #9cc3ff);
+
+  /* řady ve srovnání stanic, sousední barvy jsou zvolené kvůli rozlišení i při barvosleposti */
+  --rada-1: light-dark(#257de0, #338ced);
+  --rada-2: light-dark(#f47230, #e76624);
+  --rada-3: light-dark(#00b894, #00a888);
+  --rada-4: light-dark(#f2a600, #d28e05);
+  --rada-5: light-dark(#ee7fac, #e24d8b);
+  --rada-6: light-dark(#008a17, #0aac23);
+  --rada-7: light-dark(#6a4ce2, #9887ef);
+  --rada-8: light-dark(#ec4647, #eb6263);
+  --rada-dalsi: light-dark(#8e9aab, #6f7b8d);
   --stav-text-tmavy: #241a00;
   --stav-text-svetly: #ffffff;
 

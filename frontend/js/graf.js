@@ -7,7 +7,7 @@ import { t } from "./jazyk.js";
 const Chart = window.Chart;
 nastavCasovouOsu(Chart);
 
-// Canvas neumí CSS var() ani light-dark(), barvy si proto vyčítáme přes skrytý element.
+// canvas neumí CSS var() ani light-dark(), barvy si proto čteme přes skrytý element
 let sonda = null;
 export function barva(promenna, alfa = 1) {
   if (!sonda) {
@@ -27,16 +27,20 @@ function nastavVychozi() {
   Chart.defaults.borderColor = barva("--md-sys-color-outline-variant", 0.45);
   Chart.defaults.animation = false;
   Chart.defaults.maintainAspectRatio = false;
-  // Dotyky řeší vlastní pluginDotyk (směrový zámek + podržení), aby přejíždění nekolidovalo se scrollováním.
+  // dotyky řeší vlastní pluginDotyk, aby přejíždění nekolidovalo se scrollováním
   Chart.defaults.events = ["mousemove", "mouseout", "click"];
   Chart.defaults.plugins.legend.display = false;
+  // čtený bod se zvětší a dostane lem v barvě podkladu, aby vystoupil z čáry
+  Object.assign(Chart.defaults.elements.point, { hoverBorderWidth: 2, hoverBorderColor: barva("--md-sys-color-surface") });
   const bublina = Chart.defaults.plugins.tooltip;
   bublina.backgroundColor = barva("--md-sys-color-inverse-surface");
   bublina.titleColor = barva("--md-sys-color-inverse-on-surface");
   bublina.bodyColor = barva("--md-sys-color-inverse-on-surface");
+  bublina.footerColor = barva("--md-sys-color-inverse-on-surface");
   bublina.cornerRadius = 8;
   bublina.padding = 10;
   bublina.boxPadding = 4;
+  bublina.caretPadding = 8;
   bublina.usePointStyle = true;
   bublina.titleFont = { weight: "600" };
 }
@@ -238,7 +242,42 @@ const pluginDotyk = {
     dotyky.delete(chart);
   },
 };
-Chart.register(pluginDotyk);
+
+// ukazatel čtení na aktivním bodu (svislá čára u liniových grafů, podbarvení u sloupcových)
+function ctenyBod(chart) {
+  const bublina = chart.tooltip;
+  return bublina?.getActiveElements().length ? bublina.dataPoints?.[0] ?? null : null;
+}
+
+const pluginKurzor = {
+  id: "kurzor",
+  beforeDatasetsDraw(chart) {
+    const bod = chart.config.type === "bar" ? ctenyBod(chart) : null;
+    if (!bod) return;
+    const { ctx, chartArea: plocha, scales: { x } } = chart;
+    const sirka = (x.right - x.left) / Math.max(1, chart.data.labels.length);
+    ctx.save();
+    ctx.fillStyle = barva("--md-sys-color-on-surface", 0.1);
+    ctx.fillRect(x.getPixelForValue(bod.dataIndex) - sirka / 2, plocha.top, sirka, plocha.bottom - plocha.top);
+    ctx.restore();
+  },
+  afterDatasetsDraw(chart, _args, volby) {
+    const bod = chart.config.type === "line" ? ctenyBod(chart)?.element : null;
+    if (!bod) return;
+    const { ctx, chartArea: plocha } = chart;
+    ctx.save();
+    ctx.strokeStyle = barva("--md-sys-color-on-surface-variant");
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(bod.x, plocha.bottom);
+    ctx.lineTo(bod.x, volby.vodorovne ? bod.y : plocha.top);
+    if (volby.vodorovne) ctx.lineTo(plocha.left, bod.y);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+Chart.register(pluginDotyk, pluginKurzor);
 
 // evidence běžících grafů pro hromadné překreslení při změně motivu/jazyka
 const aktivni = new Set();
@@ -314,7 +353,7 @@ const pluginTed = {
   },
 };
 
-// Vyřadí překrývající se popisky na časové ose; přednost mají hlavní (major) popisky.
+// vyřadí překrývající se popisky na časové ose, přednost mají major popisky
 export function vyberBezPrekryvu(polozky, mezera = 12) {
   const vybrane = [];
   for (const p of polozky) {
@@ -333,7 +372,7 @@ export function vyberBezPrekryvu(polozky, mezera = 12) {
   return vybrane;
 }
 
-// Chart.js při jednom major ticku nechává těsně vedle něj i první popisek osy; po layoutu kolize vyčistíme.
+// Chart.js při jednom major ticku nechává těsně vedle něj i první popisek osy, kolize čistíme po layoutu
 const pluginBezPrekryvu = {
   id: "bezPrekryvu",
   afterLayout(chart) {
@@ -372,8 +411,7 @@ const FORMAT_BUBLINY = { puvodni: "denACas", hodina: "denACas", den: "den", mesi
 
 const ms = (text) => new Date(text).getTime();
 
-// Bod bez souseda blíž než mezera by čára nespojila a bez bodu by zmizel (řidší měření, výpadky),
-// takový bod proto kreslíme malou tečkou.
+// osamělý bod bez blízkého souseda by čára nespojila, kreslíme ho tečkou
 export function polomeryOsamelych(body, mezera, polomer = 2.5) {
   if (body.length === 1) return 3;
   return body.map((b, i) => {
@@ -383,14 +421,26 @@ export function polomeryOsamelych(body, mezera, polomer = 2.5) {
   });
 }
 
-// Řady s řidším nebo nepravidelným měřením (polské stanice mezi stahováními z API IMGW mívají i hodinové mezery)
-// spojujeme čarou až do 2,5násobku typického kroku řady, nejvýš ale 6 hodin.
+// u řidších řad (IMGW API) spojujeme do 2,5násobku mediánového kroku, nejvýš 6 h
 export function mezeraRady(body, krok) {
   const zaklad = MEZERA[krok] ?? MEZERA.puvodni;
   if (krok !== "puvodni" || body.length < 3) return zaklad;
   const kroky = body.slice(1).map((b, i) => b.x - body[i].x).sort((a, b) => a - b);
   const median = kroky[Math.floor(kroky.length / 2)];
   return Math.min(Math.max(zaklad, 2.5 * median), 6 * 36e5);
+}
+
+// IMGW má jednu hodnotu za den (6:00 UTC), čáru proto napojujeme na měření z počátku předpovědi
+export function bodyPredpovedi({ pocatek, body }, mereni, zdroj) {
+  const vysledek = body.map((b) => ({ x: ms(b.cas), y: b.hodnota }));
+  if (zdroj !== "imgw") return vysledek;
+  const start = ms(pocatek);
+  let nejblizsi = null;
+  for (const m of mereni) {
+    if (m.y !== null && (!nejblizsi || Math.abs(m.x - start) < Math.abs(nejblizsi.x - start))) nejblizsi = m;
+  }
+  if (nejblizsi && Math.abs(nejblizsi.x - start) <= 3 * 36e5) vysledek.unshift({ x: start, y: nejblizsi.y, pocatek: true });
+  return vysledek;
 }
 
 // přidá drobný okraj na ose Y (průtok Q nesmí pod nulu, vodní stav H může)
@@ -434,7 +484,7 @@ export class GrafRady {
     aktivni.delete(this);
   }
 
-  #konfigurace({ rada, predpoved, behy, limity, normal, volby }) {
+  #konfigurace({ rada, predpoved, behy, limity, normal, volby, zdroj }) {
     const velicina = rada.velicina;
     const jednotka = f.jednotka(rada.jednotka);
     const datasety = [];
@@ -452,20 +502,23 @@ export class GrafRady {
     if (volby.normal && normal?.length && ["H", "Q"].includes(velicina)) {
       datasety.push(...this.#normal(normal, rada));
     }
+    const imgw = zdroj === "imgw";
+    const mezeraPredpovedi = imgw ? MEZERA.den : MEZERA.hodina;
     if (volby.starsi && behy?.length) {
       behy.forEach((beh, i) => datasety.push({
         id: `beh-${i}`, label: t(`Předpověď z ${f.denACas(beh.pocatek)}`, `Forecast from ${f.denACas(beh.pocatek)}`),
-        data: beh.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
+        data: bodyPredpovedi(beh, mereni, zdroj),
         borderColor: barva("--md-sys-color-tertiary", 0.28), borderWidth: 1.25, pointRadius: 0,
-        pointHoverRadius: 0, spanGaps: MEZERA.hodina, order: 4,
+        pointHoverRadius: 0, spanGaps: mezeraPredpovedi, order: 4,
       }));
     }
     if (volby.predpoved && predpoved?.body?.length) {
+      const body = bodyPredpovedi(predpoved, mereni, zdroj);
       datasety.push({
-        id: "predpoved", label: t("Předpověď ČHMÚ", "CHMI forecast"), data: predpoved.body.map((b) => ({ x: ms(b.cas), y: b.hodnota })),
+        id: "predpoved", label: imgw ? t("Předpověď IMGW", "IMGW forecast") : t("Předpověď ČHMÚ", "CHMI forecast"), data: body,
         borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
-        borderWidth: 2.25, borderDash: [7, 4], pointRadius: 0, pointHoverRadius: 4,
-        spanGaps: MEZERA.hodina, order: 2,
+        borderWidth: 2.25, borderDash: [7, 4], pointRadius: imgw ? body.map((b) => (b.pocatek ? 0 : 3.5)) : 0,
+        pointHoverRadius: imgw ? 5 : 4, spanGaps: mezeraPredpovedi, order: 2,
       });
     }
 
@@ -508,7 +561,7 @@ export class GrafRady {
           ted: { cas: volby.predpoved && predpoved?.body?.length ? posledni : null,
                  barva: barva("--md-sys-color-on-surface-variant", 0.6) },
           tooltip: {
-            filter: (polozka) => V_BUBLINE.has(polozka.dataset.id),
+            filter: (polozka) => V_BUBLINE.has(polozka.dataset.id) && !polozka.raw.pocatek,
             callbacks: {
               title: (polozky) => polozky.length ? formatCasu(polozky[0].parsed.x,
                 polozky[0].dataset.id === "mereni" ? FORMAT_BUBLINY[rada.krok] : "denACas") : "",
@@ -633,7 +686,8 @@ export function grafKrivky(canvas, krivka, aktualni, limityH) {
         },
         plugins: {
           limity: { cary: caryLimitu(limityH, "H") },
-          tooltip: { callbacks: {
+          kurzor: { vodorovne: true },
+          tooltip: { yAlign: "bottom", callbacks: {
             title: () => "",
             label: (p) => `${p.dataset.label}: ${f.cislo(p.raw.y, "H")} ${f.jednotka(krivka.jednotka_h)} → `
                           + `${f.cislo(p.raw.x, "Q")} ${f.jednotka(krivka.jednotka_q)}`,
@@ -644,19 +698,21 @@ export function grafKrivky(canvas, krivka, aktualni, limityH) {
   });
 }
 
-export function grafPresnosti(canvas, presnost) {
+export function grafPresnosti(canvas, presnost, ustav) {
   return new JednoduchyGraf(canvas, () => {
     const jednotka = f.jednotka(presnost.jednotka);
     const body = presnost.predstih;
+    // IMGW má jen předstih 24, 48 a 72 hodin, tak řídkou čáru doplníme body
+    const pointRadius = body.length <= 6 ? 3.5 : 0;
     return {
       type: "line",
       data: { datasets: [
-        { id: "chmu", label: t("Předpověď ČHMÚ", "CHMI forecast"), data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
+        { id: "predpoved", label: t(`Předpověď ${ustav}`, `${ustav} forecast`), data: body.map((p) => ({ x: p.hodin, y: p.abs_chyba })),
           borderColor: barva("--md-sys-color-tertiary"), backgroundColor: barva("--md-sys-color-tertiary"),
-          borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 },
+          borderWidth: 2.5, pointRadius, pointHoverRadius: 5 },
         { id: "setrvalost", label: t("Model setrvalosti", "Persistence baseline"), data: body.map((p) => ({ x: p.hodin, y: p.setrvalost })),
           borderColor: barva("--md-sys-color-outline"), backgroundColor: barva("--md-sys-color-outline"),
-          borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4 },
+          borderWidth: 2, borderDash: [5, 4], pointRadius, pointHoverRadius: 5 },
       ] },
       options: {
         parsing: false,
@@ -691,8 +747,7 @@ export const MESICE_EN = ["January", "February", "March", "April", "May", "June"
                           "October", "November", "December"];
 const nazevMesice = (mesic) => t(MESICE, MESICE_EN)[mesic - 1];
 
-// Popisky měsíčních charakteristik: ČHMÚ uvádí nejnižší a nejvyšší denní průtok měsíce, IMGW nejnižší a nejvyšší
-// hodnotu z měsíčních minim a maxim (u průtoku i okamžité kulminace).
+// ČHMÚ uvádí extrémy denních průtoků měsíce, IMGW extrémy z měsíčních charakteristik (včetně kulminací)
 function popiskyMesicnich(velicina, zdroj) {
   if (velicina === "H") {
     return [t("Průměrný vodní stav", "Mean water level"), t("Nejnižší vodní stav v měsíci", "Lowest water level in the month"),
@@ -706,7 +761,7 @@ function popiskyMesicnich(velicina, zdroj) {
           t("Nejvyšší denní průtok", "Highest daily discharge")];
 }
 
-// maximum nedáváme jako sloupec (zmáčklo by průměry k nule), je jen v tooltipu;
+// maximum nedáváme jako sloupec (zmáčklo by průměry k nule), je jen v tooltipu
 // vodní stav nemá přirozenou nulu (nula vodočtu je dohodnutá), proto ho kreslíme čarou, ne sloupci
 export function grafMesicnich(canvas, mesicni, zvyraznenyMesic, { velicina = "Q", zdroj = "chmu" } = {}) {
   return new JednoduchyGraf(canvas, () => {
@@ -728,7 +783,8 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic, { velicina = "Q"
             : { label: prumerny, data: mesicni.map((m) => m.prumer), backgroundColor: zvyrazneni, borderRadius: 6, order: 2 },
           { type: "line", label: nejnizsi, data: mesicni.map((m) => m.min),
             showLine: false,
-            pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"), order: 1 },
+            pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: barva("--stav-sucho"),
+            pointHoverBorderColor: barva("--stav-sucho"), order: 1 },
         ],
       },
       options: {
@@ -786,8 +842,8 @@ export function grafUplnosti(canvas, roky) {
 export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
   return new JednoduchyGraf(canvas, () => {
     const nazvy = mesice.map((m) => formatCasu(new Date(2026, m.mesic - 1, 15).getTime(), { month: "short" }));
-    const pasmoNazev = pasmo === "p10_p90" ? t("10.–90. percentil", "10th–90th percentile")
-                                          : t("rozpětí min–max", "min–max range");
+    const pasmoNazev = pasmo === "p10_p90" ? t("10. až 90. percentil", "10th to 90th percentile")
+                                          : t("rozpětí minima a maxima", "min to max range");
     return {
       type: "line",
       data: {
@@ -819,7 +875,7 @@ export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
             footer: (p) => {
               const m = mesice[p[0]?.dataIndex];
               return m?.dolni === null || m?.dolni === undefined ? ""
-                : `${pasmoNazev}: ${f.cislo(m.dolni, velicina)} – ${f.cislo(m.horni, velicina)} ${jednotka}`;
+                : `${pasmoNazev}: ${f.cislo(m.dolni, velicina)} ${t("až", "to")} ${f.cislo(m.horni, velicina)} ${jednotka}`;
             },
           },
         } },
@@ -866,7 +922,7 @@ export function grafRoku(canvas, roky, { velicina, jednotka, klic }) {
   });
 }
 
-// Řady grafu dní ve stavech: u českých stanic stupně SPA, u polských výstražný a poplachový stav IMGW.
+// řady dní ve stavech (ČHMÚ má stupně SPA, IMGW výstražný a poplachový stav)
 export function radyDnu(druh = "chmu") {
   if (druh === "imgw") {
     return [["sucho", t("sucho", "drought"), "--stav-sucho"],
@@ -907,36 +963,180 @@ export function grafDnu(canvas, roky, druh = "chmu") {
   });
 }
 
-function rozpeti(serie) {
-  const casy = serie.flatMap((s) => s.body.map((b) => new Date(b.cas).getTime()));
-  return casy.length ? Math.max(...casy) - Math.min(...casy) : 0;
+// Srovnání stanic
+
+const NEJVIC_V_BUBLINE = 8;
+const MISTO_PRO_POPISKY = 560;   // užší graf je nechá na tabulce pod ním
+
+// názvy stanic přímo u konců čar
+const pluginPopiskyCar = {
+  id: "popiskyCar",
+  afterDatasetsDraw(chart, _args, { sirka }) {
+    if (!sirka) return;
+    const { ctx, chartArea: plocha } = chart;
+    const popisky = chart.getSortedVisibleDatasetMetas().map((meta) => ({
+      dataset: chart.data.datasets[meta.index], y: meta.data.findLast((bod) => !bod.skip)?.y,
+    })).filter((p) => p.y !== undefined).sort((a, b) => a.y - b.y);
+    const mista = rozestup(popisky.map((p) => p.y), 16, plocha.top + 6, plocha.bottom - 6);
+    ctx.save();
+    ctx.font = `600 12px ${Chart.defaults.font.family}`;
+    ctx.textBaseline = "middle";
+    popisky.forEach(({ dataset }, i) => {
+      ctx.strokeStyle = dataset.borderColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(plocha.right + 6, mista[i]);
+      ctx.lineTo(plocha.right + 16, mista[i]);
+      ctx.stroke();
+      ctx.fillStyle = barva("--md-sys-color-on-surface");
+      ctx.fillText(dataset.label, plocha.right + 21, mista[i], sirka - 21);
+    });
+    ctx.restore();
+  },
+};
+
+// rozestaví seřazené polohy popisků aspoň mezera od sebe v rozsahu horni až dolni
+export function rozestup(polohy, mezera, horni, dolni) {
+  const vysledek = [];
+  for (const y of polohy) vysledek.push(Math.max(y, vysledek.length ? vysledek.at(-1) + mezera : horni));
+  for (let i = vysledek.length - 1, mez = dolni; i >= 0; i--, mez -= mezera) vysledek[i] = Math.min(vysledek[i], mez);
+  return vysledek;
 }
 
-export function grafSrovnani(canvas, serie, { velicina, jednotka }) {
-  return new JednoduchyGraf(canvas, () => {
-    const barvy = ["--md-sys-color-primary", "--md-sys-color-tertiary"];
-    return {
-      type: "line",
-      plugins: [pluginBezPrekryvu],
-      data: { datasets: serie.map((s, i) => ({
-        label: s.nazev, data: s.body.map((b) => ({ x: new Date(b.cas).getTime(), y: b.hodnota })),
-        borderColor: barva(barvy[i]), backgroundColor: barva(barvy[i]), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
-        borderDash: i ? [6, 3] : [], spanGaps: MEZERA.den,
-      })) },
-      options: {
-        parsing: false,
-        interaction: { mode: "x", intersect: false },
-        scales: {
-          x: { type: "time", time: { unit: rozpeti(serie) > 90 * 864e5 ? "month" : undefined },
-               ticks: { maxRotation: 0, autoSkipPadding: 16 } },
-          y: { beginAtZero: velicina === "Q", title: { display: true, text: jednotka },
-               ticks: { callback: (h) => f.cislo(h, velicina) } },
-        },
-        plugins: { tooltip: { callbacks: {
-          title: (p) => (p.length ? formatCasu(p[0].parsed.x, "den") : ""),
-          label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, velicina)} ${jednotka}`,
-        } } },
+// srovnání více řad na společné ose (null = bez měření), kurzor a tabulka tak čtou stejný čas
+export class GrafSrovnani {
+  // priCteni(index na ose, nebo null po opuštění grafu, id řady nejblíž kurzoru)
+  constructor(canvas, { priCteni }) {
+    this.canvas = canvas;
+    this.priCteni = priCteni;
+    this.data = null;
+    this.zvyraznena = null;
+    this.blizko = [];            // pořadí řad od té, která je kurzoru nejblíž
+    this.chart = null;
+    this.pluginCteni = {
+      id: "cteni",
+      afterEvent: (chart) => {
+        const bod = ctenyBod(chart);
+        const cteni = [bod?.dataIndex ?? null, bod ? this.data.rady[this.blizko[0]]?.id ?? null : null];
+        if (cteni.every((x, i) => x === this.cteni?.[i])) return;
+        this.cteni = cteni;
+        this.priCteni(...cteni);
       },
     };
-  });
+    aktivni.add(this);
+  }
+
+  // data: { osa, krok, rady: [{ id, nazev, hodnoty, barva, carkovani }], logaritmicka, odNuly, nula, popisOsy, cisloOsy,
+  // popisHodnoty(id, index), popiskyUCar }
+  zobraz(data) {
+    this.data = data;
+    this.blizko = [];
+    this.cteni = null;
+    if (!data.rady.some((r) => r.id === this.zvyraznena)) this.zvyraznena = null;
+    const konfigurace = this.#konfigurace();
+    if (this.chart) {
+      this.chart.data = konfigurace.data;
+      this.chart.options = konfigurace.options;
+      this.chart.update("none");
+    } else {
+      this.chart = new Chart(this.canvas, konfigurace);
+    }
+  }
+
+  // zvýrazněná řada zesílí a ostatní vyblednou, null vše vrátí
+  zvyrazni(id) {
+    const nova = this.data?.rady.some((r) => r.id === id) ? id : null;
+    if (!this.chart || nova === this.zvyraznena) return;
+    this.zvyraznena = nova;
+    this.data.rady.forEach((rada, i) => Object.assign(this.chart.data.datasets[i], this.#styl(rada)));
+    this.chart.update("none");
+  }
+
+  prekresli() {
+    if (!this.data) return;
+    this.chart?.destroy();
+    this.chart = null;
+    this.zobraz(this.data);
+  }
+
+  znic() {
+    this.chart?.destroy();
+    this.chart = null;
+    aktivni.delete(this);
+  }
+
+  #styl({ id, barva: promenna }) {
+    const vybledla = this.zvyraznena !== null && this.zvyraznena !== id;
+    return { borderColor: barva(promenna, vybledla ? 0.2 : 1), backgroundColor: barva(promenna, vybledla ? 0.2 : 1),
+             borderWidth: this.zvyraznena === id ? 3.5 : 2, order: this.zvyraznena === id ? 0 : 1 };
+  }
+
+  #konfigurace() {
+    const { osa, krok, rady, logaritmicka, odNuly, nula, popisOsy, cisloOsy, popisHodnoty, popiskyUCar } = this.data;
+    const mezera = krok === "hodina" ? 6 * 36e5 : MEZERA[krok];
+    const mrizka = barva("--md-sys-color-outline-variant", 0.35);
+    // na logaritmické ose mají popisek a linku jen hodnoty 1, 2 a 5 v každém řádu
+    const vRade = (h) => !logaritmicka || [1, 2, 5].some((x) => Math.abs(h / 10 ** Math.floor(Math.log10(h) + 1e-9) - x) < 1e-6);
+    const poMesicich = krok !== "mesic" && osa.at(-1) - osa[0] > 100 * 864e5;
+    // rok stačí jednou pod prvním měsícem a pod lednem
+    const popisekMesice = (cas, i) => (i === 0 || new Date(cas).getMonth() === 0
+      ? [formatCasu(cas, { month: "short" }), formatCasu(cas, "year")] : formatCasu(cas, { month: "short" }));
+    const sirka = popiskyUCar && this.canvas.parentElement.clientWidth >= MISTO_PRO_POPISKY ? this.#sirkaPopisku(rady) : 0;
+    return {
+      type: "line",
+      plugins: [pluginBezPrekryvu, pluginPopiskyCar, this.pluginCteni],
+      data: {
+        datasets: rady.map((rada) => {
+          const body = osa.map((x, i) => ({ x, y: logaritmicka && rada.hodnoty[i] <= 0 ? null : rada.hodnoty[i] }));
+          const zname = body.filter((b) => b.y !== null);
+          const polomery = new Map(polomeryOsamelych(zname, mezera).map((polomer, i) => [zname[i].x, polomer]));
+          return { id: rada.id, label: rada.nazev, data: body, borderDash: rada.carkovani, spanGaps: mezera, clip: 6,
+                   pointRadius: body.map((b) => polomery.get(b.x) ?? 0), pointHoverRadius: 4, ...this.#styl(rada) };
+        }),
+      },
+      options: {
+        parsing: false,
+        normalized: true,
+        layout: { padding: { right: sirka } },
+        interaction: { mode: "index", axis: "x", intersect: false },
+        onHover: (udalost, prvky) => {
+          this.blizko = prvky.map((p) => [p.datasetIndex, Math.abs(p.element.y - udalost.y)]).sort((a, b) => a[1] - b[1]).map(([i]) => i);
+        },
+        scales: {
+          // dny a měsíce začínají v UTC, osa o místní půlnoci, jinak by chyběl popisek prvního z nich
+          x: { type: "time", min: new Date(osa[0]).setHours(0, 0, 0, 0), max: osa.at(-1),
+               time: { unit: krok === "mesic" ? "year" : poMesicich ? "month" : undefined },
+               ticks: { maxRotation: 0, autoSkipPadding: 16, ...(poMesicich && { callback: popisekMesice }) }, grid: { color: mrizka } },
+          y: { type: logaritmicka ? "logarithmic" : "linear", beginAtZero: odNuly, title: { display: true, text: popisOsy },
+               ticks: { callback: (h) => (vRade(h) ? cisloOsy(h) : null) },
+               grid: { color: (k) => (nula && k.tick.value === 0 ? barva("--md-sys-color-outline") : vRade(k.tick.value) ? mrizka : "transparent") } },
+        },
+        plugins: {
+          popiskyCar: { sirka },
+          tooltip: {
+            position: "nearest",
+            // při mnoha stanicích jen ty, které jsou kurzoru nejblíž, ostatní hodnoty ukazuje tabulka
+            filter: (p) => this.blizko.indexOf(p.datasetIndex) < NEJVIC_V_BUBLINE,
+            itemSort: (a, b) => b.parsed.y - a.parsed.y,
+            callbacks: {
+              title: (p) => (p.length ? formatCasu(p[0].parsed.x, FORMAT_BUBLINY[krok]) : ""),
+              label: (p) => `${p.dataset.label}: ${popisHodnoty(p.dataset.id, p.dataIndex)}`,
+              footer: () => (this.blizko.length > NEJVIC_V_BUBLINE
+                ? t(`${f.pocet(this.blizko.length - NEJVIC_V_BUBLINE, ["další stanice", "další stanice", "dalších stanic"], ["", ""])} v tabulce pod grafem`,
+                  `${this.blizko.length - NEJVIC_V_BUBLINE} more in the table below`) : ""),
+            },
+          },
+        },
+      },
+    };
+  }
+
+  #sirkaPopisku(rady) {
+    const ctx = this.canvas.getContext("2d");
+    ctx.save();
+    ctx.font = `600 12px ${Chart.defaults.font.family}`;
+    const nejdelsi = Math.max(...rady.map((r) => ctx.measureText(r.nazev).width));
+    ctx.restore();
+    return Math.min(180, Math.ceil(nejdelsi) + 24);
+  }
 }

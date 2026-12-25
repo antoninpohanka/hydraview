@@ -1,5 +1,5 @@
 # Stahování z otevřených dat ČHMÚ (https://opendata.chmi.cz/hydrology/), z API a z archivu IMGW.
-# Řeší jen HTTP, retry a atomické ukládání; logiku běhu mají run.py, imgw.py a imgw_archiv.py.
+# Řeší jen HTTP, retry a atomické ukládání, logiku běhu mají run.py, imgw.py a imgw_archiv.py.
 
 import email.utils
 import gzip
@@ -45,8 +45,8 @@ VZOR_CASU_ISO = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", re.AS
 MESICE = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
           "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 
-# začátek souboru ZIP (i prázdného); IMGW místo chybějícího měsíce telemetrie posílá stránku 404 s kódem 200
-ZACATEK_ZIPU = (b"PK\x03\x04", b"PK\x05\x06")
+# hlavičkové značky souborů podle přípony (IMGW někdy posílá HTML 404 s kódem 200)
+ZNACKY_SOUBORU = {".zip": (0, (b"PK\x03\x04", b"PK\x05\x06")), ".pdf": (0, (b"%PDF-",)), ".tar": (257, (b"ustar",))}
 
 
 class ChybaStahovani(Exception):
@@ -60,7 +60,7 @@ def adresa(*casti: str) -> str:
     return ADRESA + "/".join(casti)
 
 
-# Stáhne soubor přes dočasný .part; callback zpracuj (zápis do DB) běží ještě před přejmenováním.
+# stáhne soubor přes dočasný .part, callback zpracuj (zápis do DB) běží ještě před přejmenováním
 def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = None) -> str:
     existuje = os.path.exists(cil)
     zmeneno_po = _cas_souboru(cil) if existuje else None
@@ -75,10 +75,14 @@ def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = N
             json.loads(data)
         except (ValueError, RecursionError) as chyba:
             raise ChybaStahovani(f"{url}: server poslal obsah, který není platný JSON ({chyba})") from None
-    if cil.lower().endswith(".zip") and not data.startswith(ZACATEK_ZIPU):
-        if _je_stranka_404(data):
-            return CHYBI
-        raise ChybaStahovani(f"{url}: server poslal místo souboru ZIP jiný obsah (začátek: {data[:40]!r})")
+    pripona = os.path.splitext(cil)[1].lower()
+    if pripona in ZNACKY_SOUBORU:
+        misto, znacky = ZNACKY_SOUBORU[pripona]
+        if not data.startswith(znacky, misto):
+            if _je_stranka_404(data):
+                return CHYBI
+            raise ChybaStahovani(f"{url}: server poslal místo souboru {pripona[1:].upper()} jiný obsah "
+                                 f"(začátek: {data[:40]!r})")
 
     cas = posledni_zmena or cas_na_serveru
     if existuje and _stejny_obsah(cil, data):
@@ -235,7 +239,7 @@ def _je_stranka_404(data: bytes) -> bool:
     return zacatek.startswith((b"<!doctype html", b"<html")) and b"404 not found" in zacatek
 
 
-# Porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí.
+# porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí
 def je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
     if not os.path.exists(cesta) or cas_na_serveru is None:
         return False
@@ -243,8 +247,7 @@ def je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
     return na_disku == cas_na_serveru
 
 
-# Vrátí {jméno_souboru: čas_změny_UTC} z HTML výpisu složky. Podsložky jen se slozky=True (jméno bez lomítka).
-# Výpis ČHMÚ uvádí UTC, výpis IMGW místní čas, ten se převede z pásma pasmo (např. "Europe/Warsaw").
+# vrátí {jméno: čas_UTC} z HTML výpisu složky (slozky=True přidá podsložky, pasmo převede místní čas IMGW)
 def vypis_slozky(url: str, pasmo: str | None = None, slozky: bool = False) -> dict:
     kod, data, _ = _dotaz(url)
     if kod != 200:

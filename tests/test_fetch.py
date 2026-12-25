@@ -335,7 +335,8 @@ class TestZapisNaraz(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.dirname(self.cesta)), [])
 
 
-# Soubory ZIP z archivu IMGW: místo chybějícího měsíce telemetrie přijde stránka 404 s kódem 200
+# Soubory ZIP (archiv IMGW)
+# místo chybějícího měsíce telemetrie vrací IMGW stránku 404 s kódem 200
 
 STRANKA_404 = (b'<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\n<html><head>\n<title>404 Not Found</title>\n'
                b'</head><body>\n<h1>Not Found</h1>\n<p>The requested URL /Arch/Telemetria/Hydro/2026/'

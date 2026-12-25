@@ -8,9 +8,11 @@ import { GrafRady, grafKrivky, grafMesicnich, grafPresnosti } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { jazyk, locale, t } from "./jazyk.js";
 import { doplnZimy, grafZim, hydrologickyRok, kalendarZimy, legendaLedu, nazevZimy, vetaZimy } from "./led.js";
-import { TENDENCE, stav, stylBarvy } from "./stavy.js";
+import { SIPKA } from "./ovladani.js";
+import { pojem, pojemVeliciny } from "./pojmy.js";
+import { POVODNOVE, TENDENCE, stav, stylBarvy } from "./stavy.js";
 
-// Počet dní před posledním měřením (vse = celá řada)
+// počet dní před posledním měřením (vse = celá řada)
 export const OBDOBI = {
   "3d": { cs: "3 dny", en: "3 days", dni: 3 },
   "7d": { cs: "Týden", en: "Week", dni: 7 },
@@ -29,11 +31,11 @@ const popisKroku = (krok) => ({
   den: t("denní průměry", "daily means"),
   mesic: t("měsíční průměry", "monthly means"),
 })[krok] ?? krok;
-const SIPKA = ikona("dolu").replace('class="ikona"', 'class="ikona sipka"');
-// Kód limitu + stav pro barvu tečky (Q50 používá barvu extrémní povodně)
+// kód limitu + stav pro barvu tečky (Q50 bere barvu extrémní povodně)
 const LIMITY = [["sucho", "sucho"], ["spa1", "spa1"], ["spa2", "spa2"], ["spa3", "spa3"], ["q50", "extremni"]];
 const nazevLimitu = (kod) => (kod === "q50" ? t("Úroveň Q50", "Q50 level") : stav(kod).nazev);
 const jeImgw = (d) => d?.zdroj === "imgw";
+const ustav = (d) => (jeImgw(d) ? "IMGW" : t("ČHMÚ", "CHMI"));
 // "proti průměru za prosinec" (4. pád = 1. pád u měsíců) a anglicky "vs the December mean"
 const MESICE_CS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"];
 const MESICE_EN_DLOUHE = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -102,7 +104,7 @@ export class Detail {
     await this.#nactiGraf();
   }
 
-  // Výchozí veličina: ta, podle které se vyhlašují SPA, jinak první dostupná.
+  // výchozí veličina: ta, podle které se vyhlašují SPA, jinak první dostupná
   #doplnVelicinu() {
     const veliciny = this.detail.veliciny.map((v) => v.velicina);
     if (!veliciny.includes(this.nastaveni.velicina)) {
@@ -131,7 +133,7 @@ export class Detail {
     this.prvek.querySelector("[data-akce=zpet]")?.addEventListener("click", () => this.priZavreni());
   }
 
-  // Překreslí detail z už načtených dat v novém jazyce a zachová rozbalené karty i scroll.
+  // překreslí detail v novém jazyce z už načtených dat bez ztráty rozbalených karet a scrollu
   async preloz() {
     if (this.id && this.chyba) { this.#zobrazChybu(); return; }
     if (!this.id || !this.detail) return;
@@ -145,7 +147,7 @@ export class Detail {
     await this.#nactiGraf();
   }
 
-  // Obnova aktuálních hodnot v pozadí bez překreslení celého panelu.
+  // obnova aktuálních hodnot v pozadí bez překreslení celého panelu
   async obnov() {
     if (!this.id || !this.detail) return;
     const id = this.id;
@@ -243,12 +245,12 @@ export class Detail {
       obsah = `
         <div class="hrdina-hodnoty">
           <div class="velka-hodnota"><span class="cislo">${h.cislo}<small>${h.jednotka}</small></span>
-            <span class="co">${f.nazevVeliciny(hlavni)}</span></div>
+            <span class="co">${pojemVeliciny(hlavni, f.nazevVeliciny(hlavni))}</span></div>
           ${vedlejsi.map((v) => { const x = hodnota(v); return `<div class="velka-hodnota mala-hodnota">
-            <span class="cislo">${x.cislo}<small>${x.jednotka}</small></span><span class="co">${f.nazevVeliciny(v)}</span></div>`; }).join("")}
+            <span class="cislo">${x.cislo}<small>${x.jednotka}</small></span><span class="co">${pojemVeliciny(v, f.nazevVeliciny(v))}</span></div>`; }).join("")}
         </div>
         <div class="hrdina-radek">
-          ${tendence ? `<span class="tendence">${ikona(tendence.ikona)}${f.bezpecne(tendence.nazev)}
+          ${tendence ? `<span class="tendence">${ikona(tendence.ikona)}${pojem("tendence", f.bezpecne(tendence.nazev))}
              <span class="cisla">(${f.znamenko(a.zmena_3h, "H")} cm ${t("za 3 h", "in 3 h")})</span></span>` : ""}
           <span class="casove-razitko">${ikona("cas")}${f.denACas(a.cas)}
              <span>(${f.predChvili(a.cas)})</span></span>
@@ -264,9 +266,10 @@ export class Detail {
         <div class="hrdina-radek">
           <span class="stav-cip"><span class="stav-tecka ${a.stav}" style="${stylBarvy(a.stav)}"></span>${f.bezpecne(s.nazev)}</span>
           ${d.spa_podle ? `<span class="t-body-sm" style="color:var(--md-sys-color-on-surface-variant)">
-            ${jeImgw(d) ? t("výstražný a poplachový stav IMGW podle vodního stavu", "IMGW warning and alarm levels based on water level")
-              : d.spa_podle === "H" ? t("stupně povodňové aktivity podle vodního stavu", "flood levels based on water level")
-                : t("stupně povodňové aktivity podle průtoku", "flood levels based on discharge")}</span>` : ""}
+            ${jeImgw(d) ? t(`${pojem("stavy_pl", "výstražný a poplachový stav")} IMGW podle vodního stavu`,
+              `IMGW ${pojem("stavy_pl", "warning and alarm levels")} based on water level`)
+              : t(`${pojem("spa", "stupně povodňové aktivity")} podle ${d.spa_podle === "H" ? "vodního stavu" : "průtoku"}`,
+                `${pojem("spa", "flood levels")} based on ${d.spa_podle === "H" ? "water level" : "discharge"}`)}</span>` : ""}
         </div>
         ${obsah}
         <div class="predpoved-stavu"></div>
@@ -284,21 +287,26 @@ export class Detail {
     if (id !== this.id || !misto || !p.nejvyssi) return;
     const konec = p.body.length ? p.body[p.body.length - 1].cas : null;
     const stara = konec && d.aktualni.cas && konec < d.aktualni.cas;
+    const pocatek = f.denACas(p.pocatek);
     if (stara) {
-      misto.innerHTML = `<div class="upozorneni">${ikona("predpoved")}
-        <p>${t(`Platnost poslední dostupné předpovědi ČHMÚ (počátek ${f.denACas(p.pocatek)}) již skončila; novější běh není v databázi k dispozici.`,
-               `The latest available CHMI forecast (issued ${f.denACas(p.pocatek)}) has expired; no newer run is available in the database.`)}</p></div>`;
+      const text = jeImgw(d) ? starsiPredpovedImgw(p.pocatek, d.aktualni.cas)
+        : t(`Platnost poslední dostupné předpovědi ČHMÚ (počátek ${pocatek}) již skončila. Novější běh není v databázi k dispozici.`,
+          `The latest available CHMI forecast (issued ${pocatek}) has expired. No newer run is available in the database.`);
+      misto.innerHTML = `<div class="upozorneni">${ikona("predpoved")}<p>${text}</p></div>`;
       return;
     }
     const n = p.nejvyssi;
-    const vazne = ["spa1", "spa2", "spa3", "extremni"].includes(n.stav);
-    const hodnota = `<strong class="cisla">${f.cislo(n.hodnota, velicina)} ${f.jednotka(p.jednotka)}</strong>`;
-    const stavText = n.stav ? ` – ${f.bezpecne(prvniMalym(stav(n.stav).nazev))}` : "";
+    const vazne = POVODNOVE.includes(n.stav);
+    const hodnotaHtml = (b) => `<strong class="cisla">${f.cislo(b.hodnota, velicina)} ${f.jednotka(p.jednotka)}</strong> (${f.denACas(b.cas)})`;
+    const stavText = n.stav ? `, ${f.bezpecne(prvniMalym(stav(n.stav).nazev))}` : "";
+    // IMGW předpovídá jednu hodnotu na den, vypíšeme proto jednotlivé dny a ne jen maximum
+    const dny = p.body.filter((b) => !d.aktualni.cas || b.cas > d.aktualni.cas).map(hodnotaHtml).join(", ");
     misto.innerHTML = `
       <div class="upozorneni${vazne ? " vazne" : ""}" style="${n.stav ? stylBarvy(n.stav) : ""}">
         ${ikona(vazne ? "varovani" : "predpoved")}
-        <p>${t(`Předpověď ČHMÚ (počátek ${f.denACas(p.pocatek)}): předpokládané maximum ${hodnota} (${f.denACas(n.cas)})`,
-               `CHMI forecast (issued ${f.denACas(p.pocatek)}): expected peak ${hodnota} (${f.denACas(n.cas)})`)}${stavText}.</p>
+        <p>${jeImgw(d) ? t(`Předpověď IMGW (počátek ${pocatek}): ${dny}`, `IMGW forecast (issued ${pocatek}): ${dny}`)
+          : t(`Předpověď ČHMÚ (počátek ${pocatek}): předpokládané maximum ${hodnotaHtml(n)}`,
+            `CHMI forecast (issued ${pocatek}): expected peak ${hodnotaHtml(n)}`)}${stavText}.</p>
       </div>`;
   }
 
@@ -324,7 +332,7 @@ export class Detail {
             <label>${t("do", "to")} <input type="date" data-pole="do"></label>
             <button type="button" class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="pouzit">${t("Zobrazit", "Show")}</button>
           </div>
-          <div class="radek-cipu" role="group" aria-label="${t("Co zobrazit", "What to show")}">
+          <div class="radek-cipu" role="group" aria-label="${t("Zobrazované prvky", "Displayed layers")}">
             <button type="button" class="cip" data-volba="predpoved">${ikona("predpoved")}${t("Předpověď", "Forecast")}</button>
             <button type="button" class="cip" data-volba="starsi">${t("Starší předpovědi", "Older forecasts")}</button>
             <button type="button" class="cip" data-volba="limity">${t("Limity", "Limits")}</button>
@@ -398,7 +406,7 @@ export class Detail {
     this.#nactiGraf();
   }
 
-  // Vypne/skryje volby, které pro aktuální veličinu nebo období nedávají smysl.
+  // vypne nebo skryje volby, které pro danou veličinu či období nedávají smysl
   #nastavOvladani() {
     const karta = this.prvek.querySelector(".karta-grafu");
     if (!karta?.querySelector("canvas")) return;
@@ -500,16 +508,17 @@ export class Detail {
     }
     const konecPredpovedi = predpoved?.body?.length ? new Date(predpoved.body[predpoved.body.length - 1].cas).getTime() : null;
     const posledniMereni = rada.body.length ? new Date(rada.body[rada.body.length - 1].cas).getTime() : null;
-    // Předpověď kreslíme jen pokud zasahuje za poslední měření a patří k zobrazenému oknu.
+    // předpověď kreslíme jen pokud zasahuje za poslední měření a patří k zobrazenému oknu
     const zacatekPredpovedi = predpoved?.pocatek ? new Date(predpoved.pocatek).getTime() : null;
     const platna = n.predpoved && konecPredpovedi && (!posledniMereni ||
       (konecPredpovedi > posledniMereni && zacatekPredpovedi - posledniMereni < 2 * 864e5));
-    // Hlášku "už skončila" ukazujeme jen když opravdu skončila před posledním měřením.
+    // hlášku o vypršení ukazujeme jen když opravdu skončila před posledním měřením
     const posledniHodnota = d.veliciny.find((v) => v.velicina === n.velicina)?.do;
     const skoncila = konecPredpovedi && posledniHodnota && konecPredpovedi < new Date(posledniHodnota).getTime();
     const od = rada.od ? new Date(rada.od).getTime() : undefined;
     let doCas = rada.do ? new Date(rada.do).getTime() : undefined;
-    if (platna && doCas) doCas = Math.max(doCas, konecPredpovedi);
+    // denní body předpovědi IMGW by na samém okraji grafu byly oříznuté napůl, necháme jim tam kousek místa
+    if (platna && doCas) doCas = Math.max(doCas, konecPredpovedi + (jeImgw(d) ? 3 * 36e5 : 0));
     this.grafRady.zobraz({
       rada,
       predpoved: platna ? predpoved : null,
@@ -517,6 +526,7 @@ export class Detail {
       limity: d.limity?.[n.velicina],
       normal: this.#normaly(n.velicina),
       volby: { ...n, od, do: doCas, osaSLimity: n.osa },
+      zdroj: d.zdroj,
     });
 
     const canvas = karta.querySelector("canvas");
@@ -530,22 +540,22 @@ export class Detail {
     const zdroje = rada.zdroje.map((z) => `${z.ukazatel} (${z.overeno ? t("ověřená", "verified")
                                                                        : t("provozní", "operational")}, ${z.bodu})`).join(", ");
     karta.querySelector(".graf-popis").textContent = rada.body.length
-      ? `${popisKroku(rada.krok)}; ${jeImgw(d) ? t("řady IMGW", "IMGW series") : t("řady ČHMÚ", "CHMI series")}: ${zdroje}`
+      ? `${popisKroku(rada.krok)} · ${jeImgw(d) ? t("řady IMGW", "IMGW series") : t("řady ČHMÚ", "CHMI series")}: ${zdroje}`
       : t("Ve zvoleném období nejsou k dispozici žádná data.", "No data are available for the selected period.");
 
-    const polozky = [`<span><b style="color:var(--md-sys-color-primary)">━</b> ${f.bezpecne(nazev)} [${jednotka}]</span>`];
+    const polozky = [`<span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(rada.velicina, f.bezpecne(nazev))} [${jednotka}]</span>`];
     const pocatek = predpoved?.pocatek ? f.denACas(predpoved.pocatek) : "";
-    if (platna) polozky.push(`<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ČHMÚ (počátek ${pocatek})`, `CHMI forecast (issued ${pocatek})`)}</span>`);
+    if (platna) polozky.push(`<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ${ustav(d)} (počátek ${pocatek})`, `${ustav(d)} forecast (issued ${pocatek})`)}</span>`);
     else if (n.predpoved && predpoved?.pocatek && skoncila) {
-      polozky.push(`<span>${t(`platnost poslední předpovědi ČHMÚ (počátek ${pocatek}) již skončila`, `the latest CHMI forecast (issued ${pocatek}) has expired`)}</span>`);
+      polozky.push(`<span>${t(`platnost poslední předpovědi ${ustav(d)} (počátek ${pocatek}) již skončila`, `the latest ${ustav(d)} forecast (issued ${pocatek}) has expired`)}</span>`);
     }
     if (n.starsi && behy?.length) polozky.push(`<span><b style="color:hsl(from var(--md-sys-color-tertiary) h s l / 45%)">━</b> ${f.pocet(behy.length,
       ["starší předpověď", "starší předpovědi", "starších předpovědí"], ["older forecast", "older forecasts"])}</span>`);
     if (n.normal && this.#normaly(n.velicina)?.length) {
       const popis = n.velicina === "H" ? t("dlouhodobý průměrný vodní stav v měsíci", "long-term mean water level of the month")
         : t("dlouhodobý průměrný průtok v měsíci", "long-term mean discharge of the month");
-      polozky.push(`<span><b style="color:var(--md-sys-color-secondary)">┄</b> ${popis}
-        (${f.bezpecne(d.charakteristiky.mesicni_obdobi ?? d.charakteristiky.obdobi ?? "")})</span>`);
+      const obdobiNormalu = f.bezpecne((d.charakteristiky.mesicni_obdobi ?? d.charakteristiky.obdobi ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
+      polozky.push(`<span><b style="color:var(--md-sys-color-secondary)">┄</b> ${popis} (${obdobiNormalu})</span>`);
     }
     karta.querySelector(".graf-legenda").innerHTML = polozky.join("");
   }
@@ -567,19 +577,20 @@ export class Detail {
     const prekroceni = q !== null && ch.m_denni.length ? dnyPrekroceni(q, ch.m_denni) : null;
     if (prekroceni) udaje.push([t("Aktuální průtok je v průměru překročen", "The current discharge is on average exceeded"), prekroceni]);
 
-    // Q50 v katalogu a v tabulce N-letých průtoků se u stanic na Odře liší, tak na to upozorníme.
+    // Q50 v katalogu a v tabulce N-letých průtoků se u stanic na Odře liší, tak na to upozorníme
     const q50Katalog = this.detail.limity?.Q?.q50 ?? null;
     const q50Soubor = ch.n_lete.find((r) => r.n === 50)?.q ?? null;
     const q50 = `${f.cislo(q50Katalog, "Q")} m³/s`;
     const jinaQ50 = q50Katalog !== null && q50Soubor !== null && q50Katalog !== q50Soubor
-      ? t(` Poznámka: katalog stanic uvádí pro hranici extrémní povodně hodnotu Q50 = ${q50};
-          příčinu rozdílu oproti tabulce N-letých průtoků ČHMÚ neuvádí.`,
-          ` Note: the station catalogue lists Q50 = ${q50} as the extreme flood threshold;
+      ? t(` Poznámka: katalog stanic uvádí pro hranici extrémní povodně hodnotu Q50 = ${q50}.
+          Příčinu rozdílu oproti tabulce N-letých průtoků ČHMÚ neuvádí.`,
+          ` Note: the station catalogue lists Q50 = ${q50} as the extreme flood threshold.
           CHMI does not document the discrepancy with the N-year discharge table.`) : "";
     const vyhodnoceno = ch.n_lete_vyhodnoceno ? ` (${t("vyhodnoceno", "evaluated")} ${f.bezpecne(ch.n_lete_vyhodnoceno)})` : "";
     const prutok = t("Průtok [m³/s]", "Discharge [m³/s]");
+    const obdobiText = (hodnota) => f.bezpecne((hodnota ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
     const nlete = ch.n_lete.length ? `
-      <h4 class="t-title-sm" style="margin:4px 0 0">${t("N-leté průtoky", "N-year discharges")}${vyhodnoceno}</h4>
+      <h4 class="t-title-sm" style="margin:4px 0 0">${pojem("n_lety", t("N-leté průtoky", "N-year discharges"))}${vyhodnoceno}</h4>
       <table class="tabulka"><thead><tr><th>${t("Doba opakování", "Return period")}</th><th>${prutok}</th></tr></thead><tbody>
         ${ch.n_lete.map((r) => `<tr class="${q !== null && q >= r.q ? "aktualni-radek" : ""}"><td>${f.pocet(r.n,
           ["rok", "roky", "let"], ["year", "years"])}</td>
@@ -588,21 +599,21 @@ export class Detail {
       <p class="popis t-body-sm">${t("N-letý průtok je v průměru dosažen nebo překročen jednou za N let.",
         "The N-year discharge is on average reached or exceeded once in N years.")}${jinaQ50}</p>` : "";
     const mdenni = ch.m_denni.length ? `
-      <details><summary class="t-label-lg">${SIPKA}${t("M-denní průtoky", "M-day discharges")} (${f.bezpecne(ch.obdobi ?? "")})</summary>
+      <details><summary class="t-label-lg">${SIPKA}${t("M-denní průtoky", "M-day discharges")} (${obdobiText(ch.obdobi)})</summary>
         <table class="tabulka"><thead><tr><th>${t("Dní v roce", "Days a year")}</th><th>${prutok}</th></tr></thead><tbody>
           ${ch.m_denni.map((r) => `<tr><td>${r.m}</td><td>${f.cislo(r.q, "Q")}</td></tr>`).join("")}
         </tbody></table>
-        <p class="popis t-body-sm">${t("M-denní průtok je v průměru dosažen nebo překročen po dobu M dní v roce. Hodnota Q355 představuje hranici hydrologického sucha.",
-          "The M-day discharge is reached or exceeded on average for M days per year. Q355 defines the hydrological drought threshold.")}</p>
+        <p class="popis t-body-sm">${t(`${pojem("m_denni", "M-denní průtok")} je v průměru dosažen nebo překročen po dobu M dní v roce. Hodnota ${pojem("q355", "Q355")} představuje hranici hydrologického sucha.`,
+          `The ${pojem("m_denni", "M-day discharge")} is reached or exceeded on average for M days per year. ${pojem("q355", "Q355")} defines the hydrological drought threshold.`)}</p>
       </details>` : "";
-    const obdobi = ch.obdobi ? ` ${f.bezpecne(ch.obdobi)}` : "";
+    const obdobi = ch.obdobi ? ` ${obdobiText(ch.obdobi)}` : "";
     return `
       <section class="karta karta-charakteristik" aria-label="${t("Charakteristiky", "Characteristics")}">
         <div class="karta-hlava">${ikona("charakteristiky")}<h3>${t("Dlouhodobé charakteristiky", "Long-term characteristics")}</h3></div>
         ${udaje.length ? `<div class="dvojice">${udaje.map(([popis, hodnota]) =>
           `<div class="udaj"><span>${popis}</span><strong>${hodnota}</strong></div>`).join("")}</div>` : ""}
-        ${ch.mesicni.length ? `<h4 class="t-title-sm" style="margin:4px 0 0">${t("Průtoky v měsících", "Discharges by month")}
-            (${f.bezpecne(ch.mesicni_obdobi ?? "")})</h4>
+        ${ch.mesicni.length ? `<h4 class="t-title-sm" style="margin:4px 0 0">${t("Dlouhodobé měsíční průtoky", "Long-term monthly discharges")}
+            (${obdobiText(ch.mesicni_obdobi)})</h4>
           <div class="maly-graf"><canvas role="img" aria-label="${t("Dlouhodobé průměrné průtoky v měsících",
             "Long-term mean discharges by month")}"></canvas></div>` : ""}
         ${nlete}${mdenni}
@@ -611,20 +622,20 @@ export class Detail {
       </section>`;
   }
 
-  // Charakteristiky polské stanice spočítané z měsíčních a půlročních charakteristik IMGW.
+  // charakteristiky polské stanice z měsíčních a půlročních tabulek IMGW
   #kartaCharakteristikImgw() {
     const d = this.detail;
     const ch = d.charakteristiky;
     const a = d.aktualni;
     const v = ch.veliciny ?? {};
     const veliciny = ["H", "Q", "T"].filter((x) => v[x]);
-    const obdobi = f.bezpecne(ch.obdobi ?? "");
+    const obdobi = f.bezpecne((ch.obdobi ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
     const udaje = [];
     if (ch.prumerny_prutok !== null && ch.prumerny_prutok !== undefined) {
-      udaje.push([t(`Průměrný průtok SSQ ${obdobi}`, `Mean discharge SSQ ${obdobi}`), `${f.cislo(ch.prumerny_prutok, "Q")} m³/s`]);
+      udaje.push([t(`Průměrný průtok SSQ (${obdobi})`, `Mean discharge SSQ (${obdobi})`), `${f.cislo(ch.prumerny_prutok, "Q")} m³/s`]);
     }
     if (v.H?.SS !== null && v.H?.SS !== undefined) {
-      udaje.push([t(`Průměrný vodní stav SSW ${obdobi}`, `Mean water level SSW ${obdobi}`), `${f.cislo(v.H.SS, "H")} cm`]);
+      udaje.push([t(`Průměrný vodní stav SSW (${obdobi})`, `Mean water level SSW (${obdobi})`), `${f.cislo(v.H.SS, "H")} cm`]);
     }
     // aktuální průtok proti dlouhodobému průměru téhož kalendářního měsíce
     const mesic = a.cas ? new Date(a.cas).getMonth() + 1 : null;
@@ -635,7 +646,7 @@ export class Detail {
         t(`${procent}\u00a0%`, `${procent}%`)]);
     }
     const hlavicky = veliciny.map((x) => `<th>${f.bezpecne(f.nazevVeliciny(x))} [${JEDNOTKY[x]}]<br>
-      <small class="cisla">${v[x].od}–${v[x].do}</small></th>`).join("");
+      <small class="cisla">${v[x].od} ${t("až", "to")} ${v[x].do}</small></th>`).join("");
     const radky = CHARAKTERISTIKY_IMGW.map(([klic, cs, en]) => `<tr><td>${t(cs, en)}</td>${veliciny.map((x) => {
       const hodnota = v[x][klic];
       if (klic !== "NN" && klic !== "WW") return `<td>${f.cislo(hodnota, x)}</td>`;
@@ -656,17 +667,17 @@ export class Detail {
           `<div class="udaj"><span>${popis}</span><strong>${hodnota}</strong></div>`).join("")}</div>` : ""}
         ${veliciny.length ? `<div class="tabulka-obal"><table class="tabulka tabulka-charakteristik">
           <thead><tr><th></th>${hlavicky}</tr></thead><tbody>${radky}</tbody></table></div>` : ""}
-        ${moznosti.length ? `<h4 class="t-title-sm" style="margin:4px 0 0">${t("Průměry v měsících", "Monthly means")} (${obdobi})</h4>
+        ${moznosti.length ? `<h4 class="t-title-sm" style="margin:4px 0 0">${t("Dlouhodobé měsíční průměry", "Long-term monthly means")} (${obdobi})</h4>
           ${prepinac}
           <div class="maly-graf"><canvas data-graf="mesicni" role="img"></canvas></div>` : ""}
-        <p class="popis t-body-sm">${t(`Charakteristiky jsou spočítané z měsíčních a půlročních charakteristik IMGW. NN a WW jsou extrémy
-          celé řady, SN, SS a SW průměry za normálové období ${obdobi} (aspoň ${ch.min_let} let). Extrémy mohou být okamžité hodnoty,
+        <p class="popis t-body-sm">${t(`Charakteristiky jsou spočítány z měsíčních a půlročních charakteristik IMGW. Hodnoty NN a WW představují extrémy
+          celé řady, SN, SS a SW průměry za normálové období ${obdobi} (alespoň ${ch.min_let} let). Extrémy mohou být okamžité hodnoty,
           proto bývají vyšší než denní průměry v grafu. Značení odpovídá polské hydrologické praxi, například SSQ je průměrný průtok
-          a SNQ průměr ročních minimálních průtoků.`,
+          a ${pojem("snq", "SNQ")} průměr ročních minimálních průtoků.`,
           `The characteristics are computed from IMGW monthly and half-year characteristics. NN and WW are the extremes of the whole
-          record, SN, SS and SW are means over the ${obdobi} normal period (at least ${ch.min_let} years). Extremes may be
+          record, while SN, SS and SW are means over the ${obdobi} normal period (at least ${ch.min_let} years). Extremes may be
           instantaneous values, so they are often higher than the daily means in the chart. Symbols follow Polish hydrological
-          practice, for example SSQ is the mean discharge and SNQ the mean annual minimum discharge.`)}</p>
+          practice, for example SSQ is the mean discharge and ${pojem("snq", "SNQ")} the mean annual minimum discharge.`)}</p>
       </section>`;
   }
 
@@ -690,7 +701,7 @@ export class Detail {
     }
   }
 
-  // Ledové jevy polské stanice: graf po zimách a kalendář vybrané zimy (načítá se až po rozbalení karty).
+  // ledové jevy polské stanice (načítají se až po rozbalení karty)
   #kartaLedu() {
     return `
       <section class="karta karta-ledu" aria-label="${t("Ledové jevy", "Ice phenomena")}">
@@ -752,10 +763,10 @@ export class Detail {
           (${dni(z.dni_ledu)})</option>`).join("")}</select></label>` : ""}
       <p class="veta">${vetaZimy(zima)}</p>
       ${zima.dni_ledu ? `${kalendarZimy(data.dny, data.rok)}<p class="kal-vybrany t-body-sm" aria-live="polite"></p>` : ""}
-      <p class="popis t-body-sm">${t(`Každý čtvereček kalendáře je jeden den a barva ukazuje skupinu jevu. Podrobnosti dne se zobrazí
-        po najetí myší nebo ťuknutí. U prázdných dnů ani u zim bez záznamu IMGW žádný ledový jev neuvádí.`,
-        `Each square of the calendar is one day and its colour shows the group of the phenomenon. Hover over or tap a day to see
-        its details. IMGW reports no ice phenomenon for empty days or for winters without a record.`)}</p>`;
+      <p class="popis t-body-sm">${t(`Jednotlivá pole kalendáře představují dny a barva označuje skupinu ledového jevu. Podrobnosti dne se zobrazí
+        po najetí myší nebo klepnutí. U prázdných dnů ani u zim bez záznamu IMGW žádný ledový jev neuvádí.`,
+        `Each calendar cell represents one day, coloured by ice phenomenon group. Hover over or tap a day to view
+        details. IMGW reports no ice phenomenon for empty days or for winters without a record.`)}</p>`;
     if (this.grafLedu && this.grafy.includes(this.grafLedu)) {
       this.grafLedu.znic();
       this.grafy = this.grafy.filter((g) => g !== this.grafLedu);
@@ -782,10 +793,10 @@ export class Detail {
           <div class="obsah">
             <p class="popis">${t(`Měrná křivka definuje vztah mezi vodním stavem a průtokem, podle něhož ČHMÚ provádí přepočet měřených hladin na průtok.
               Křivka č. ${f.bezpecne(k.cislo)}${k.platnost_od ? `, platná od ${f.datum(k.platnost_od)}` : ""},
-              rozsah vodního stavu ${f.cislo(k.h_od, "H")}–${f.cislo(k.h_do, "H")} cm.`,
-              `The rating curve defines the stage–discharge relationship used by CHMI to convert measured water levels to discharge.
+              rozsah vodního stavu ${f.cislo(k.h_od, "H")} až ${f.cislo(k.h_do, "H")} cm.`,
+              `The rating curve defines the stage-discharge relationship used by CHMI to convert measured water levels to discharge.
               Curve No. ${f.bezpecne(k.cislo)}${k.platnost_od ? `, valid from ${f.datum(k.platnost_od)}` : ""},
-              water level range ${f.cislo(k.h_od, "H")}–${f.cislo(k.h_do, "H")} cm.`)}</p>
+              water level range ${f.cislo(k.h_od, "H")} to ${f.cislo(k.h_do, "H")} cm.`)}</p>
             <div class="maly-graf" style="height:260px"><canvas role="img" aria-label="${t("Měrná křivka", "Rating curve")}"></canvas></div>
           </div>
         </details>
@@ -858,37 +869,38 @@ export class Detail {
                                   : { kdo: "průtok", koho: "průtoku", en: "discharge" };
       let vysledek = "";
       if (hodiny.length) {
-        vysledek = t(` Průměrná absolutní chyba (MAE) předpovědi ${co.koho} činí
+        vysledek = t(` ${pojem("mae", "Průměrná absolutní chyba (MAE)")} předpovědi ${co.koho} činí
           ${hodiny.map((h) => `${hodnotaHtml(podle[h].abs_chyba)} při předstihu ${h} h`).join(" a ")}.`,
-          ` The mean absolute error (MAE) of the ${co.en} forecast is
+          ` The ${pojem("mae", "mean absolute error (MAE)")} of the ${co.en} forecast is
           ${hodiny.map((h) => `${hodnotaHtml(podle[h].abs_chyba)} at a ${h}-hour lead time`).join(" and ")}.`);
         if (hodiny.every((h) => podle[h].setrvalost !== null)) {
-          vysledek += t(` Pro referenční model setrvalosti (předpoklad zachování poslední naměřené hodnoty)
+          vysledek += t(` Pro referenční ${pojem("setrvalost", "model setrvalosti")} (předpoklad zachování poslední naměřené hodnoty)
             činí MAE ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" a ")}.`,
-            ` For the persistence baseline (assuming the last observed value remains unchanged), the MAE is
+            ` For the ${pojem("setrvalost", "persistence baseline")} (assuming the last observed value remains unchanged), the MAE is
             ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" and ")}.`);
         }
       }
-      const predpovedi = f.pocet(p.behu, ["předpovědi", "předpovědí", "předpovědí"], ["CHMI forecast", "CHMI forecasts"]);
+      const kdo = ustav(this.detail);
+      const predpovedi = f.pocet(p.behu, ["předpovědi", "předpovědí", "předpovědí"], [`${kdo} forecast`, `${kdo} forecasts`]);
       const od = f.datum(p.od), doDne = f.datum(p.do);
       obsah.innerHTML = `
-        <p class="popis">${t(`Verifikace ${predpovedi} ČHMÚ v databázi (${od}–${doDne}) oproti následně naměřeným hodnotám.`,
+        <p class="popis">${t(`Verifikace ${predpovedi} ${kdo} v databázi (${od} až ${doDne}) oproti následně naměřeným hodnotám.`,
           `Verification of ${predpovedi} in the database (${od} to ${doDne}) against subsequently observed values.`)}${vysledek}</p>
         <div class="maly-graf" style="height:240px"><canvas role="img"
           aria-label="${t("Průměrná absolutní chyba předpovědí v závislosti na předstihu",
                           "Mean absolute forecast error as a function of lead time")}"></canvas></div>
         <div class="graf-legenda t-body-sm">
-          <span><b style="color:var(--md-sys-color-tertiary)">━</b> ${t("předpověď ČHMÚ", "CHMI forecast")}</span>
+          <span><b style="color:var(--md-sys-color-tertiary)">━</b> ${t(`předpověď ${kdo}`, `${kdo} forecast`)}</span>
           <span><b style="color:var(--md-sys-color-outline)">╍</b> ${t("model setrvalosti (poslední měření)",
             "persistence baseline (last observation)")}</span>
         </div>
-        <p class="popis t-body-sm">${t(`Nižší hodnota průměrné absolutní chyby (MAE) znamená vyšší přesnost; předpověď přináší přínos
+        <p class="popis t-body-sm">${t(`Nižší hodnota průměrné absolutní chyby (MAE) znamená vyšší přesnost. Předpověď přináší přínos
           v oblastech, kde plná křivka leží pod čárkovanou křivkou modelu setrvalosti. Výsledky jsou vztaženy pouze k období dostupnému
-          v databázi – v obdobích bez výrazných změn hladin dosahuje nízké chyby i model setrvalosti.`,
-          `Lower mean absolute error (MAE) indicates higher accuracy; the forecast adds skill where the solid curve lies below the dashed
-          persistence baseline. Results reflect only the period stored in the database; during periods of minimal variability, the persistence
+          v databázi, v obdobích bez výrazných změn hladin dosahuje nízké chyby i model setrvalosti.`,
+          `Lower mean absolute error (MAE) indicates higher accuracy. The forecast adds skill where the solid curve lies below the dashed
+          persistence baseline. Results reflect only the period stored in the database, and during periods of minimal variability the persistence
           model also achieves low error.`)}</p>`;
-      this.grafy.push(grafPresnosti(obsah.querySelector("canvas"), p));
+      this.grafy.push(grafPresnosti(obsah.querySelector("canvas"), p, kdo));
     } catch (chyba) {
       if (chyba.name !== "AbortError") {
         obsah.innerHTML = `<p class="popis">${t("Přesnost se nepodařilo spočítat", "The accuracy could not be calculated")}
@@ -905,7 +917,7 @@ export class Detail {
       const nazev = f.nazevUkazatele(r.ukazatel, r.nazev);
       return `<tr><td title="${f.bezpecne(nazev)}">${f.bezpecne(r.ukazatel)}
         <span class="t-body-sm" style="color:var(--md-sys-color-on-surface-variant)">${f.bezpecne(nazev)}</span></td>
-        <td>${f.datum(r.od)} – ${f.datum(r.do)}</td><td>${r.overeno ? t("ověřená", "verified") : t("provozní", "operational")}</td></tr>`;
+        <td>${f.datum(r.od)} ${t("až", "to")} ${f.datum(r.do)}</td><td>${r.overeno ? t("ověřená", "verified") : t("provozní", "operational")}</td></tr>`;
     }).join("");
     return `<details><summary class="t-label-lg">${SIPKA}${t("Řady v databázi", "Series in the database")} (${d.rady.length})</summary>
           <table class="tabulka"><thead><tr><th>${t("Ukazatel", "Indicator")}</th><th>${t("Období", "Period")}</th>
@@ -913,12 +925,12 @@ export class Detail {
         </details>`;
   }
 
-  // Údaje o polské stanici: výstražný a poplachový stav IMGW, sucho pod SNQ, říční kilometr a nula vodočtu.
+  // údaje o polské stanici: výstražný a poplachový stav IMGW, sucho pod SNQ, říční km a nula vodočtu
   #kartaInformaciImgw() {
     const d = this.detail;
     const lim = d.limity ?? {};
     const i = d.imgw ?? {};
-    const obdobi = lim.Q?.obdobi ?? d.charakteristiky?.obdobi ?? "";
+    const obdobi = f.bezpecne((lim.Q?.obdobi ?? d.charakteristiky?.obdobi ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
     const radkyLimitu = [
       ["pl_vystrazny", stav("pl_vystrazny").nazev, lim.H?.vystrazny, null],
       ["pl_poplachovy", stav("pl_poplachovy").nazev, lim.H?.poplachovy, null],
@@ -932,24 +944,24 @@ export class Detail {
     const udaje = [
       [t("Kód stanice IMGW", "IMGW station code"), f.bezpecne(d.dbc)],
       [t("Dílčí povodí", "Sub-basin"), povodi],
-      [t("Říční kilometr", "River kilometre"), i.km !== null && i.km !== undefined ? `${metry.format(i.km)} km` : "–"],
-      [t("Nula vodočtu", "Gauge zero"), i.nula_vodocetu !== null && i.nula_vodocetu !== undefined
+      [pojem("ricni_km", t("Říční kilometr", "River kilometre")), i.km !== null && i.km !== undefined ? `${metry.format(i.km)} km` : "–"],
+      [pojem("nula_vodoctu", t("Nula vodočtu", "Gauge zero")), i.nula_vodocetu !== null && i.nula_vodocetu !== undefined
         ? `${metry.format(i.nula_vodocetu)} ${t("m n. m.", "m a.s.l.")}` : "–"],
       [t("Souřadnice", "Coordinates"), d.lat !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
-      [t("Seznam stanic IMGW", "IMGW station list"), i.stazeno ? f.denACas(i.stazeno) : "–"],
+      [t("Aktualizace údajů IMGW", "IMGW metadata updated"), i.stazeno ? f.denACas(i.stazeno) : "–"],
     ];
     return `
       <section class="karta" aria-label="${t("Údaje o stanici", "Station details")}">
         <div class="karta-hlava">${ikona("info")}<h3>${t("Údaje o stanici", "Station details")}</h3></div>
-        ${radkyLimitu ? `<table class="tabulka"><thead><tr><th>Limit</th><th>${t("Vodní stav [cm]", "Water level [cm]")}</th>
-          <th>${t("Průtok [m³/s]", "Discharge [m³/s]")}</th></tr></thead>
+        ${radkyLimitu ? `<table class="tabulka"><thead><tr><th>Limit</th><th>${pojem("vodni_stav", t("Vodní stav", "Water level"))} [cm]</th>
+          <th>${pojem("prutok", t("Průtok", "Discharge"))} [m³/s]</th></tr></thead>
           <tbody>${radkyLimitu}</tbody></table>` : ""}
-        <p class="popis t-body-sm">${lim.H ? t(`Výstražný stav (stan ostrzegawczy) a poplachový stav (stan alarmowy) určuje IMGW pro vodní stav.`,
-          `IMGW sets the warning level (stan ostrzegawczy) and the alarm level (stan alarmowy) for the water level.`)
-          : t("IMGW pro tuto stanici výstražný ani poplachový stav neuvádí.", "IMGW gives no warning or alarm level for this station.")}
-          ${lim.Q?.sucho !== null && lim.Q?.sucho !== undefined ? t(` Za sucho platforma považuje průtok pod SNQ, tedy pod průměrem ročních
+        <p class="popis t-body-sm">${lim.H ? t(`${pojem("stavy_pl", "Výstražný a poplachový stav")} (stan ostrzegawczy a stan alarmowy) určuje IMGW pro vodní stav.`,
+          `IMGW sets the ${pojem("stavy_pl", "warning and alarm levels")} (stan ostrzegawczy and stan alarmowy) for the water level.`)
+          : t("IMGW pro tuto stanici nestanovuje výstražný ani poplachový stav.", "IMGW does not define warning or alarm levels for this station.")}
+          ${lim.Q?.sucho !== null && lim.Q?.sucho !== undefined ? t(` Za sucho platforma považuje průtok pod ${pojem("snq", "SNQ")}, tedy pod průměrem ročních
           minimálních průtoků za období ${obdobi} spočítaným z charakteristik IMGW (${f.pocet(lim.Q.let ?? 0, ["rok", "roky", "let"], ["year", "years"])}).`,
-          ` The platform treats discharge below SNQ as drought, which is the mean annual minimum discharge for ${obdobi} computed
+          ` The platform treats discharge below ${pojem("snq", "SNQ")} as drought, which is the mean annual minimum discharge for ${obdobi} computed
           from IMGW characteristics (${f.pocet(lim.Q.let ?? 0, ["rok", "roky", "let"], ["year", "years"])}).`) : ""}</p>
         <div class="dvojice">${udaje.map(([p, h]) => `<div class="udaj"><span>${p}</span><strong>${h}</strong></div>`).join("")}</div>
         ${this.#seznamRad()}
@@ -960,17 +972,17 @@ export class Detail {
     const d = this.detail;
     if (jeImgw(d)) {
       const atribuce = (d.imgw?.atribuce ?? []).map((veta) => f.bezpecne(veta)).join(" ");
-      return `<p class="zdroj">${t(`Zdroj dat: Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy (IMGW-PIB),
-        <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. Provozní data (telemetrie) neprošla kontrolou, ověřené
+      return `<p class="zdroj">${t(`Zdroj dat: Instytut Meteorologii i Gospodarki Wodnej (IMGW-PIB),
+        <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. ${pojem("provozni_data", "Provozní data")} (telemetrie) neprošla kontrolou, ověřené
         denní řady IMGW zveřejňuje v archivu se zpožděním.`,
-        `Data source: Institute of Meteorology and Water Management – National Research Institute (IMGW-PIB),
-        <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. Operational data (telemetry) are unverified, IMGW publishes
+        `Data source: Institute of Meteorology and Water Management (IMGW-PIB),
+        <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>. ${pojem("provozni_data", "Operational data")} (telemetry) are unverified, IMGW publishes
         verified daily series in its archive with a delay.`)} <span lang="pl">${atribuce}</span></p>`;
     }
     return `<p class="zdroj">${t(`Zdroj dat: Český hydrometeorologický ústav (ČHMÚ), otevřená data, licence CC BY 4.0.
-        Provozní data neprošla závěrečnou kontrolou; ověřená data jsou zveřejňována se zpožděním v sekci historical.`,
-        `Data source: Czech Hydrometeorological Institute (CHMI), open data, licence CC BY 4.0. Operational data
-        are unverified; quality-controlled data are published with a delay in the historical section.`)}</p>`;
+        ${pojem("provozni_data", "Provozní data")} neprošla závěrečnou kontrolou. Ověřená data jsou zveřejňována se zpožděním v sekci historical.`,
+        `Data source: Czech Hydrometeorological Institute (CHMI), open data, licence CC BY 4.0. ${pojem("provozni_data", "Operational data")}
+        are unverified. Quality-controlled data are published with a delay in the historical section.`)}</p>`;
   }
 
   #kartaInformaci() {
@@ -985,21 +997,21 @@ export class Detail {
       [t("Identifikátor WIGOS", "WIGOS identifier"), f.bezpecne(d.id)],
       [t("Povodí II. řádu", "2nd-order basin"), `${f.bezpecne(d.povodi ?? "–")} ${f.bezpecne(d.povodi ? f.nazevPovodi(d.povodi, d.povodi_nazev) : "")}`],
       [t("Povodí IV. řádu", "4th-order basin"), f.bezpecne(d.hlgp4 ?? "–")],
-      [t("Plocha povodí", "Basin area"), d.plocha_povodi_km2 ? `${f.cislo(d.plocha_povodi_km2)} km²` : "–"],
+      [pojem("plocha_povodi", t("Plocha povodí", "Basin area")), d.plocha_povodi_km2 ? `${f.cislo(d.plocha_povodi_km2)} km²` : "–"],
       [t("Souřadnice", "Coordinates"), d.lat !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
-      [t("Katalog stanic", "Station catalogue"), f.denACas(d.katalog)],
+      [t("Aktualizace katalogu ČHMÚ", "CHMI catalogue updated"), f.denACas(d.katalog)],
     ];
     const podle = d.spa_podle === "Q" ? t("průtoku", "discharge") : t("vodního stavu", "water level");
     return `
       <section class="karta" aria-label="${t("Údaje o stanici", "Station details")}">
         <div class="karta-hlava">${ikona("info")}<h3>${t("Údaje o stanici", "Station details")}</h3></div>
-        ${radkyLimitu ? `<table class="tabulka"><thead><tr><th>Limit</th><th>${t("Vodní stav [cm]", "Water level [cm]")}</th>
-          <th>${t("Průtok [m³/s]", "Discharge [m³/s]")}</th></tr></thead>
+        ${radkyLimitu ? `<table class="tabulka"><thead><tr><th>Limit</th><th>${pojem("vodni_stav", t("Vodní stav", "Water level"))} [cm]</th>
+          <th>${pojem("prutok", t("Průtok", "Discharge"))} [m³/s]</th></tr></thead>
           <tbody>${radkyLimitu}</tbody></table>
-          <p class="popis t-body-sm">${t(`Stupně povodňové aktivity se vyhlašují podle ${podle}.
-            Úroveň Q50 odpovídá padesátileté vodě; při jejím dosažení je 3. SPA klasifikován jako extrémní povodeň.`,
-            `Flood levels are declared based on ${podle}. The Q50 threshold corresponds to the 50-year
-            flood; once reached, flood level 3 is classified as an extreme flood.`)}</p>`
+          <p class="popis t-body-sm">${t(`${pojem("spa", "Stupně povodňové aktivity")} se vyhlašují podle ${podle}.
+            Úroveň Q50 odpovídá padesátileté vodě. Při jejím dosažení je 3. SPA klasifikován jako extrémní povodeň.`,
+            `${pojem("spa", "Flood levels")} are declared based on ${podle}. The Q50 threshold corresponds to the 50-year
+            flood. Once reached, flood level 3 is classified as an extreme flood.`)}</p>`
           : `<p class="popis">${t("V katalogu ČHMÚ nejsou pro tuto stanici uvedeny žádné prahové limity.", "No threshold limits are listed for this station in the CHMI catalogue.")}</p>`}
         <div class="dvojice">${udaje.map(([p, h]) => `<div class="udaj"><span>${p}</span><strong>${h}</strong></div>`).join("")}</div>
         ${this.#seznamRad()}
@@ -1007,7 +1019,7 @@ export class Detail {
   }
 }
 
-// Starší předpovědi mají smysl jen pro období do jednoho měsíce (včetně vlastního výběru).
+// starší předpovědi mají smysl jen pro období do jednoho měsíce
 export function jeKratkeObdobi(n) {
   if (n.obdobi === "vlastni") {
     if (!n.od || !n.do) return false;
@@ -1017,7 +1029,7 @@ export function jeKratkeObdobi(n) {
   return (OBDOBI[n.obdobi]?.dni ?? Infinity) <= 31;
 }
 
-// Lineární interpolace počtu dní překročení mezi M-denními průtoky (s rostoucím M průtok klesá).
+// lineární výpočet počtu dní překročení mezi M-denními průtoky (s rostoucím M průtok klesá)
 export function dnyPrekroceni(q, mDenni) {
   const body = [...mDenni].filter((r) => r.q !== null).sort((a, b) => a.m - b.m);
   if (!body.length) return null;
@@ -1032,6 +1044,17 @@ export function dnyPrekroceni(q, mDenni) {
     }
   }
   return null;
+}
+
+// expirovaná předpověď IMGW: podle stáří rozlišujeme víkendovou pauzu od stanic bez pravidelné předpovědi
+function starsiPredpovedImgw(pocatek, posledniMereni) {
+  const den = f.datum(pocatek);
+  const nedavna = new Date(posledniMereni) - new Date(pocatek) < 7 * 864e5;
+  return nedavna
+    ? t(`Platnost poslední předpovědi IMGW z ${den} již skončila. Nové předpovědi vycházejí v denním hydrologickém komunikátu, o víkendech a svátcích však jen pro omezený počet stanic.`,
+      `The latest IMGW forecast from ${den} has expired. New forecasts are issued in the daily hydrological bulletin, with reduced station coverage at weekends and on holidays.`)
+    : t(`IMGW pro tuto stanici aktuálně předpověď nevydává, poslední pochází z ${den}. Denní hydrologický komunikát zahrnuje předpovědi vodních stavů pouze pro vybrané stanice.`,
+      `IMGW does not currently issue a forecast for this station, the latest one is from ${den}. The daily hydrological bulletin covers selected stations only.`);
 }
 
 function kostra() {
@@ -1051,7 +1074,7 @@ function chybaHtml(chyba, zpet) {
     <div class="upozorneni">${ikona("chyba")}<p>${text}</p></div>`;
 }
 
-// Malé první písmeno doprostřed věty (zkratky jako SPA zůstanou velké).
+// malé první písmeno doprostřed věty (zkratky jako SPA zůstávají velké)
 export function prvniMalym(text) {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }

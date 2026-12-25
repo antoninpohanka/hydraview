@@ -2,7 +2,7 @@
 
 import { t } from "./jazyk.js";
 
-// Text chyby se bere dynamicky přes getter, aby reagoval na přepnutí jazyka.
+// text chyby je přes getter, aby reagoval na přepnutí jazyka
 export class ChybaApi extends Error {
   constructor(kod, detail = null) {
     super();
@@ -60,6 +60,8 @@ export const api = {
   krivka: (id, signal) => nacti(`${stanice(id)}/merna-krivka`, {}, signal),
   exportUrl: (id, parametry) => adresa(`${stanice(id)}/export`, parametry).toString(),
   predpovediUzemi: (signal) => nacti("predpovedi", {}, signal),
+  presnostUzemi: (dni, signal) => nacti("predpovedi/presnost", { dni }, signal),
+  vystrahy: (signal) => nacti("vystrahy", {}, signal),
   analyza: (id, velicina, signal) => nacti(`${stanice(id)}/analyza`, { velicina }, signal),
   povodi: (dni, zdroj, signal) => nacti("analyza/povodi", { dni, zdroj }, signal),
   ledoveJevy: (id, rok, signal) => nacti(`${stanice(id)}/ledove-jevy`, { rok }, signal),

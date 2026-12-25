@@ -5,11 +5,11 @@ Semestrální práce, VUT FEKT, 2026 — Antonín Pohanka (vedoucí: Ing. Matěj
 
 Platforma stahuje otevřená data Českého hydrometeorologického ústavu (ČHMÚ) pro hydrologické stanice v povodí Odry (83 stanic podle výchozího vymezení ze 17. 9. 2026, aktuálně 84; případné nové stanice v povodí program při aktualizaci katalogu sám připíše do `data/stanice_povodi_odry.csv`), ukládá je do lokální databáze SQLite a zobrazuje je ve webovém rozhraní ve třech záložkách:
 
-- **Mapa** — interaktivní mapa českých i polských stanic obarvených podle aktuálního stavu (u českých stanic normální stav, sucho, 1.–3. SPA a extrémní povodeň, u polských výstražný a poplachový stav IMGW a sucho), detail stanice s grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ včetně vyhodnocení jejich přesnosti, dlouhodobé hydrologické charakteristiky, měrné křivky, ledové jevy polských stanic a export řad do CSV a XLSX.
-- **Přehled** — stav celého povodí (souhrn stavů za Česko i Polsko, stoupající profily, výhled předpovědí ČHMÚ a grafy dvou závěrových profilů, Bohumína, kde Odra opouští Česko, a Gozdowic pod soutokem s Vartou).
-- **Analýza** — dlouhodobé denní a měsíční řady (úplnost dat, sezónnost, meziroční vývoj, povodně a sucha, srovnání stanic a aktuální průtok v celém povodí proti dlouhodobému normálu), u polských stanic navíc kulminace a minima z charakteristik IMGW a ledové jevy po zimách.
+- **Mapa** — interaktivní mapa českých i polských stanic obarvených podle aktuálního stavu (u českých stanic normální stav, sucho, 1.–3. SPA a extrémní povodeň, u polských výstražný a poplachový stav IMGW a sucho), detail stanice s grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ a IMGW včetně vyhodnocení jejich přesnosti, dlouhodobé hydrologické charakteristiky, měrné křivky, ledové jevy polských stanic a export řad do CSV a XLSX.
+- **Přehled** — stav celého povodí, nebo jen jeho české či polské části (souhrn stavů, stoupající profily, výhled předpovědí ČHMÚ a IMGW, hydrologické výstrahy IMGW, přesnost předpovědí obou ústavů a grafy dvou závěrových profilů, Bohumína, kde Odra opouští Česko, a Gozdowic pod soutokem s Vartou).
+- **Analýza** — dlouhodobé denní a měsíční řady (úplnost dat, sezónnost, meziroční vývoj, povodně a sucha), srovnání libovolného počtu stanic v jednom grafu a aktuální průtok v celém povodí proti dlouhodobému normálu na mapě s řekami a s pokusnou interpolací mezi stanicemi, u polských stanic navíc kulminace a minima z charakteristik IMGW a ledové jevy po zimách.
 
-Polská data stahuje platforma z 327 stanic IMGW z celého polského povodí Odry od české hranice po ústí do Baltu, včetně Varty, Noteće a ostatních přítoků, do stejné databáze. Kromě aktuálních dat (vodní stav, průtok a teplota vody) umí z archivu IMGW doplnit starší denní ověřená data od roku 1951, desetiminutová data od roku 2008, ledové jevy a měsíční a půlroční charakteristiky, vše po hydrologických letech. Polské stanice jsou rozdělené do 16 dílčích povodí podle vrstvy HydroBASINS, podrobnosti jsou v oddílu [Polská data IMGW](#polská-data-imgw).
+Polská data stahuje platforma z 327 stanic IMGW z celého polského povodí Odry od české hranice po ústí do Baltu, včetně Varty, Noteće a ostatních přítoků, do stejné databáze. Kromě aktuálních dat (vodní stav, průtok a teplota vody) umí z archivu IMGW doplnit starší denní ověřená data od roku 1951, desetiminutová data od roku 2008, ledové jevy a měsíční a půlroční charakteristiky, vše po hydrologických letech. K tomu čte z denního komunikátu IMGW předpovědi vodního stavu na jeden až tři dny a stahuje platné hydrologické výstrahy. Polské stanice jsou rozdělené do 16 dílčích povodí podle vrstvy HydroBASINS, podrobnosti jsou v oddílu [Polská data IMGW](#polská-data-imgw).
 
 ```text
 opendata.chmi.cz ──────┐
@@ -78,13 +78,13 @@ python -m pip install -r requirements.txt
 python -m unittest
 ```
 
-Testy (699 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
+Testy (737 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
 
-Testy klientského JavaScriptu (48 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
+Testy klientského JavaScriptu (71 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
 
 ### 4. Data
 
-Složka `data` obsahuje v repozitáři pouze podklady pro vymezení povodí, tedy české `data/rozvodnice.geojson` a `data/stanice_povodi_odry.csv` a polské `data/stanice_imgw.csv`, `data/povodi_imgw.csv` a `data/stanice_imgw_rucne.csv`. Databáze `data/hydro.sqlite` a stažené soubory z ČHMÚ v Gitu nejsou, protože mají stovky MB až jednotky GB a dají se kdykoli znovu stáhnout. Stažené soubory IMGW (`data/raw/imgw`) v Gitu také nejsou. Soubory z API (`data/raw/imgw/hydro`) ale znovu stáhnout nejdou, proto je při přenosu na jiný počítač potřeba zkopírovat i je. Archiv IMGW (`data/raw/imgw/archiv`) jde stáhnout znovu.
+Složka `data` obsahuje v repozitáři pouze podklady pro vymezení povodí, tedy české `data/rozvodnice.geojson` a `data/stanice_povodi_odry.csv` a polské `data/stanice_imgw.csv`, `data/povodi_imgw.csv` a `data/stanice_imgw_rucne.csv`. Databáze `data/hydro.sqlite` a stažené soubory z ČHMÚ v Gitu nejsou, protože mají stovky MB až jednotky GB a dají se kdykoli znovu stáhnout. Stažené soubory IMGW (`data/raw/imgw`) v Gitu také nejsou. Soubory z API (`data/raw/imgw/hydro` a `data/raw/imgw/vystrahy`) ale znovu stáhnout nejdou, proto je při přenosu na jiný počítač potřeba zkopírovat i je. Archiv IMGW (`data/raw/imgw/archiv`) a denní komunikáty (`data/raw/imgw/komunikaty`) jde stáhnout znovu.
 
 #### Možnost A — Stáhnout data ze serveru ČHMÚ (nová instalace)
 
@@ -108,7 +108,7 @@ python -m backend.pipeline.run --historie
 - **Zkušební běh stahování bez plnění hlavní databáze:** `python -m backend.pipeline.run --zkouska` stáhne jen jednu stanici (Bohumín) za poslední dva dny a z IMGW polskou stanici Chałupki těsně pod ní, obojí do oddělené složky `data-zkouska/`.
 - **Přerušení a navázání:** stahování lze kdykoli bezpečně zastavit klávesami `Ctrl+C` a stejným příkazem později navázat — již stažené soubory se znovu nestahují, ale přeskakují.
 - **Volitelná hodinová historie:** přepínač `--hodinova` (pouze spolu s `--historie`) stáhne i ověřené hodinové řady. Výrazně prodlouží první běh a zvětší data na 3–4 GB (pro provoz aplikace a záložku Analýza není nutný).
-- **Poznámka k předpovědím:** starší ranní běhy předpovědí ČHMÚ zpětně nearchivuje, takže po novém stažení budou k dispozici až běhy zachycené od prvního spuštění. Kdyby seznam `data/stanice_povodi_odry.csv` chyběl, lze jej znovu vytvořit příkazem `python vymez_povodi.py`.
+- **Poznámka k předpovědím:** starší ranní běhy předpovědí ČHMÚ zpětně nearchivuje, takže po novém stažení budou k dispozici až běhy zachycené od prvního spuštění. Předpovědi IMGW zpětně stáhnout jde, viz [Předpovědi a výstrahy IMGW](#předpovědi-a-výstrahy-imgw). Kdyby seznam `data/stanice_povodi_odry.csv` chyběl, lze jej znovu vytvořit příkazem `python vymez_povodi.py`.
 
 #### Možnost B — Přenést hotovou složku `data` z jiného počítače
 
@@ -168,8 +168,10 @@ API vrací jen poslední hodnoty a starší data zpětně nevydá. Co se nestáh
 
 ```text
 data/raw/imgw/
-├── k_zapisu/          stažené soubory, které ještě nejsou v databázi (zapíše je příští kolo)
-└── hydro/RRRR-MM/     soubory zapsané do databáze, komprimované do ZIP (archiv, .json.zip)
+├── k_zapisu/            stažené soubory, které ještě nejsou v databázi (zapíše je příští kolo)
+├── hydro/RRRR-MM/       soubory zapsané do databáze, komprimované do ZIP (archiv, .json.zip)
+├── komunikaty/RRRR-MM/  denní hydrologické komunikáty s předpověďmi (PDF, asi 0,2 MB na den)
+└── vystrahy/RRRR-MM/    hydrologické výstrahy, nový soubor jen při změně (.json.zip)
 ```
 
 - Soubor, který nejde přečíst (například po změně formátu API), dostane příponu `.vadny` a zůstane ve složce `k_zapisu`, takže data se neztratí. Po opravě programu stačí příponu smazat a příští kolo soubor zapíše.
@@ -212,7 +214,8 @@ data/raw/imgw/archiv/
 ├── denni/RRRR/          denní data (codz_RRRR.zip, starší roky po měsících codz_RRRR_MM.zip) a ledové jevy (zjaw_RRRR.zip)
 ├── mesicni/RRRR/        měsíční charakteristiky (mies_RRRR.zip)
 ├── polrocni/RRRR/       půlroční a roční charakteristiky (polr_H_RRRR.zip, polr_Q_RRRR.zip, polr_T_RRRR.zip)
-└── telemetrie/RRRR/     původní měsíční soubory telemetrie (Hydro_RRRR-MM.zip)
+├── telemetrie/RRRR/     původní měsíční soubory telemetrie (Hydro_RRRR-MM.zip)
+└── komunikaty/RRRR/     měsíční archivy denních komunikátů s předpověďmi (codzienny_RRRR-MM.tar)
 ```
 
 - RRRR ve jménu složky je hydrologický rok, listopad a prosinec 2026 jsou tedy ve složce `2027`.
@@ -228,6 +231,31 @@ data/raw/imgw/archiv/
 - Během dlouhého stahování archivu program každých 10 minut stáhne i aktuální data z API, aby se neztratila.
 - Starší telemetrie (do roku 2021) obsahuje i kontrolní odečty pozorovatelů v nepravidelných časech, ty se nečtou. Teplotu vody od pozorovatele program zapíše jako TH, při shodném čase platí automatické čidlo.
 - Archiv je volně ke stažení stejně jako API, před dalším použitím dat si ale přečtěte podmínky IMGW (Regulamin) na [danepubliczne.imgw.pl](https://danepubliczne.imgw.pl/). Zdroj je potřeba uvádět vždy, viz začátek README.
+
+### Předpovědi a výstrahy IMGW
+
+Hodinové předpovědi z hydrologických modelů, jaké dává ČHMÚ, IMGW v otevřených datech nemá. Předpovídá ale vodní stav v denním hydrologickém komunikátu (Codzienny Komunikat Hydrologiczny Kraju), který vychází každý den dopoledne jako PDF. Program z něj přečte tabulku povodí Odry a předpovědi uloží do stejné tabulky `forecast` jako předpovědi ČHMÚ (ukazatel H_F). Web je ukazuje v Přehledu, v grafu vodního stavu stanice a ve vyhodnocení přesnosti.
+
+- **Stanice.** Tabulka povodí Odry má 32 stanic. V pracovní dny má předpověď kolem dvanácti z nich, a to na Odře od Głogówa po Štětín a na Wartě. O víkendech a svátcích ji mívá jen jedna. Na horní Odře (Chałupki, Racibórz Miedonia) ji IMGW zveřejňuje jen za povodní.
+- **Obsah.** Předpověď je jedna hodnota vodního stavu na den, vždy pro 6:00 UTC, na jeden až tři dny dopředu. Předpověď průtoku v komunikátu není.
+- **Stahování.** Program hledá nový komunikát při stahování IMGW od 8:00 UTC, nejvýš jednou za hodinu. IMGW nechává na serveru posledních sedm dní. Dny, které stahování zmeškalo, program doplní z měsíčního archivu, kde se objeví asi po osmi dnech.
+- **Čtení PDF.** Čísla se ke sloupcům tabulky přiřazují podle polohy na stránce (knihovna pypdf). Čtení je vyzkoušené na všech 2 140 komunikátech od 30. 1. 2021 do 23. 12. 2026, ze kterých vyšlo 47 780 předpovězených hodnot. Stanici, kterou program v tabulce nezná, ohlásí varováním v logu.
+- **Přesnost.** Porovnání se stavy, které uvádějí pozdější komunikáty, je v následující tabulce. Setrvalost je nejjednodušší možná předpověď, tedy že se hladina nezmění.
+
+| Předstih | Počet porovnání | Průměrná absolutní chyba IMGW | Chyba setrvalosti |
+|---|---|---|---|
+| 1 den | 18 542 | 2,8 cm | 6,0 cm |
+| 2 dny | 16 897 | 4,2 cm | 8,6 cm |
+| 3 dny | 11 244 | 4,4 cm | 8,7 cm |
+
+Starší předpovědi jde stáhnout z archivu, který začíná 30. 1. 2021. Za všechny roky je to 72 měsíčních souborů (asi 480 MB) a jejich čtení trvá asi 3 minuty.
+
+```bash
+# předpovědi IMGW za hydrologické roky 2021 až 2027:
+python -m backend.pipeline.run --jen-imgw --imgw-predpovedi 2021-2027
+```
+
+Hydrologické výstrahy posílá IMGW přes API a program je stahuje v každém kole. Do tabulky `warning_imgw` zapisuje jen výstrahy pro povodí Odry, tedy před prudkým vzestupem hladin, před překročením výstražného nebo poplachového stavu a před hydrologickým suchem. API vrací vždy jen výstrahy, které právě platí. Když výstraha z odpovědi zmizí, web ji přestane ukazovat, i kdyby měla platit déle.
 
 ### Výběr stanic a dílčí povodí
 
@@ -247,8 +275,8 @@ Polské stanice se zobrazují spolu s českými ve všech třech záložkách. K
 
 - **Stavy polských stanic.** Výstražný stav (stan ostrzegawczy) a poplachový stav (stan alarmowy) se určují z vodního stavu a limitů, které posílá API IMGW. Sucho znamená průtok pod SNQ, tedy pod průměrem ročních minim průtoku za hydrologické roky 1991–2020 z půlročních charakteristik IMGW. SNQ se počítá jen z aspoň 20 úplných let, podle zkoušky z 21. 12. 2026 ho má 187 stanic. IMGW vydává výstrahu před hydrologickým suchem až po nejméně 10 dnech pod SNQ, web ukazuje okamžitý stav. Stáří dat se hlídá zvlášť za ČHMÚ a za IMGW, výpadek jednoho poskytovatele tedy nezešedí stanice druhého.
 - **Mapa.** Filtr podle země a podle dílčích povodí PL-01 až PL-16 vedle českých povodí II. řádu, legenda po zemích a hledání v polských názvech i bez diakritiky („glogow“ najde Głogów). Detail polské stanice ukazuje grafy jako u české stanice, charakteristické stavy a průtoky IMGW, měsíční normály, kalendář ledových jevů jednotlivých zim a povinné uvedení zdroje. Několik stanic, většinou jezerních (21. 12. 2026 jich bylo deset), IMGW uvádí bez souřadnic. Jsou proto jen v seznamu a legenda mapy je počítá zvlášť.
-- **Přehled.** Souhrn stavů za obě země a druhý závěrový profil Gozdowice na dolní Odře pod Vartou, poslední stanice na Odře s měřeným průtokem. Předpovědi jsou jen české, IMGW je v otevřených datech nezveřejňuje.
-- **Analýza.** Průtok za posledních 30 dní proti normálu na mapě celého povodí s přepínačem Celé povodí, Česko a Polsko. Polské normály jsou průměry měsíčních průtoků IMGW za 1991–2020. U polské stanice navíc kulminace a minima z půlročních charakteristik, výskyt výstražného a poplachového stavu nebo sucha po letech a ledové jevy po zimách a desetiletích.
+- **Přehled.** Přepínač Celé povodí, Česko a Polsko vybere, čí stanice, předpovědi a výstrahy karty ukazují (třeba adresa `#/prehled?uzemi=imgw` otevře rovnou Polsko). Předpovědi IMGW jsou v tabulce po dnech i se změnou proti poslednímu měření a první jsou stanice, kde má hladina dosáhnout výstražného nebo poplachového stavu. Předpovědi ČHMÚ jsou po hodinách, tabulka vedle proto ukazuje nejvyšší očekávanou hodnotu a kdy nastane. Karta s přesností ukazuje průměrnou chybu předpovědí ČHMÚ a IMGW za poslední rok vedle chyby setrvalosti. Druhý závěrový profil jsou Gozdowice na dolní Odře pod Vartou, poslední stanice na Odře s měřeným průtokem.
+- **Analýza.** Průtok za poslední den, týden nebo měsíc proti normálu na mapě celého povodí se stejným přepínačem území. Polské normály jsou průměry měsíčních průtoků IMGW za 1991–2020. Ve srovnání stanic se hraniční řeky hledají pod českým i polským názvem (Olše a Olza). U polské stanice navíc kulminace a minima z půlročních charakteristik, výskyt výstražného a poplachového stavu nebo sucha po letech a ledové jevy po zimách a desetiletích.
 
 Obrysy polských dílčích povodí pro mapu se kvůli licenci HydroSHEDS nešíří a vytvoříte si je jednou sami. Mapa funguje i bez nich, jen bez hranic polských povodí.
 
@@ -258,6 +286,13 @@ python vymez_povodi_imgw.py --jen-obrysy
 
 Skript k tomu potřebuje vrstvu HydroBASINS z předchozího oddílu a seznam stanic nemění. Zjednodušené obrysy (asi 130 kB) zapíše do `frontend/data/povodi_imgw.geojson` a českou část povodí z nich odečte podle `frontend/data/povodi.geojson`, aby se česká a polská povodí nepřekrývala. Ústí Odry (PL-16) v HydroBASINS vlastní jednotky nemá, obrys proto nemá. Obrysy se obnoví i při každém běhu `python vymez_povodi_imgw.py` bez `--nanecisto`.
 
+## Ovládání webu
+
+- **Rozdělení stránek.** Přehled a Analýza mají oddíly s nadpisem a tlačítka v hlavičce stránky na ně skočí. Co platí pro celé povodí nebo jeho část, je v modrých kartách spojených do jednoho celku. Co platí pro jednu stanici, je v zeleném rámečku s jejím názvem. V Přehledu jsou to Bohumín a Gozdowice, v Analýze vybraná stanice i se srovnáním. Hlavička rámečku v Analýze zůstává nahoře i při posouvání a veličina přepnutá v ní platí pro všechny karty rámečku. Oddíly a rámečky vytváří soubor `frontend/js/oddily.js`.
+- **Vysvětlivky.** Pojmy s tečkovaným podtržením (třeba vodní stav, SNQ nebo percentil) mají krátkou vysvětlivku. Ukáže se po najetí myší, po ťuknutí na telefonu nebo klávesou Enter. Texty jsou česky a anglicky v souboru `frontend/js/pojmy.js` a další pojem stačí přidat tam.
+- **Čtení z grafu.** Místo, pro které platí hodnoty v bublině, označuje v grafu svislá přerušovaná čára, která se pohybuje s kurzorem. Na telefonu ji ukáže ťuknutí nebo přidržení prstu.
+- **Srovnání stanic.** V Analýze jde do jednoho grafu přidat kolik stanic je potřeba, hledáním, nebo tlačítkem najednou celou řeku či nejbližší stanici. Tabulka pod grafem je zároveň legenda. Řadu v ní jde skrýt, odebrat nebo najetím zvýraznit a hodnoty v tabulce odpovídají místu, na které v grafu ukazuje kurzor. Období je posledních 30 nebo 90 dní, 12 měsíců, 10 let, celá řada nebo kterýkoli rok. Osa může být v m³/s, v procentech průměru stanice nebo v l/s na km² povodí (jen u stanic, u kterých je plocha povodí známá), u vodního stavu v centimetrech nebo jako odchylka od průměru, a u průtoku i logaritmická. Stanice a nastavení jsou v adrese stránky, srovnání jde tedy uložit do záložek nebo poslat.
+
 ## Odra, přítoky a viditelnost vrstev
 
 Na mapě je silnou čarou zvýrazněný celý tok Odry od pramene v Oderských vrších po vstup do Štětínského zálivu (853 km) a u Štětína i východní rameno Odra Wschodnia s Regalicí, na kterém leží stanice Gryfino a Regalica Szczecin. Tenčí a světlejší čarou jsou zakreslené řeky a potoky, na kterých leží ostatní stanice. Je vidět, proč stanice zabírají velkou část Polska a proč jsou i u Liberce, odkud voda teče Lužickou Nisou do Odry. Dohromady je to 192 toků v délce skoro 10 000 km od pramene po ústí, 119 jezer a nádrží, kterými řeky protékají nebo na kterých leží stanice, a Štětínský záliv. Toky dlouhé aspoň 100 km (Varta, Noteć, Bobr, Lužická Nisa a dalších 16) mají čáru o něco silnější.
@@ -266,18 +301,49 @@ Tok pod myší se zvýrazní a popisek ukáže jeho jméno a cestu vody až do O
 
 Panel **Viditelnost vrstev** vpravo nahoře má posuvník pro stanice, pro Odru a pro přítoky s jezery od 0 do 100 % po pěti procentech, takže jde zobrazit jen řeky, jen stanice nebo cokoli mezi tím. Na 0 % se vrstva skryje úplně a její čáry nebo značky pak nejdou najet myší, značky stanic ani vybrat klávesnicí. Stanice otevřená v detailu zůstává vidět vždy. Nastavení si pamatuje prohlížeč (klíč `viditelnost-vrstev` v `localStorage`). Na počítači je panel otevřený jako legenda, na telefonu se otevírá tlačítkem s ikonou vrstev.
 
+Stejné řeky, přítoky, jezera a stanice má i mapa v Analýze, jen značky stanic jsou na ní obarvené podle průtoku proti normálu. Obě mapy sdílejí kód v souboru `frontend/js/zaklad-mapy.js`. Panel na mapě v Analýze má navíc posuvník pro interpolaci mezi stanicemi (viz [další oddíl](#interpolace-mezi-stanicemi)) a jeho nastavení se ukládá zvlášť (klíč `viditelnost-vrstev-analyza`).
+
 Odra je v souboru `frontend/data/odra.geojson` (130 kB), přítoky a jezera v `frontend/data/pritoky.geojson` (1,9 MB, server ho posílá zkomprimovaný na 0,6 MB). Oba soubory vznikly jednorázově 22. a 23. 12. 2026 z OpenStreetMap přes otevřená data Overture Maps (vydání 2026-12-16.0, téma base, typ water). Tok se poskládal z úseků se jménem řeky, mezery bez jména a cesty přes jezera se doplnily podle vodní sítě. Odra je zjednodušená s tolerancí 2 m, přítoky 10 m. U každého přítoku soubor uvádí, kam se vlévá (vlastnost `do`) a jak je dlouhý (`km`).
 
 Linie jsou zkontrolované proti stanicím. Ze 400 stanic se souřadnicemi jich 390 leží do 100 m od svého toku nebo jezera. Zbylých deset stojí u široké Odry a Regalice, u soutoků (Santok, Kostrzyn, Rybnik Stodoły) a v ústích do Baltu, nejdál Bielinek (632 m). U 282 polských stanic se porovnala i vzdálenost od ústí změřená po linii s kilometráží, kterou uvádí IMGW. Medián rozdílu je 0,14 km a největší rozdíl 3,5 km (horní Bobr). Když ČHMÚ nebo IMGW přidá stanici na řece, která v souboru ještě není, stačí do něj připsat další prvek se stejnými vlastnostmi. Testy hlídají, že cesty po proudu navazují a že na mapě nechybí toky ze seznamů stanic.
 
 Oba soubory jsou odvozené databáze z OpenStreetMap, a proto pro ně platí licence ODbL 1.0, ne MIT. Uvedení zdroje je přímo v souborech, v dialogu O platformě a v atribuci mapy (odkaz na OpenStreetMap). Když některý soubor chybí, mapa funguje dál, jen bez dané vrstvy a jejího posuvníku.
 
+## Interpolace mezi stanicemi
+
+Mapa v Analýze umí vybarvit i místa mezi stanicemi. Je to pokus a výsledek je odhad, ne měření. Vrstvu jde posuvníkem zeslabit nebo úplně skrýt.
+
+- **Co se interpoluje.** Průtok v procentech dlouhodobého průměru, tedy stejné číslo, podle kterého jsou obarvené značky stanic. Průtok v m³/s se mezi stanicemi interpolovat nedá, protože závisí hlavně na velikosti řeky. O kilometr vedle Odry se stovkami m³/s může téct potok, který má desetinu m³/s.
+- **Jak se počítá.** Metodou inverzních vzdáleností (IDW). Odhad je vážený průměr logaritmů poměrů všech stanic a váha stanice ve vzdálenosti d kilometrů je 1 / (d² + 5²). Díky logaritmům je polovina normálu od normálu stejně daleko jako jeho dvojnásobek. Poměry mimo 10 až 1 000 % se na tyto meze zkrátí, aby jedna nádrž nepřebila celé okolí.
+- **Kam barva sahá.** Jen dovnitř povodí a jen tam, kde je dost blízko stanice. Od 35 km k nejbližší stanici barva slábne a v 60 km končí. Bez polských obrysů, které si každý vytváří sám, se drží do 25 km od stanic.
+- **Přesnost.** Vyzkoušená na měsíčních průtocích 187 stanic IMGW z let 1991–2025 (418 měsíců, 76 516 hodnot) tak, že se každá stanice vynechala a odhadla z ostatních. Chyby jsou v procentních bodech. Pod mapou je stejná zkouška spočítaná z dat, která mapa zrovna ukazuje.
+
+| Odhad | Medián chyby | Průměrná absolutní chyba |
+|---|---|---|
+| průměr všech stanic | 19,5 | 30,4 |
+| hodnota nejbližší stanice | 17,4 | 27,8 |
+| IDW použitá na webu | 14,4 | 22,6 |
+| IDW s větší váhou stanic na stejné řece (jen zkouška, na webu není) | 11,3 | 19,3 |
+
+Interpolace podle vzdálenosti se nejvíc plete na velkých řekách, které určuje voda z celého povodí nad stanicí, ne počasí v okolí. U 19 stanic s průměrným průtokem aspoň 50 m³/s by větší váha stanic na stejné řece snížila medián chyby z 12,0 na 4,4 bodu.
+
+## Souřadnice a mapové zobrazení
+
+Všechny podklady jsou v zeměpisných souřadnicích WGS 84 (EPSG:4326), tedy stanice ČHMÚ i IMGW, rozvodnice, obrysy povodí, řeky i jezera. Do roviny mapy je převádí až knihovna Leaflet při kreslení, a to do projekce Web Mercator (EPSG:3857), ve které jsou i dlaždice OpenStreetMap. Všechny vrstvy projdou stejným převodem, a proto na sebe sedí.
+
+- **Mercator a Web Mercator nejsou totéž.** Web Mercator počítá s koulí, i když do něj vstupují šířky měřené na elipsoidu WGS 84, kdežto Mercatorovo zobrazení (EPSG:3395) počítá s elipsoidem. Kdyby se obě projekce spletly, posunuly by se body v povodí Odry na mapě o 33 až 35 km severojižně, ve skutečnosti asi o 21 km.
+- **V rovině mapy se neměří.** Web Mercator natahuje délky, na 49,5° severní šířky 1,54krát a na 54° 1,70krát. Vzdálenosti mezi stanicemi se proto počítají po povrchu Země, skript pro polská povodí měří v projekci EPSG:3035 a měřítko na mapě platí pro její střed.
+- **Obrázek přes mapu.** Interpolace je obrázek, který mapa natáhne mezi severní a jižní okraj povodí. Jeho řádky jsou pravidelné v rovině Web Mercatoru. Kdyby byly pravidelné ve stupních, posunul by se střed povodí asi o 6 km.
+- **S-JTSK.** Česká data bývají i v Křovákově zobrazení (EPSG:5514), data ČHMÚ použitá tady ale ne. Kdyby taková vrstva přibyla, je potřeba ji nejdřív převést do WGS 84.
+
+Že nikde posun nevzniká, je vidět na řekách. Pocházejí z jiného zdroje než stanice, a přesto 390 ze 400 stanic leží do 100 m od svého toku. Převod do Web Mercatoru hlídají testy v `testy.html` proti hodnotám knihovny PROJ.
+
 ## Přehled příkazů
 
 | Příkaz | Popis |
 |---|---|
 | `python -m backend.api` | Spuštění webového serveru a REST API (`--host`, `--port`, `--databaze`) |
-| `python -m backend.pipeline.run` | Jedno kolo stahování z ČHMÚ a IMGW (`--od`, `--historie`, `--hodinova`, `--zkouska`, `--podrobne`, `--bez-imgw`, `--jen-imgw`, `--imgw-denni`, `--imgw-telemetrie`) |
+| `python -m backend.pipeline.run` | Jedno kolo stahování z ČHMÚ a IMGW (`--od`, `--historie`, `--hodinova`, `--zkouska`, `--podrobne`, `--bez-imgw`, `--jen-imgw`, `--imgw-denni`, `--imgw-telemetrie`, `--imgw-predpovedi`) |
 | `python -m backend.pipeline.load <cesta>` | Ruční import JSON/CSV souborů ČHMÚ a souborů IMGW včetně archivu do databáze |
 | `python -m backend.db` | Výpis přehledu tabulek a obsahu SQLite databáze |
 | `python -m backend.pipeline.povodi` | Kontrola polohy stanic vůči vrstvě rozvodnic povodí Odry |
@@ -304,6 +370,8 @@ hydraview/
 │       ├── run.py                 orchestrace jednoho kola stahování
 │       ├── imgw.py                stahování polských stanic IMGW (soubory k zápisu, zápis, archiv)
 │       ├── imgw_archiv.py         starší data IMGW z archivu po hydrologických letech (denní data, telemetrie)
+│       ├── imgw_komunikat.py      předpovědi vodních stavů z denního komunikátu IMGW (PDF) a jejich archiv
+│       ├── imgw_vystrahy.py       hydrologické výstrahy IMGW pro povodí Odry
 │       └── povodi.py              prostorové určení příslušnosti stanic k povodí Odry
 ├── frontend/
 │   ├── index.html                 hlavní stránka aplikace (HTML/CSS/ES moduly bez build kroku)
@@ -337,7 +405,7 @@ hydraview/
 
 ## Knihovny, licence a podklady
 
-- **Python:** FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (prostorové vymezení a kontrola nových stanic), httpx2 (testy API).
+- **Python:** FastAPI, uvicorn, openpyxl, tzdata, pypdf (denní komunikát IMGW v PDF), geopandas a pyogrio (prostorové vymezení a kontrola nových stanic), httpx2 (testy API).
 - **Frontend:** Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), tokeny a komponenty Material 3 z `@material/web` 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo Roboto Flex (SIL OFL 1.1). Texty licencí jsou uloženy u příslušných knihoven ve složce `frontend/vendor/`.
 - **Data a mapové podklady:** hydrologická data a vrstva rozvodnic ČHMÚ (CC BY 4.0); hydrologická data polských stanic IMGW-PIB (podle podmínek IMGW s uvedením zdroje, viz začátek README); dílčí povodí polských stanic podle HydroBASINS (licence HydroSHEDS, viz níže); mapový podklad, linie Odry a přítoků a obrysy jezer © OpenStreetMap contributors (ODbL), linie a obrysy získané přes Overture Maps Foundation.
 
