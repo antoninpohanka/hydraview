@@ -879,6 +879,10 @@ html[lang="en"] [data-jazyk="cs"] {
 }
 
 .leaflet-tooltip {
+  /* dlouhý popisek se na telefonu zalomí, jinak zůstává na jednom řádku */
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  white-space: normal;
   padding: 8px 12px;
   border: none;
   border-radius: var(--md-sys-shape-corner-sm);
@@ -983,9 +987,61 @@ html[lang="en"] [data-jazyk="cs"] {
   visibility: hidden;
 }
 
-/* řeka má jen popisek, kliknutím nic nedělá, proto bez ukazatele odkazu */
-.mapa-reka.leaflet-interactive {
-  cursor: inherit;
+/* Řeky a jezera na mapě i jejich vzorky v panelu vrstev. Šířku podle přiblížení (--sirka) nastavuje mapa,
+   velké přítoky a řeka pod myší mají přídavek. Neviditelná čára navrchu jen zachytává myš. */
+.leaflet-reka-pane,
+.vzor-reka {
+  --barva: var(--reka);
+  --lem: 3px;
+}
+
+.leaflet-pritoky-pane,
+.vzor-pritoky {
+  --barva: var(--pritoky);
+  --lem: 2px;
+}
+
+.voda-lem,
+.voda-jadro {
+  fill: none;
+  stroke: var(--barva);
+  stroke-width: calc(var(--sirka) + var(--pridavek, 0px));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.voda-lem {
+  stroke: var(--reka-lem);
+  stroke-width: calc(var(--sirka) + var(--pridavek, 0px) + var(--lem));
+  stroke-opacity: 0.9;
+}
+
+.voda-jezero {
+  fill: var(--barva);
+  fill-opacity: 0.35;
+  stroke: var(--barva);
+  stroke-width: 1.25px;
+}
+
+.voda-jezero.zvyraznena {
+  fill-opacity: 0.55;
+}
+
+.voda-dotyk {
+  stroke-opacity: 0;
+  stroke-width: calc(var(--sirka) + 8px);
+}
+
+.leaflet-pritoky-pane .velka {
+  --pridavek: 0.75px;
+}
+
+.zvyraznena {
+  --pridavek: 1.5px;
+}
+
+.leaflet-pritoky-pane .velka.zvyraznena {
+  --pridavek: 2.25px;
 }
 
 .legenda {
@@ -1067,7 +1123,8 @@ html[lang="en"] [data-jazyk="cs"] {
 }
 
 /* Panel viditelnosti vrstev: posuvník Material 3 Expressive ve velikosti XS (stopa 16 px, úchop 4 × 44 px,
-   mezera 6 px kolem úchopu a tečka na konci stopy). Nativní input range zůstává kvůli klávesnici a čtečkám. */
+   mezera 6 px kolem úchopu a tečka na konci stopy). Pro myš je úchop nižší, aby se pod panel vešla celá legenda.
+   Nativní input range zůstává kvůli klávesnici a čtečkám. */
 .vrstvy {
   width: 240px;
   gap: 2px;
@@ -1104,27 +1161,19 @@ html[lang="en"] [data-jazyk="cs"] {
   overflow: visible;
 }
 
-.vzor-reky path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.vzor-reka {
+  --sirka: 4px;
 }
 
-.vzor-reky .lem {
-  stroke: var(--reka-lem);
-  stroke-width: 6.5;
-  stroke-opacity: 0.9;
-}
-
-.vzor-reky .jadro {
-  stroke: var(--reka);
-  stroke-width: 3.5;
+.vzor-pritoky {
+  --sirka: 2px;
 }
 
 .posuvnik {
   --podil: 1;
   --uchop: 4px;
   --stopa: 16px;
+  --vyska: 44px;
   --aktivni: var(--md-sys-color-primary);
   --neaktivni: var(--md-sys-color-secondary-container);
   /* mezeru kolem úchopu kreslí stíny v barvě karty legendy */
@@ -1133,13 +1182,19 @@ html[lang="en"] [data-jazyk="cs"] {
   --tecka: radial-gradient(circle at calc(100% - var(--stopa) / 2) 50%, var(--aktivni) 2px, transparent 2.5px);
   display: block;
   width: 100%;
-  height: 44px;
+  height: var(--vyska);
   margin: 0;
   background: transparent;
   border-radius: var(--md-sys-shape-corner-sm);
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
+}
+
+@media (pointer: fine) {
+  .posuvnik {
+    --vyska: 28px;
+  }
 }
 
 .posuvnik::-webkit-slider-runnable-track {
@@ -1152,8 +1207,8 @@ html[lang="en"] [data-jazyk="cs"] {
 
 .posuvnik::-webkit-slider-thumb {
   width: var(--uchop);
-  height: 44px;
-  margin-top: calc((var(--stopa) - 44px) / 2);
+  height: var(--vyska);
+  margin-top: calc((var(--stopa) - var(--vyska)) / 2);
   border: none;
   border-radius: 2px;
   background: var(--aktivni);
@@ -1176,7 +1231,7 @@ html[lang="en"] [data-jazyk="cs"] {
 
 .posuvnik::-moz-range-thumb {
   width: var(--uchop);
-  height: 44px;
+  height: var(--vyska);
   border: none;
   border-radius: 2px;
   background: var(--aktivni);

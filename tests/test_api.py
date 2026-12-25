@@ -1362,3 +1362,47 @@ class TestFrontendu(unittest.TestCase):
             h = math.sin((f2 - f1) / 2) ** 2 + math.cos(f1) * math.cos(f2) * math.sin(math.radians(b[0] - a[0]) / 2) ** 2
             return 2 * 6371.0 * math.asin(math.sqrt(h))
         self.assertAlmostEqual(sum(km(a, b) for a, b in zip(body, body[1:])), 853, delta=5)
+
+    def test_pritoky(self):
+        # přítoky a jezera na mapě: každý prvek má jednoznačný kód a po proudu z něj vede cesta do Odry nebo do moře
+        with open(os.path.join(FRONTEND, "data", "pritoky.geojson"), encoding="utf-8") as soubor:
+            vrstva = json.load(soubor)
+        self.assertIn("OpenStreetMap", vrstva["zdroj"])
+        self.assertIn("ODbL", vrstva["zdroj"])
+        toky = {p["properties"]["kod"]: p["properties"] for p in vrstva["features"]}
+        self.assertEqual(len(toky), len(vrstva["features"]))
+        self.assertFalse({"odra", "more"} & set(toky))
+        for kod in toky:
+            cesta = [kod]
+            while cesta[-1] in toky:
+                cesta.append(toky[cesta[-1]]["do"])
+                self.assertLessEqual(len(cesta), 12, cesta)
+            self.assertIn(cesta[-1], ("odra", "more"), cesta)
+        self.assertEqual((toky["prosna"]["do"], toky["varta"]["do"], toky["luzicka-nisa"]["do"]), ("varta", "odra", "odra"))
+
+        typy = {"reka": {"LineString", "MultiLineString"}, "jezero": {"Polygon", "MultiPolygon"}, "zaliv": {"Polygon"}}
+
+        def body(souradnice):
+            return [souradnice] if isinstance(souradnice[0], (int, float)) else [b for cast in souradnice for b in body(cast)]
+        for prvek in vrstva["features"]:
+            with self.subTest(prvek=prvek["properties"]["kod"]):
+                self.assertIn(prvek["geometry"]["type"], typy[prvek["properties"]["druh"]])
+                self.assertEqual("km" in prvek["properties"], prvek["properties"]["druh"] == "reka")
+                for lon, lat in body(prvek["geometry"]["coordinates"]):
+                    self.assertTrue(13.8 < lon < 20.0 and 49.3 < lat < 54.1, (lon, lat))
+
+    def test_pritoky_maji_vsechny_toky_se_stanicemi(self):
+        # každý tok a jezero ze seznamů stanic je na mapě pod jménem, které mu dává seznam. Seznam ČHMÚ se při
+        # aktualizaci katalogu doplňuje sám, stanice na novém toku proto test neshodí, dokud jich není víc.
+        with open(os.path.join(FRONTEND, "data", "pritoky.geojson"), encoding="utf-8") as soubor:
+            vlastnosti = [p["properties"] for p in json.load(soubor)["features"]]
+        nakreslene = {v[klic].casefold() for v in vlastnosti for klic in ("nazev", "druhy_nazev") if klic in v}
+        # Odra s Regalicí mají vlastní vrstvu a stanice Świnoujście leží v ústí Świny
+        jinde = {"odra": None, "regalica": None, "zatoka pomorska (ujście świny)": "świna"}
+        for seznam, sloupec, novych in (("stanice_povodi_odry.csv", "STREAM_NAME", 2), ("stanice_imgw.csv", "tok", 0)):
+            with self.subTest(seznam=seznam):
+                with open(os.path.join("data", seznam), encoding="utf-8-sig", newline="") as soubor:
+                    toky = {radek[sloupec].casefold() for radek in csv.DictReader(soubor)}
+                self.assertGreater(len(toky), 40)
+                hledane = {re.sub(r"^jez\.\s*", "jezioro ", jinde.get(tok, tok) or "odra") for tok in toky} - {"odra"}
+                self.assertLessEqual(len(hledane - nakreslene), novych, sorted(hledane - nakreslene))

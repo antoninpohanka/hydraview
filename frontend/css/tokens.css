@@ -85,11 +85,12 @@
   --stav-bez-limitu: light-dark(#8f97a0, #99a1ab);
   --stav-bez-dat: light-dark(#b0b0b0, #6d6d6d);
 
-  /* zvýrazněná Odra na mapě: azurové jádro odlišné od modré primární barvy obrysů povodí a od značek
-     v normálním stavu, lem v barvě povrchu ji oddělí od podkladu (kontrast jádra proti lemu je 4,5 : 1
-     ve světlém a 10,5 : 1 v tmavém režimu) */
-  --reka: light-dark(#00838f, #4dd0e1);
+  /* řeky na mapě: Odra má tmavou petrolejovou, přítoky s jezery světlejší modrou, lem v barvě povrchu je oddělí
+     od podkladu. Obrysy povodí jsou šedé, aby se s řekami nepletly. */
+  --reka: light-dark(#006d77, #5fe0ee);
+  --pritoky: light-dark(#1e88e5, #3b8ee6);
   --reka-lem: light-dark(#ffffff, #070e1b);
+  --obrys-povodi: light-dark(#6b6f76, #8b8f98);
 
   /* ledové jevy IMGW: jednobarevná pořadová škála od plovoucího ledu po ledovou zácpu
      (ověřeno validátorem palet proti povrchu karet, v tmavém režimu od tmavší k světlejší) */

@@ -23,7 +23,7 @@ Zdroj polských dat: Instytut Meteorologii i Gospodarki Wodnej – Państwowy In
 
 Dílčí povodí polských stanic vycházejí z databáze HydroBASINS (HydroSHEDS v1, © World Wildlife Fund, Inc.), povinné uvedení zdroje je v oddílu [Knihovny, licence a podklady](#knihovny-licence-a-podklady).
 
-Zvýrazněná linie Odry na mapě pochází z OpenStreetMap (© přispěvatelé OpenStreetMap, licence [ODbL](https://opendatacommons.org/licenses/odbl/1-0/)), podrobnosti jsou v oddílu [Zvýrazněná Odra a viditelnost vrstev](#zvýrazněná-odra-a-viditelnost-vrstev).
+Linie Odry, jejích přítoků a jezer na mapě pocházejí z OpenStreetMap (© přispěvatelé OpenStreetMap, licence [ODbL](https://opendatacommons.org/licenses/odbl/1-0/)), podrobnosti jsou v oddílu [Odra, přítoky a viditelnost vrstev](#odra-přítoky-a-viditelnost-vrstev).
 
 Kód platformy je volně k použití pod [licencí MIT](#licence).
 
@@ -78,9 +78,9 @@ python -m pip install -r requirements.txt
 python -m unittest
 ```
 
-Testy (697 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
+Testy (699 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
 
-Testy klientského JavaScriptu (45 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
+Testy klientského JavaScriptu (48 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
 
 ### 4. Data
 
@@ -258,11 +258,19 @@ python vymez_povodi_imgw.py --jen-obrysy
 
 Skript k tomu potřebuje vrstvu HydroBASINS z předchozího oddílu a seznam stanic nemění. Zjednodušené obrysy (asi 130 kB) zapíše do `frontend/data/povodi_imgw.geojson` a českou část povodí z nich odečte podle `frontend/data/povodi.geojson`, aby se česká a polská povodí nepřekrývala. Ústí Odry (PL-16) v HydroBASINS vlastní jednotky nemá, obrys proto nemá. Obrysy se obnoví i při každém běhu `python vymez_povodi_imgw.py` bez `--nanecisto`.
 
-## Zvýrazněná Odra a viditelnost vrstev
+## Odra, přítoky a viditelnost vrstev
 
-Na mapě je zvýrazněný celý tok Odry od pramene v Oderských vrších po vstup do Štětínského zálivu (853 km) a u Štětína i východní rameno Odra Wschodnia s Regalicí, na kterém leží stanice Gryfino a Regalica Szczecin. Panel **Viditelnost vrstev** vpravo nahoře má posuvník pro stanice a pro řeku od 0 do 100 % po pěti procentech, takže jde zobrazit jen řeku, jen stanice nebo cokoli mezi tím. Na 0 % se vrstva skryje úplně a značky stanic pak nejdou najet myší ani vybrat klávesnicí. Stanice otevřená v detailu zůstává vidět vždy. Nastavení si pamatuje prohlížeč (klíč `viditelnost-vrstev` v `localStorage`). Na počítači je panel otevřený jako legenda, na telefonu se otevírá tlačítkem s ikonou vrstev.
+Na mapě je silnou čarou zvýrazněný celý tok Odry od pramene v Oderských vrších po vstup do Štětínského zálivu (853 km) a u Štětína i východní rameno Odra Wschodnia s Regalicí, na kterém leží stanice Gryfino a Regalica Szczecin. Tenčí a světlejší čarou jsou zakreslené řeky a potoky, na kterých leží ostatní stanice. Je vidět, proč stanice zabírají velkou část Polska a proč jsou i u Liberce, odkud voda teče Lužickou Nisou do Odry. Dohromady je to 192 toků v délce skoro 10 000 km od pramene po ústí, 119 jezer a nádrží, kterými řeky protékají nebo na kterých leží stanice, a Štětínský záliv. Toky dlouhé aspoň 100 km (Varta, Noteć, Bobr, Lužická Nisa a dalších 16) mají čáru o něco silnější.
 
-Linie je v souboru `frontend/data/odra.geojson` (130 kB). Vznikla jednorázově 22. 12. 2026 z OpenStreetMap přes otevřená data Overture Maps (vydání 2026-12-16.0, téma base, typ water). Z úseků pojmenovaných Odra se poskládal souvislý tok od pramene k ústí a zjednodušil s tolerancí 2 m. Všech 32 stanic na Odře a Regalici, které mají souřadnice, leží do 632 m od linie, 28 z nich do 150 m. Dál jsou jen polské stanice Gryfino, Cigacice, Nowa Sól a Bielinek. Soubor je odvozená databáze z OpenStreetMap, a proto pro něj platí licence ODbL 1.0, ne MIT. Uvedení zdroje je přímo v souboru, v dialogu O platformě a v atribuci mapy (odkaz na OpenStreetMap). Když soubor chybí, mapa funguje dál, jen bez řeky a bez jejího posuvníku.
+Tok pod myší se zvýrazní a popisek ukáže jeho jméno a cestu vody až do Odry nebo do moře, třeba Smědá (Witka) → Lužická Nisa → Odra. Kliknutí na řeku nebo jezero vybere povodí, které leží pod nimi. Obrysy povodí jsou šedé, aby se s řekami nepletly.
+
+Panel **Viditelnost vrstev** vpravo nahoře má posuvník pro stanice, pro Odru a pro přítoky s jezery od 0 do 100 % po pěti procentech, takže jde zobrazit jen řeky, jen stanice nebo cokoli mezi tím. Na 0 % se vrstva skryje úplně a její čáry nebo značky pak nejdou najet myší, značky stanic ani vybrat klávesnicí. Stanice otevřená v detailu zůstává vidět vždy. Nastavení si pamatuje prohlížeč (klíč `viditelnost-vrstev` v `localStorage`). Na počítači je panel otevřený jako legenda, na telefonu se otevírá tlačítkem s ikonou vrstev.
+
+Odra je v souboru `frontend/data/odra.geojson` (130 kB), přítoky a jezera v `frontend/data/pritoky.geojson` (1,9 MB, server ho posílá zkomprimovaný na 0,6 MB). Oba soubory vznikly jednorázově 22. a 23. 12. 2026 z OpenStreetMap přes otevřená data Overture Maps (vydání 2026-12-16.0, téma base, typ water). Tok se poskládal z úseků se jménem řeky, mezery bez jména a cesty přes jezera se doplnily podle vodní sítě. Odra je zjednodušená s tolerancí 2 m, přítoky 10 m. U každého přítoku soubor uvádí, kam se vlévá (vlastnost `do`) a jak je dlouhý (`km`).
+
+Linie jsou zkontrolované proti stanicím. Ze 400 stanic se souřadnicemi jich 390 leží do 100 m od svého toku nebo jezera. Zbylých deset stojí u široké Odry a Regalice, u soutoků (Santok, Kostrzyn, Rybnik Stodoły) a v ústích do Baltu, nejdál Bielinek (632 m). U 282 polských stanic se porovnala i vzdálenost od ústí změřená po linii s kilometráží, kterou uvádí IMGW. Medián rozdílu je 0,14 km a největší rozdíl 3,5 km (horní Bobr). Když ČHMÚ nebo IMGW přidá stanici na řece, která v souboru ještě není, stačí do něj připsat další prvek se stejnými vlastnostmi. Testy hlídají, že cesty po proudu navazují a že na mapě nechybí toky ze seznamů stanic.
+
+Oba soubory jsou odvozené databáze z OpenStreetMap, a proto pro ně platí licence ODbL 1.0, ne MIT. Uvedení zdroje je přímo v souborech, v dialogu O platformě a v atribuci mapy (odkaz na OpenStreetMap). Když některý soubor chybí, mapa funguje dál, jen bez dané vrstvy a jejího posuvníku.
 
 ## Přehled příkazů
 
@@ -305,6 +313,7 @@ hydraview/
 │   ├── data/povodi.geojson        zjednodušené obrysy povodí II. řádu pro mapu
 │   ├── data/povodi_imgw.geojson   obrysy polských dílčích povodí, vytváří se lokálně (vymez_povodi_imgw.py --jen-obrysy, není v Gitu)
 │   ├── data/odra.geojson          linie Odry z OpenStreetMap pro zvýraznění na mapě (licence ODbL)
+│   ├── data/pritoky.geojson       přítoky Odry a jezera z OpenStreetMap (licence ODbL)
 │   └── vendor/                    lokálně přiložené knihovny třetích stran včetně licencí
 ├── tests/                         jednotkové a integrační testy backendu včetně lokálního mock serveru ČHMÚ a IMGW
 ├── data/
@@ -330,7 +339,7 @@ hydraview/
 
 - **Python:** FastAPI, uvicorn, openpyxl, tzdata, geopandas a pyogrio (prostorové vymezení a kontrola nových stanic), httpx2 (testy API).
 - **Frontend:** Leaflet 1.9.4 (BSD-2), Chart.js 4.5.1 (MIT), tokeny a komponenty Material 3 z `@material/web` 2.5.0 (Apache 2.0), ikony Material Symbols (Apache 2.0), písmo Roboto Flex (SIL OFL 1.1). Texty licencí jsou uloženy u příslušných knihoven ve složce `frontend/vendor/`.
-- **Data a mapové podklady:** hydrologická data a vrstva rozvodnic ČHMÚ (CC BY 4.0); hydrologická data polských stanic IMGW-PIB (podle podmínek IMGW s uvedením zdroje, viz začátek README); dílčí povodí polských stanic podle HydroBASINS (licence HydroSHEDS, viz níže); mapový podklad a linie Odry © OpenStreetMap contributors (ODbL), linie získaná přes Overture Maps Foundation.
+- **Data a mapové podklady:** hydrologická data a vrstva rozvodnic ČHMÚ (CC BY 4.0); hydrologická data polských stanic IMGW-PIB (podle podmínek IMGW s uvedením zdroje, viz začátek README); dílčí povodí polských stanic podle HydroBASINS (licence HydroSHEDS, viz níže); mapový podklad, linie Odry a přítoků a obrysy jezer © OpenStreetMap contributors (ODbL), linie a obrysy získané přes Overture Maps Foundation.
 
 **HydroBASINS.** Dílčí povodí polských stanic jsou určená podle databáze HydroBASINS v1c (Lehner, B., Grill, G. (2013): Global river hydrography and network routing: baseline data and new approaches to study the world's large river systems. *Hydrological Processes* 27(15), 2171–2186, [doi:10.1002/hyp.9740](https://doi.org/10.1002/hyp.9740)), která je součástí HydroSHEDS v1 (Lehner, B., Verdin, K., Jarvis, A. (2008): New global hydrography derived from spaceborne elevation data. *Eos, Transactions* 89(10), 93–94). Licence HydroSHEDS vyžaduje toto uvedení zdroje:
 
@@ -351,6 +360,6 @@ python -m pip freeze | Set-Content -Encoding ascii requirements-lock.txt
 
 Zdrojový kód platformy je šířen pod licencí MIT, jejíž plné znění je v souboru [`LICENSE`](LICENSE). Program tedy může kdokoli zdarma stáhnout, provozovat, upravovat i šířit dál, pokud u kódu ponechá jméno autora a text licence. Program se poskytuje tak, jak je, bez jakékoli záruky.
 
-Licence MIT se vztahuje jen na vlastní kód tohoto repozitáře. Knihovny třetích stran ve složce `frontend/vendor/` mají vlastní licence uvedené v oddílu výše. Data ČHMÚ v repozitáři (vrstva rozvodnic, katalog stanic a z nich odvozené soubory vymezení a obrysu povodí) zůstávají pod licencí CC BY 4.0. Kódy dílčích povodí polských stanic jsou odvozené z HydroBASINS a platí pro ně podmínky HydroSHEDS uvedené výše. Totéž platí pro obrysy polských povodí, které si každý vytváří lokálně. Linie Odry `frontend/data/odra.geojson` je odvozená z OpenStreetMap a je k dispozici pod licencí [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), © přispěvatelé OpenStreetMap.
+Licence MIT se vztahuje jen na vlastní kód tohoto repozitáře. Knihovny třetích stran ve složce `frontend/vendor/` mají vlastní licence uvedené v oddílu výše. Data ČHMÚ v repozitáři (vrstva rozvodnic, katalog stanic a z nich odvozené soubory vymezení a obrysu povodí) zůstávají pod licencí CC BY 4.0. Kódy dílčích povodí polských stanic jsou odvozené z HydroBASINS a platí pro ně podmínky HydroSHEDS uvedené výše. Totéž platí pro obrysy polských povodí, které si každý vytváří lokálně. Linie řek a obrysy jezer (`frontend/data/odra.geojson` a `frontend/data/pritoky.geojson`) jsou odvozené z OpenStreetMap a jsou k dispozici pod licencí [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), © přispěvatelé OpenStreetMap.
 
 ---

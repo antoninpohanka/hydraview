@@ -11,7 +11,7 @@ import { MESICE, MESICE_EN, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, po
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
 import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } from "./led.js";
 import { Naseptavac } from "./naseptavac.js";
-import { sirkaReky, viditelnostZTextu } from "./mapa.js";
+import { dalPoProudu, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./mapa.js";
 import { proHledani, shodaStanice } from "./seznam.js";
 import { PORADI, POVODNOVE, STAVY, TENDENCE, znacka } from "./stavy.js";
 
@@ -509,19 +509,51 @@ anglicky("anglicky: polské stavy, povodí, zdroje a výskyt extrému", () => {
   rovno(radyDnu("imgw").map(([, popis]) => popis), ["drought", "warning level", "alarm level"]);
 });
 
-// Mapa: zvýrazněná Odra a viditelnost vrstev
+// Mapa: Odra, přítoky a viditelnost vrstev
 
 test("viditelnost vrstev: uložené hodnoty, výchozích 100 % a poškozený záznam", () => {
-  rovno(viditelnostZTextu(null), { stanice: 100, reka: 100 });
-  rovno(viditelnostZTextu('{"stanice":0,"reka":42}'), { stanice: 0, reka: 40 });
-  rovno(viditelnostZTextu('{"stanice":-20,"reka":250}'), { stanice: 0, reka: 100 });
-  rovno(viditelnostZTextu('{"stanice":"50","reka":null}'), { stanice: 100, reka: 100 });
-  rovno(viditelnostZTextu("nesmysl"), { stanice: 100, reka: 100 });
-  rovno(viditelnostZTextu("[30]"), { stanice: 100, reka: 100 });
+  const vse = { stanice: 100, reka: 100, pritoky: 100 };
+  rovno(viditelnostZTextu(null), vse);
+  rovno(viditelnostZTextu('{"stanice":0,"reka":42,"pritoky":63}'), { stanice: 0, reka: 40, pritoky: 65 });
+  // nastavení uložené dřív, než přibyly přítoky
+  rovno(viditelnostZTextu('{"stanice":55,"reka":0}'), { stanice: 55, reka: 0, pritoky: 100 });
+  rovno(viditelnostZTextu('{"stanice":-20,"reka":250}'), { stanice: 0, reka: 100, pritoky: 100 });
+  rovno(viditelnostZTextu('{"stanice":"50","reka":null}'), vse);
+  rovno(viditelnostZTextu("nesmysl"), vse);
+  rovno(viditelnostZTextu("[30]"), vse);
 });
 
-test("šířka řeky podle přiblížení mapy", () => {
-  rovno([6, 8, 9, 10, 11, 17].map(sirkaReky), [3, 3, 3.5, 4, 4.5, 4.5]);
+test("šířka řek podle přiblížení mapy, Odra je vždy výrazně silnější", () => {
+  rovno([6, 8, 9, 10, 12, 17].map(sirkaReky), [4, 4, 4.5, 5, 6, 6]);
+  rovno([6, 8, 9, 10, 11, 17].map(sirkaPritoku), [1.25, 1.25, 1.75, 2.25, 2.75, 2.75]);
+});
+
+const toky = new Map([
+  { kod: "varta", nazev: "Varta", druhy_nazev: "Warta", nazev_en: "Warta", do: "odra" },
+  { kod: "prosna", nazev: "Prosna", do: "varta" },
+  { kod: "luzicka-nisa", nazev: "Lužická Nisa", druhy_nazev: "Nysa Łużycka", nazev_en: "Lusatian Neisse", do: "odra" },
+  { kod: "zaliv", nazev: "Štětínský záliv", nazev_en: "Szczecin Lagoon", do: "more" },
+  { kod: "gowienica", nazev: "Gowienica", do: "zaliv" },
+].map((tok) => [tok.kod, tok]));
+
+test("cesta přítoku po proudu k Odře nebo k moři", () => {
+  rovno(dalPoProudu("prosna", toky), ["Varta", "Odra"]);
+  rovno(dalPoProudu("varta", toky), ["Odra"]);
+  rovno(dalPoProudu("gowienica", toky), ["Štětínský záliv", "Baltské moře"]);
+});
+
+test("popisek přítoku má druhé jméno a cestu po proudu", () => {
+  const popis = popisPritoku(toky.get("luzicka-nisa"), toky);
+  rovno([popis.includes("<strong>Lužická Nisa</strong> (Nysa Łużycka)"), popis.includes("→ Odra")], [true, true]);
+  rovno(popisPritoku(toky.get("prosna"), toky).includes("("), false);
+});
+
+anglicky("anglicky: jména přítoků a cesta po proudu", () => {
+  rovno(dalPoProudu("prosna", toky), ["Warta", "Odra"]);
+  rovno(dalPoProudu("gowienica", toky), ["Szczecin Lagoon", "Baltic Sea"]);
+  rovno(popisPritoku(toky.get("luzicka-nisa"), toky).includes("<strong>Lusatian Neisse</strong> (Nysa Łużycka)"), true);
+  // stejné jméno se neopakuje v závorce
+  rovno(popisPritoku(toky.get("varta"), toky).includes("("), false);
 });
 
 test("procenta česky s nezlomitelnou mezerou", () => {

@@ -222,7 +222,7 @@ const mapa = new Mapa(document.querySelector("#mapa"), {
   odsazeni,
 });
 mapa.nactiPovodi();
-mapa.nactiReku();
+mapa.nactiVodu();
 
 const seznam = new Seznam(prvky.seznam.querySelector(".pohled-obsah"), {
   priVyberu: (id) => otevriStanici(id),
