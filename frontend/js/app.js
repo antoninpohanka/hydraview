@@ -10,6 +10,7 @@ import { ikona } from "./ikony.js";
 import { jazyk, nastavJazyk, priZmeneJazyka, t, vychoziJazyk } from "./jazyk.js";
 import { Mapa } from "./mapa.js";
 import { Naseptavac } from "./naseptavac.js";
+import { pripojSirkuPanelu, pripojStazeniPanelu } from "./panel.js";
 import { zapniVysvetlivky } from "./pojmy.js";
 import { Prehled } from "./prehled.js";
 import { Seznam, proHledani } from "./seznam.js";
@@ -23,6 +24,10 @@ const UZKY = window.matchMedia("(max-width: 839px)");
 
 const prvky = {
   panel: document.querySelector(".panel"),
+  clona: document.querySelector("#panel-clona"),
+  listaMobil: document.querySelector("#panel-lista-mobil"),
+  zavritPanel: document.querySelector("#zavrit-panel"),
+  oddelovac: document.querySelector("#sirka-panelu"),
   seznam: document.querySelector("#pohled-seznam"),
   detail: document.querySelector("#pohled-detail"),
   hledani: document.querySelector("#hledani"),
@@ -135,20 +140,31 @@ function nactiPanel() {
   try { return localStorage.getItem("panel") !== "schovany"; } catch { return true; }
 }
 
+function popisPanelu() {
+  const zavrit = t("Skrýt panel se stanicemi", "Hide station panel");
+  prvky.zavritPanel.innerHTML = ikona("zavrit", zavrit);
+  prvky.zavritPanel.title = zavrit;
+  const sirka = t("Šířka bočního panelu", "Side panel width");
+  prvky.oddelovac.setAttribute("aria-label", sirka);
+  prvky.oddelovac.title = t("Tažením změňte šířku panelu (dvojklik vrátí výchozí)",
+    "Drag to resize the panel (double-click to reset)");
+}
+
 function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
   panelOtevreny = otevreny;
   const plocha = prvky.panel.parentElement;
   plocha.classList.toggle("bez-animace", !animovat);
   plocha.classList.toggle("panel-schovany", !otevreny);
   nastavOvladatelnost();
-  const popis = otevreny ? t("Skrýt panel se stanicemi", "Hide station panel")
-    : t("Zobrazit panel se stanicemi", "Show station panel");
+  const zavrit = t("Skrýt panel se stanicemi", "Hide station panel");
+  const zobrazit = t("Zobrazit panel se stanicemi", "Show station panel");
   if (UZKY.matches) {
-    prvky.prepinac.innerHTML = otevreny ? ikona("doleva", popis) : `${ikona("seznam")}<span>${t("Stanice", "Stations")}</span>`;
+    prvky.prepinac.innerHTML = `${ikona("seznam")}<span>${t("Stanice", "Stations")}</span>`;
+    prvky.prepinac.title = zobrazit;
   } else {
-    prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", popis);
+    prvky.prepinac.innerHTML = ikona(otevreny ? "doleva" : "dalsi", otevreny ? zavrit : zobrazit);
+    prvky.prepinac.title = otevreny ? zavrit : zobrazit;
   }
-  prvky.prepinac.title = popis;
   prvky.prepinac.setAttribute("aria-expanded", String(otevreny));
   if (!animovat) {
     void plocha.offsetWidth;   // vynutit reflow, ať se změna projeví bez animace
@@ -160,6 +176,16 @@ function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
 }
 
 prvky.prepinac.addEventListener("click", () => nastavPanel(!panelOtevreny));
+prvky.zavritPanel.addEventListener("click", () => nastavPanel(false));
+prvky.clona.addEventListener("click", () => { if (UZKY.matches && panelOtevreny) nastavPanel(false); });
+
+const sirkaPanelu = pripojSirkuPanelu(prvky.panel.parentElement, prvky.panel, prvky.oddelovac, {
+  jeUzky: () => UZKY.matches,
+});
+pripojStazeniPanelu(prvky.listaMobil, prvky.panel, prvky.clona, {
+  priZavreni: () => nastavPanel(false),
+  jeUzky: () => UZKY.matches,
+});
 
 function odsazeni() {
   if (UZKY.matches) return { x: 0, y: 0 };
@@ -211,8 +237,10 @@ function zobrazZalozku(zalozka) {
 // zakrytá mapa ani schovaný panel nesmí jít ovládat klávesnicí
 function nastavOvladatelnost() {
   const naMape = stav.zalozka === "mapa";
-  prvky.mapa.inert = !naMape;
-  prvky.prepinac.inert = !naMape;
+  const siroky = prvky.panel.classList.contains("siroky");
+  prvky.mapa.inert = !naMape || (UZKY.matches && panelOtevreny && !stav.hledaniOtevrene);
+  prvky.prepinac.inert = !naMape || (UZKY.matches ? panelOtevreny : siroky);
+  prvky.oddelovac.inert = !naMape || UZKY.matches || !panelOtevreny || siroky;
   prvky.panel.inert = !naMape || (!panelOtevreny && !stav.hledaniOtevrene);
 }
 
@@ -251,6 +279,7 @@ const detail = new Detail(prvky.detail.querySelector(".pohled-obsah"), {
   priChybe: zprava,
   priRozsireni: () => {
     const siroky = prvky.panel.classList.toggle("siroky");
+    nastavOvladatelnost();
     return siroky;
   },
   priAnalyze: otevriAnalyzu,
@@ -450,6 +479,7 @@ function zobrazSeznam() {
   stav.vybrana = null;
   detail.zavri();
   prvky.panel.classList.remove("siroky");
+  nastavOvladatelnost();
   prvky.detail.classList.add("skryte");
   prvky.seznam.classList.remove("skryte");
   seznam.vyber(null);
@@ -549,6 +579,9 @@ document.addEventListener("keydown", (u) => {
   if (u.key === "/" && document.activeElement?.tagName !== "INPUT") {
     u.preventDefault();
     prvky.hledani.focus();
+  } else if (u.key === "Escape" && UZKY.matches && panelOtevreny && !stav.hledaniOtevrene
+    && stav.zalozka === "mapa" && !dialog.open) {
+    nastavPanel(false);
   }
 });
 
@@ -632,6 +665,7 @@ document.querySelector(".znak").addEventListener("click", () => { if (!panelOtev
 priZmeneJazyka(() => {
   popisJazyka();
   popisMotivu();
+  popisPanelu();
   nastavPanel(panelOtevreny, { ulozit: false, animovat: false });
   seznam.preloz();
   mapa.preloz();
@@ -647,6 +681,7 @@ priZmeneJazyka(() => {
 
 popisJazyka();
 popisZalozek();
+popisPanelu();
 zapniVysvetlivky();
 prvky.hledatKruh.innerHTML = ikona("hledat");
 prvky.zavritHledani.innerHTML = ikona("zpet");
@@ -654,6 +689,7 @@ nastavMotiv(nactiMotiv(), false);
 nastavPanel(UZKY.matches ? false : nactiPanel(), { ulozit: false, animovat: false });
 UZKY.addEventListener("change", () => {
   mapa.prepocitejVelikost();
+  sirkaPanelu.pouzij();
   if (!UZKY.matches) zavriHledani();
   nastavPanel(UZKY.matches ? Boolean(stav.vybrana) : nactiPanel(), { ulozit: false, animovat: false });
 });

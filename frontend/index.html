@@ -75,10 +75,18 @@
 
     <main class="plocha">
       <div id="mapa" role="application" aria-label="Mapa stanic" data-en-aria-label="Station map"></div>
+      <div id="panel-clona" class="panel-clona" aria-hidden="true"></div>
       <aside id="panel" class="panel" aria-label="Stanice" data-en-aria-label="Stations">
+        <div id="panel-lista-mobil" class="panel-lista-mobil">
+          <span class="panel-uchop" aria-hidden="true"></span>
+          <button id="zavrit-panel" class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer panel-zavrit"
+                  type="button" aria-controls="panel"></button>
+        </div>
         <div id="pohled-seznam" class="pohled"><div class="pohled-obsah"></div></div>
         <div id="pohled-detail" class="pohled skryte"><div class="pohled-obsah"></div></div>
       </aside>
+      <div id="sirka-panelu" class="panel-oddelovac" role="separator" aria-orientation="vertical"
+           tabindex="0" aria-controls="panel"></div>
       <button id="prepni-panel" class="panel-prepinac ripple focus-ring-outer" type="button" aria-controls="panel"
               aria-expanded="true"></button>
       <section id="stranka-prehled" class="stranka" aria-label="Přehled" data-en-aria-label="Overview" hidden>

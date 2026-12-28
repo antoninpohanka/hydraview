@@ -47,6 +47,8 @@ function nactiGeojson(soubor) {
 }
 
 export class ZakladMapy {
+  #popisky = null;
+
   // viditelnost: vrstvy s posuvníkem v pořadí v panelu a jejich výchozí hodnota v procentech
   // klic: pod čím si prohlížeč nastavení posuvníků pamatuje, predpona: odlišuje id posuvníků, když jsou mapy dvě
   constructor(prvek, { viditelnost, klic, predpona = "" }) {
@@ -60,6 +62,7 @@ export class ZakladMapy {
     this.poskytovatele = new Set();   // čí stanice mapa ukazuje (kvůli uvedení zdroje)
 
     this.mapa = L.map(prvek, { zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17 });
+    this.#popisky = hlidejPopisky(this.mapa, prvek, L);
     // prázdná plocha SVG s řekami nesmí zakrýt povodí pod sebou, samotné čáry myš dál zachytí
     for (const [vrstva, { poradi }] of Object.entries(VODA)) this.pridejPodokno(vrstva, poradi);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -473,6 +476,7 @@ export class ZakladMapy {
       podokno.style.opacity = podil;
       podokno.style.visibility = hodnota === 0 ? "hidden" : "";
     }
+    if (hodnota === 0) this.#popisky?.zavri();
     this.#aktualizujVrstvy();
   }
 
@@ -546,4 +550,171 @@ export function popisPovodi(vlastnosti) {
   const kod = kodPovodi(vlastnosti);
   const polsky = vlastnosti.nazev_pl ? `<br><span style="opacity:.8">${f.bezpecne(vlastnosti.nazev_pl)}</span>` : "";
   return `<strong>${f.bezpecne(kod)}</strong> ${f.bezpecne(f.nazevPovodi(kod, vlastnosti.nazev))}${polsky}`;
+}
+
+// Oprava chyby Leafletu 1.9.4: při tažení mapy Leaflet odkládá mouseover na moveend a při mouseout ho nezruší,
+// takže po posunu vyskočí najednou popisky všech stanic podél dráhy kurzoru a zůstanou viset.
+export function opravPopiskyLeafletu(leaflet = window.L) {
+  const proto = leaflet?.Layer?.prototype;
+  if (!proto || proto._openTooltip?._opraveno) return;
+  function _openTooltip(u) {
+    if (!this._tooltip || !this._map) return;
+    if (!this._tooltip.options.permanent
+      && (this._map._potlacitPopisky?.(u) || this._map.dragging?.moving())) return;
+    this._tooltip._source = u?.layer || u?.target || this;
+    this.openTooltip(this._tooltip.options.sticky ? u?.latlng : undefined);
+  }
+  _openTooltip._opraveno = true;
+  proto._openTooltip = _openTooltip;
+}
+
+function vrstvaPopisku(prvek, mapa, cil) {
+  if (!cil || !prvek.contains(cil) || cil.closest?.(".leaflet-control")) return null;
+  const cile = mapa._targets;
+  if (!cile) return null;
+  for (let uzel = cil; uzel && uzel !== prvek; uzel = uzel.parentNode) {
+    const vrstva = uzel._leaflet_id !== undefined ? cile[uzel._leaflet_id] : null;
+    if (vrstva?._tooltip && !vrstva._tooltip.options.permanent) return vrstva;
+  }
+  return null;
+}
+
+// Na mapě smí být najednou vidět nejvýš jeden popisek a jen u vrstvy, nad kterou je zrovna kurzor (nebo fokus).
+export function hlidejPopisky(mapa, prvek, leaflet = window.L, volby = {}) {
+  opravPopiskyLeafletu(leaflet);
+  const prvekPodBodem = volby.prvekPodBodem ?? ((x, y) => document.elementFromPoint(x, y));
+  let otevreny = null;
+  let tazeni = false;
+  let kurzor = null;
+  let tlacitkoDole = false;
+
+  const zavri = () => {
+    if (!otevreny) return;
+    const popisek = otevreny;
+    otevreny = null;
+    popisek.close();
+  };
+
+  const stisknuteTlacitko = (u) => (u?.originalEvent && "buttons" in u.originalEvent
+    ? u.originalEvent.buttons !== 0
+    : tlacitkoDole);
+
+  const blokovano = (u) => Boolean(
+    tazeni
+    || mapa.dragging?.moving()
+    || mapa._panAnim?._inProgress
+    || mapa._animatingZoom
+    || (u?.type === "mouseover" && stisknuteTlacitko(u)),
+  );
+  mapa._potlacitPopisky = blokovano;
+
+  const ukazPodKurzorem = (cil, bod) => {
+    const vrstva = vrstvaPopisku(prvek, mapa, cil);
+    if (!vrstva) {
+      zavri();
+      return;
+    }
+    if (otevreny?._source === vrstva) return;
+    vrstva._tooltip._source = vrstva;
+    vrstva.openTooltip(vrstva._tooltip.options.sticky ? mapa.mouseEventToLatLng(bod) : undefined);
+  };
+
+  const priOtevreni = ({ tooltip }) => {
+    if (tooltip.options.permanent) return;
+    const predchozi = otevreny;
+    otevreny = tooltip;
+    if (predchozi && predchozi !== tooltip) predchozi.close();
+  };
+  const priZavreni = ({ tooltip }) => {
+    if (otevreny === tooltip) otevreny = null;
+  };
+  const priZacatkuTazeni = () => {
+    tazeni = true;
+    zavri();
+    // tažení zahájené nad značkou jí dá fokus, po puštění by zůstal viset
+    if (document.activeElement?.classList?.contains("mapa-znacka") && prvek.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  };
+  const priPohybu = (u) => {
+    if (u.flyTo) zavri();
+  };
+  const priKonciPohybu = () => {
+    const byloTazeni = tazeni;
+    tazeni = false;
+    if (byloTazeni && kurzor && !tlacitkoDole && !blokovano()) {
+      ukazPodKurzorem(prvekPodBodem(kurzor.clientX, kurzor.clientY), kurzor);
+    }
+  };
+
+  mapa.on("tooltipopen", priOtevreni);
+  mapa.on("tooltipclose", priZavreni);
+  mapa.on("dragstart", priZacatkuTazeni);
+  mapa.on("movestart zoomstart", zavri);
+  mapa.on("move", priPohybu);
+  mapa.on("moveend", priKonciPohybu);
+
+  const ac = new AbortController();
+  const { signal } = ac;
+  const jeMys = (u) => u.pointerType === "mouse" || u.pointerType === "pen";
+
+  prvek.addEventListener("pointerdown", (u) => {
+    if (jeMys(u)) {
+      tlacitkoDole = true;
+      kurzor = { clientX: u.clientX, clientY: u.clientY };
+    } else {
+      kurzor = null;
+    }
+  }, { passive: true, signal });
+
+  const uvolneni = (u) => {
+    if (!("pointerType" in u) || jeMys(u)) tlacitkoDole = (u.buttons ?? 0) !== 0;
+  };
+  window.addEventListener("pointerup", uvolneni, { capture: true, passive: true, signal });
+  window.addEventListener("mouseup", uvolneni, { capture: true, passive: true, signal });
+  window.addEventListener("pointercancel", (u) => {
+    if (jeMys(u)) tlacitkoDole = false;
+  }, { passive: true, signal });
+
+  prvek.addEventListener("pointermove", (u) => {
+    if (!jeMys(u)) {
+      kurzor = null;
+      return;
+    }
+    kurzor = { clientX: u.clientX, clientY: u.clientY };
+    tlacitkoDole = u.buttons !== 0;
+    if (tlacitkoDole || blokovano()) {
+      zavri();
+      return;
+    }
+    ukazPodKurzorem(u.target, u);
+  }, { passive: true, signal });
+
+  prvek.addEventListener("mouseleave", () => {
+    kurzor = null;
+    zavri();
+  }, { passive: true, signal });
+
+  prvek.addEventListener("wheel", zavri, { passive: true, signal });
+
+  window.addEventListener("blur", () => {
+    tlacitkoDole = false;
+    kurzor = null;
+    zavri();
+  }, { passive: true, signal });
+
+  return {
+    zavri,
+    znic: () => {
+      ac.abort();
+      mapa.off("tooltipopen", priOtevreni);
+      mapa.off("tooltipclose", priZavreni);
+      mapa.off("dragstart", priZacatkuTazeni);
+      mapa.off("movestart zoomstart", zavri);
+      mapa.off("move", priPohybu);
+      mapa.off("moveend", priKonciPohybu);
+      zavri();
+      delete mapa._potlacitPopisky;
+    },
+  };
 }

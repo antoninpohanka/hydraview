@@ -13,13 +13,14 @@ import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } f
 import { Naseptavac } from "./naseptavac.js";
 import { procento, tridaProcent } from "./mapa-povodi.js";
 import { hlavaStranky, ramecekStanice } from "./oddily.js";
+import { mezeSirkyPanelu, omezSirkuPanelu, pripojSirkuPanelu, pripojStazeniPanelu, sirkaPaneluZTextu } from "./panel.js";
 import { POJMY, pojem, polohaVysvetlivky } from "./pojmy.js";
 import { predpovediChmuHtml, souhrnPresnosti, tabulkaChmu, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
 import { proHledani, shodaStanice } from "./seznam.js";
 import { casovaOsa, nazvyReky, oknoObdobi, platneMeritko, pridelMista, souhrnRady, srovnejNaOsu, staniceNaRece, vMeritku,
   vzdalenost, vzhledRady } from "./srovnani.js";
 import { PORADI, POVODNOVE, STAVY, TENDENCE, znacka } from "./stavy.js";
-import { dalPoProudu, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./zaklad-mapy.js";
+import { dalPoProudu, hlidejPopisky, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./zaklad-mapy.js";
 
 const vysledky = [];
 function test(nazev, telo) {
@@ -534,6 +535,134 @@ test("šířka řek podle přiblížení mapy, Odra je vždy výrazně silnějš
   rovno([6, 8, 9, 10, 11, 17].map(sirkaPritoku), [1.25, 1.25, 1.75, 2.25, 2.75, 2.75]);
 });
 
+test("popisky na mapě: při tažení nevyskakují, po posunu zůstane nejvýš jeden pod kurzorem", () => {
+  const obal = document.createElement("div");
+  const ovladac = document.createElement("div");
+  ovladac.className = "leaflet-control";
+  document.body.append(obal);
+  obal.append(ovladac);
+
+  const posluchaci = new Map();
+  const otevrene = new Set();
+  let tazeniBezi = false;
+  const mapa = {
+    _targets: {},
+    dragging: { moving: () => tazeniBezi },
+    mouseEventToLatLng: ({ clientX, clientY }) => ({ lat: clientY, lng: clientX }),
+    on(udalosti, fn) {
+      for (const typ of udalosti.split(" ")) (posluchaci.get(typ) ?? posluchaci.set(typ, new Set()).get(typ)).add(fn);
+    },
+    off(udalosti, fn) {
+      for (const typ of udalosti.split(" ")) posluchaci.get(typ)?.delete(fn);
+    },
+    fire(typ, data = {}) {
+      for (const fn of [...(posluchaci.get(typ) ?? [])]) fn(data);
+    },
+  };
+
+  class Vrstva {
+    constructor(id, { sticky = false } = {}) {
+      this.id = id;
+      this._map = mapa;
+      this._el = document.createElement("div");
+      this._el.className = "mapa-znacka";
+      this._el.tabIndex = 0;
+      this._el._leaflet_id = id;
+      this._vnitrek = document.createElement("span");
+      this._el.append(this._vnitrek);
+      obal.append(this._el);
+      mapa._targets[id] = this;
+      this._tooltip = {
+        options: { permanent: false, sticky },
+        _source: this,
+        close: () => {
+          if (!otevrene.delete(this.id)) return;
+          mapa.fire("tooltipclose", { tooltip: this._tooltip });
+        },
+      };
+    }
+    openTooltip(latlng) {
+      this.posledniLatLng = latlng;
+      if (otevrene.has(this.id)) return;
+      otevrene.add(this.id);
+      mapa.fire("tooltipopen", { tooltip: this._tooltip });
+    }
+  }
+  Vrstva.prototype._openTooltip = function () { throw new Error("původní metoda měla být nahrazena"); };
+
+  let podBodem = null;
+  const hlidac = hlidejPopisky(mapa, obal, { Layer: Vrstva }, { prvekPodBodem: () => podBodem });
+  const a = new Vrstva("a");
+  const b = new Vrstva("b");
+  const c = new Vrstva("c", { sticky: true });
+  const mys = (cil, typ, volby = {}) => {
+    const u = Object.assign(new Event(typ, { bubbles: true }), {
+      pointerType: "mouse", clientX: 10, clientY: 20, buttons: 0, ...volby,
+    });
+    cil.dispatchEvent(u);
+  };
+  try {
+    // 1. vždy nejvýš jeden popisek (nový zavře předchozí)
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    rovno([...otevrene], ["a"]);
+    b._openTooltip({ type: "mouseover", target: b, originalEvent: { buttons: 0 } });
+    rovno([...otevrene], ["b"]);
+
+    // 2. při tažení se starý popisek zavře, značka ztratí fokus a najetí na jiné značky nic neodloží na moveend
+    b._el.focus();
+    mys(b._el, "pointerdown", { buttons: 1 });
+    tazeniBezi = true;
+    mapa.fire("dragstart");
+    rovno([...otevrene], []);
+    rovno(document.activeElement === b._el, false);
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 1 } });
+    b._openTooltip({ type: "mouseover", target: b, originalEvent: { buttons: 1 } });
+    rovno([...otevrene], []);
+    tazeniBezi = false;
+    mys(window, "pointerup", { buttons: 0 });
+    // mezi dragend a moveend (setrvačnost) se popisky dál potlačují
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    rovno([...otevrene], []);
+    // po moveend se otevře jen vrstva skutečně pod kurzorem (tady prázdná mapa -> nic)
+    podBodem = obal;
+    mapa.fire("moveend");
+    rovno([...otevrene], []);
+
+    // 3. po tažení nad stanicí se otevře jen ona, nad ovládacím prvkem nic
+    mys(obal, "pointerdown", { buttons: 1 });
+    mapa.fire("dragstart");
+    mys(window, "pointerup", { buttons: 0 });
+    podBodem = a._vnitrek;
+    mapa.fire("moveend");
+    rovno([...otevrene], ["a"]);
+
+    // 4. pohyb myši na prázdnou mapu nebo ovládací prvek zavře zaseknutý popisek i bez mouseout
+    mys(ovladac, "pointermove");
+    rovno([...otevrene], []);
+    mys(c._el, "pointermove", { clientX: 30, clientY: 40 });
+    rovno([...otevrene], ["c"]);
+    rovno(c.posledniLatLng, { lat: 40, lng: 30 });
+    mys(obal, "pointermove", { buttons: 1 });
+    rovno([...otevrene], []);
+
+    // 5. opuštění mapy a kolečko popisek zavřou, dotyk po tažení neotevírá hover popisek
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    obal.dispatchEvent(new Event("mouseleave"));
+    rovno([...otevrene], []);
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    obal.dispatchEvent(new Event("wheel"));
+    rovno([...otevrene], []);
+    mys(obal, "pointerdown", { pointerType: "touch", buttons: 1 });
+    mapa.fire("dragstart");
+    podBodem = a._el;
+    mapa.fire("moveend");
+    rovno([...otevrene], []);
+  } finally {
+    hlidac.znic();
+    obal.remove();
+  }
+});
+
 const toky = new Map([
   { kod: "varta", nazev: "Varta", druhy_nazev: "Warta", nazev_en: "Warta", do: "odra" },
   { kod: "prosna", nazev: "Prosna", do: "varta" },
@@ -772,6 +901,119 @@ test("popisky na konci čar se nepřekryjí a zůstanou v grafu", () => {
   rovno(rozestup([10, 12, 80], 16, 8, 100), [10, 26, 80]);
   rovno(rozestup([90, 95, 99], 16, 8, 100), [68, 84, 100]);
   rovno(rozestup([2], 16, 8, 100), [8]);
+});
+
+// Boční panel (šířka na desktopu a stažení na mobilu)
+
+test("šířka bočního panelu: meze podle okna a poškozený záznam", () => {
+  rovno(mezeSirkyPanelu(1920), { min: 360, max: 860 });
+  rovno(mezeSirkyPanelu(1280), { min: 360, max: 832 });
+  rovno(mezeSirkyPanelu(900), { min: 360, max: 580 });
+  rovno(omezSirkuPanelu(200, 1440), 360);
+  rovno(omezSirkuPanelu(1200, 1440), 860);
+  rovno(omezSirkuPanelu(640.4, 1440), 640);
+  rovno([sirkaPaneluZTextu("480"), sirkaPaneluZTextu("0"), sirkaPaneluZTextu("-10"), sirkaPaneluZTextu("abc"), sirkaPaneluZTextu(null)],
+    [480, null, null, null, null]);
+});
+
+test("šířka bočního panelu: tažení, meze, pamatování přes schování a obnovení dvojklikem", () => {
+  const klic = "test-sirka-panelu";
+  localStorage.removeItem(klic);
+  const plocha = document.createElement("div");
+  const panel = document.createElement("aside");
+  panel.style.width = "var(--sirka-panelu, 560px)";
+  const oddelovac = document.createElement("div");
+  plocha.append(panel, oddelovac);
+  document.body.append(plocha);
+  let okno = 1440;
+  let uzky = false;
+  const ovladani = pripojSirkuPanelu(plocha, panel, oddelovac, {
+    klic,
+    jeUzky: () => uzky,
+    sirkaOkna: () => okno,
+  });
+  const ukazatel = (typ, volby) => oddelovac.dispatchEvent(new PointerEvent(typ, { bubbles: true, pointerId: 1, button: 0, ...volby }));
+  try {
+    // tažení změní šířku, hlídá meze a uloží ji po puštění
+    ukazatel("pointerdown", { clientX: 560 });
+    rovno(plocha.classList.contains("meni-sirku"), true);
+    ukazatel("pointermove", { clientX: 700 });
+    rovno([plocha.style.getPropertyValue("--sirka-panelu"), localStorage.getItem(klic)], ["700px", null]);
+    ukazatel("pointermove", { clientX: 1400 });
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "860px");
+    ukazatel("pointermove", { clientX: 720 });
+    ukazatel("pointerup", { clientX: 720 });
+    rovno([plocha.classList.contains("meni-sirku"), localStorage.getItem(klic)], [false, "720"]);
+
+    // po schování a znovuzobrazení zůstane stejná šířka
+    plocha.classList.add("panel-schovany");
+    plocha.classList.remove("panel-schovany");
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "720px");
+
+    // menší okno dočasně zúží panel, ale nepřepíše uloženou volbu; po zvětšení se vrátí
+    okno = 900;
+    ovladani.pouzij();
+    rovno([plocha.style.getPropertyValue("--sirka-panelu"), localStorage.getItem(klic)], ["580px", "720"]);
+    okno = 1440;
+    ovladani.pouzij();
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "720px");
+
+    // mobilní zobrazení si bere vlastní centrovanou šířku, po návratu na desktop se vrátí uložená
+    uzky = true;
+    ovladani.pouzij();
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "");
+    uzky = false;
+    ovladani.pouzij();
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "720px");
+
+    // klávesnice a dvojklik pro návrat na výchozí
+    oddelovac.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "696px");
+    oddelovac.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+    rovno(plocha.style.getPropertyValue("--sirka-panelu"), "360px");
+    oddelovac.dispatchEvent(new MouseEvent("dblclick"));
+    rovno([plocha.style.getPropertyValue("--sirka-panelu"), localStorage.getItem(klic)], ["", null]);
+  } finally {
+    ovladani.znic();
+    plocha.remove();
+    localStorage.removeItem(klic);
+  }
+});
+
+test("mobilní panel: stažení za horní úchyt dolů panel zavře, krátký tah ho vrátí", () => {
+  const panel = document.createElement("aside");
+  const madlo = document.createElement("div");
+  const clona = document.createElement("div");
+  panel.append(madlo);
+  document.body.append(clona, panel);
+  let zavreno = 0;
+  let cas = 1000;
+  const ovladani = pripojStazeniPanelu(madlo, panel, clona, {
+    priZavreni: () => { zavreno += 1; },
+    jeUzky: () => true,
+    ted: () => cas,
+  });
+  const tah = (typ, clientY) => madlo.dispatchEvent(new PointerEvent(typ, { bubbles: true, pointerId: 1, pointerType: "touch", clientY }));
+  try {
+    // krátký pomalý tah dolů panel nezavře a uklidí posun
+    tah("pointerdown", 100);
+    cas += 400;
+    tah("pointermove", 130);
+    rovno(panel.style.getPropertyValue("--posun-panelu"), "30px");
+    tah("pointerup", 130);
+    rovno([zavreno, panel.style.getPropertyValue("--posun-panelu")], [0, ""]);
+
+    // dlouhý tah dolů panel zavře
+    tah("pointerdown", 100);
+    cas += 300;
+    tah("pointermove", 240);
+    tah("pointerup", 240);
+    rovno(zavreno, 1);
+  } finally {
+    ovladani.znic();
+    panel.remove();
+    clona.remove();
+  }
 });
 
 // Výpis výsledků
