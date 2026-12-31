@@ -3,6 +3,7 @@
 
 import csv
 import io
+import re
 from datetime import datetime, timezone
 
 from backend import dotazy
@@ -73,7 +74,8 @@ def vytvor(databaze: str, stanice: dict, velicina: str, od, do, krok: str, forma
     else:
         obsah, typ = _xlsx(stanice, vysledek, praha, texty), TYP_XLSX
 
-    jmeno = f"{stanice['dbc']}_{velicina}_{vysledek['krok']}"
+    bezpecne_dbc = re.sub(r"[^0-9A-Za-z._-]", "_", str(stanice["dbc"])) or "stanice"
+    jmeno = f"{bezpecne_dbc}_{velicina}_{vysledek['krok']}"
     if vysledek["od"]:
         jmeno += "_" + "-".join(vysledek[k][:10].replace("-", "") for k in ("od", "do"))
     return obsah, typ, f"{jmeno}.{format_souboru}"
@@ -142,6 +144,14 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
                      for z in vysledek["zdroje"])
     velicina = texty.get("veliciny", {}).get(vysledek["velicina"], vysledek["nazev"])
     imgw = stanice.get("zdroj") == "imgw"
+    def textova_bunka(hodnota: str):
+        # buňky začínající znaky vzorců uložíme explicitně jako prostý text
+        if isinstance(hodnota, str) and hodnota[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            bunka = WriteOnlyCell(popis, value=hodnota)
+            bunka.data_type = "s"
+            return bunka
+        return hodnota
+
     for radek in (
         (texty["stanice"], f"{stanice['nazev']} ({stanice['dbc']})"),
         (texty["tok"], stanice["tok"] or ""),
@@ -154,7 +164,7 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
         (texty["zdroj"], ZDROJ_DAT_IMGW if imgw else texty["zdroj_popis"]),
         (texty["vytvoreno"], dotazy.na_text(datetime.now(timezone.utc))),
     ):
-        popis.append(list(radek))
+        popis.append([textova_bunka(b) for b in radek])
 
     vystup = io.BytesIO()
     kniha.save(vystup)

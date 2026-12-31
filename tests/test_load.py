@@ -1060,6 +1060,21 @@ class TestPrikazovaRadka(unittest.TestCase):
             db.main(self.databaze)
         self.assertIn("stanic: 1, nejnovější katalog: zatím žádný (načtěte katalog stanic)", vystup.getvalue())
 
+    def test_poradi_obnovy_uprednostni_overena_data_pred_provoznimi(self):
+        cesty = [
+            os.path.join("data", "raw", "historical", "2025.json"),
+            os.path.join("data", "raw", "now", "predpovedi", "2026.json"),
+            os.path.join("data", "raw", "recent", "2026.json"),
+            os.path.join("data", "raw", "now", "data", "2026.json"),
+        ]
+        serazene = sorted(cesty, key=load._poradi_dat)
+        self.assertEqual(serazene, [
+            os.path.join("data", "raw", "now", "predpovedi", "2026.json"),
+            os.path.join("data", "raw", "now", "data", "2026.json"),
+            os.path.join("data", "raw", "recent", "2026.json"),
+            os.path.join("data", "raw", "historical", "2025.json"),
+        ])
+
     def test_prehled_predpovedi_z_prikazove_radky(self):
         self.spust(self.uloz_metadata() + [self.uloz_json("recent.json", vzorek_recent())])
         vystup = io.StringIO()

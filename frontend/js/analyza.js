@@ -65,8 +65,10 @@ export class Analyza {
     this.id = null;
     this.nastaveni = { ...VYCHOZI_ANALYZY };
     this.data = null; // odpověď /analyza (null = načítá se, Error = chyba)
+    this.velicinyStanice = [];
     this.povodi = null;   // { chmu, imgw } podle poskytovatelů, null = načítá se, Error = chyba
     this.dnyPovodi = null;   // za kolik dní jsou načtená data povodí
+    this.prerusitPovodi = null;
     // karta povodí se překresluje při změně stanice, prvek mapy proto držíme bokem a vracíme zpět
     this.prvekMapy = document.createElement("div");
     this.prvekMapy.className = "mapa-povodi";
@@ -97,10 +99,14 @@ export class Analyza {
     this.id = id ?? this.vychoziStanice();
     this.nastaveni = { ...VYCHOZI_ANALYZY, ...nastaveni };
     this.nastaveni.srovnani = [...new Set(this.nastaveni.srovnani)].filter((s) => s !== this.id && this.prvky.some((p) => p.id === s));
-    const novaData = !this.data || minule.id !== this.id || (this.nastaveni.velicina && this.nastaveni.velicina !== this.data.velicina);
+    if (minule.id !== this.id) this.velicinyStanice = [];
+    const novaData = !this.data || this.data instanceof Error || minule.id !== this.id
+      || (this.nastaveni.velicina && this.nastaveni.velicina !== this.data.velicina);
     if (novaData) this.data = null;
+    else if (!this.nastaveni.velicina) this.nastaveni.velicina = this.data.velicina;
     this.#vykresli();
-    const povodi = this.povodi && this.dnyPovodi === this.nastaveni.dny ? null : this.#nactiPovodi();
+    const povodi = this.povodi && !(this.povodi instanceof Error) && this.dnyPovodi === this.nastaveni.dny
+      ? null : this.#nactiPovodi();
     // kdo je na stránce níž uvnitř rámečku a vybral jinou stanici (třeba hledáním), uvidí ji také od začátku
     if (naStanici || (minule.id !== this.id && this.#posunVRamecku() > 0)) this.#ukazStanici(povodi);
     await Promise.all([povodi, novaData ? this.#nactiAnalyzu() : null]);
@@ -154,16 +160,20 @@ export class Analyza {
   }
 
   async #nactiPovodi() {
+    this.prerusitPovodi?.abort();
+    const ac = new AbortController();
+    this.prerusitPovodi = ac;
     const zdroje = this.#zdroje();
     const dny = this.nastaveni.dny;
     let povodi;
     try {
-      const odpovedi = await Promise.all(zdroje.map((z) => api.povodi(dny, z)));
+      const odpovedi = await Promise.all(zdroje.map((z) => api.povodi(dny, z, ac.signal)));
       povodi = Object.fromEntries(zdroje.map((z, i) => [z, odpovedi[i]]));
     } catch (chyba) {
+      if (chyba.name === "AbortError" || ac.signal.aborted) return;
       povodi = chyba;
     }
-    if (dny !== this.nastaveni.dny) return;   // mezitím uživatel přepnul období
+    if (ac.signal.aborted || dny !== this.nastaveni.dny) return;   // mezitím uživatel přepnul období
     this.povodi = povodi;
     this.dnyPovodi = dny;
     this.#vyplnPovodi();
@@ -177,6 +187,7 @@ export class Analyza {
       const data = await api.analyza(id, this.nastaveni.velicina, this.prerusit.signal);
       if (id !== this.id) return;
       this.data = data;
+      this.velicinyStanice = data.veliciny ?? [];
       this.nastaveni.velicina = data.velicina;
     } catch (chyba) {
       if (chyba.name === "AbortError") return;
@@ -220,6 +231,15 @@ export class Analyza {
     const akce = cil.closest("[data-akce]")?.dataset.akce;
     if (akce === "hledat") this.priHledani();
     else if (akce === "mapa") this.priVyberuNaMape(this.id);
+    else if (akce === "znovu-analyza") {
+      this.data = null;
+      this.#vykresli();
+      this.#nactiAnalyzu();
+    } else if (akce === "znovu-povodi") {
+      this.povodi = null;
+      this.#vyplnPovodi();
+      this.#nactiPovodi();
+    }
   }
 
   #vyberStanici(id) {
@@ -265,9 +285,9 @@ export class Analyza {
     const posun = stranka?.scrollTop;
     this.#znic();
     const aktivni = document.activeElement;
-    const vMape = this.prvekMapy.contains(aktivni) ? aktivni : null;
-    const { velicina } = aktivni.dataset;
-    const zpet = !this.prvek.contains(aktivni) ? null : velicina ? `button[data-velicina="${velicina}"]` : aktivni.id ? `#${aktivni.id}` : null;
+    const vMape = aktivni && this.prvekMapy.contains(aktivni) ? aktivni : null;
+    const velicina = aktivni?.dataset?.velicina;
+    const zpet = !aktivni || !this.prvek.contains(aktivni) ? null : velicina ? `button[data-velicina="${velicina}"]` : aktivni.id ? `#${aktivni.id}` : null;
     const stanice = this.#stanice;
     const s = stanice ?? { ...NEZNAMA, nazev: this.id ?? "–" };
     const povodi = t("Povodí Odry", "Odra basin");
@@ -297,10 +317,11 @@ export class Analyza {
 
   #tlacitkaVeliciny() {
     const d = this.data;
-    const mozne = d && !(d instanceof Error) ? d.veliciny : [];
+    const mozne = d && !(d instanceof Error) ? d.veliciny : this.velicinyStanice;
     if (mozne.length < 2) return "";
+    const vybrana = d && !(d instanceof Error) ? d.velicina : this.nastaveni.velicina;
     return skupinaTlacitek(t("Veličina", "Quantity"), "velicina",
-      VELICINY.filter((v) => mozne.includes(v)).map((v) => [v, f.nazevVeliciny(v)]), d.velicina);
+      VELICINY.filter((v) => mozne.includes(v)).map((v) => [v, f.nazevVeliciny(v)]), vybrana);
   }
 
   // karty vybrané stanice rozdělené do logických oddílů, na konci srovnání
@@ -313,7 +334,9 @@ export class Analyza {
     if (d instanceof Error) {
       const text = d instanceof ChybaApi && d.kod === 404 ? t("Požadovaná stanice nebyla v databázi nalezena.", "The requested station was not found in the database.")
         : d.message;
-      return `<section class="karta"><div class="upozorneni">${ikona("chyba")}<p>${f.bezpecne(text)}</p></div></section>`;
+      const znovu = !(d instanceof ChybaApi && d.kod === 404)
+        ? ` <button type="button" class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="znovu-analyza">${t("Zkusit znovu", "Try again")}</button>` : "";
+      return `<section class="karta"><div class="upozorneni">${ikona("chyba")}<p>${f.bezpecne(text)}${znovu}</p></div></section>`;
     }
     if (!d.dni) {
       return `<section class="karta"><p class="prazdna-karta">${t(`Pro veličinu ${f.nazevVeliciny(d.velicina).toLowerCase()} nejsou u této stanice k dispozici žádná data.`,
@@ -339,7 +362,7 @@ export class Analyza {
   }
 
   #hodnota(cislo) {
-    return `${f.cislo(cislo, this.data.velicina)}\u00a0${this.#jednotka}`;   // číslo a jednotku nerozdělí zalomení
+    return `${f.cislo(cislo, this.data.velicina)}\u00a0${f.bezpecne(this.#jednotka)}`;   // číslo a jednotku nerozdělí zalomení
   }
 
   // Povodí
@@ -356,7 +379,8 @@ export class Analyza {
       return;
     }
     if (p instanceof Error) {
-      misto.innerHTML = `<p class="prazdna-karta">${f.bezpecne(p.message)}</p>`;
+      misto.innerHTML = `<p class="prazdna-karta">${f.bezpecne(p.message)} <button type="button"
+        class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="znovu-povodi">${t("Zkusit znovu", "Try again")}</button></p>`;
       return;
     }
     const zdroje = Object.keys(p);
@@ -454,7 +478,7 @@ export class Analyza {
   }
 
   #popisPovodi(p, vybrane) {
-    const prvni = p[vybrane[0]];
+    const prvni = vybrane.map((z) => p[z]).find((x) => x?.od && x?.do) ?? p[vybrane[0]];
     const obdobi = (z) => f.bezpecne((p[z]?.obdobi_normalu ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
     const rozsah = `${f.datum(prvni.od)} ${t("až", "to")} ${f.datum(prvni.do)}`;
     const konec = t("Výběrem stanice zobrazíte její podrobnou analýzu níže.", "Select a station to view its detailed analysis below.");
@@ -581,11 +605,11 @@ export class Analyza {
         const mesic = `${nazevMesice(posledni.mesic)} ${m.rok}`;
         const rozdil = posledni.letos - posledni.median;
         let srovnani;
-        if (v === "Q") {
+        if (v === "Q" && posledni.median > 0) {
           srovnani = t(`${procento(posledni.letos / posledni.median * 100)} dlouhodobého mediánu`,
             `${procento(posledni.letos / posledni.median * 100)} of long-term median`);
         } else {
-          const o = `${f.cislo(Math.abs(rozdil), v)} ${this.#jednotka}`;
+          const o = `${f.cislo(Math.abs(rozdil), v)} ${f.bezpecne(this.#jednotka)}`;
           srovnani = t(`o ${o} ${rozdil >= 0 ? "nad" : "pod"} mediánem`, `${o} ${rozdil >= 0 ? "above" : "below"} median`);
         }
         veta += " " + t(`Průměr za ${mesic} činí ${this.#hodnota(posledni.letos)} oproti dlouhodobému mediánu ${this.#hodnota(posledni.median)} (${srovnani}).`,
@@ -669,16 +693,17 @@ export class Analyza {
       ? t("Roční maxima denních průměrů seřazená sestupně. Okamžitý kulminační vrchol povodňové vlny bývá vyšší než denní průměr.",
         "Annual maxima of daily means sorted in descending order. Instantaneous flood peaks exceed the corresponding daily means.")
       : t("Roční minima denních průměrů seřazená vzestupně.", "Annual minima of daily means sorted in ascending order.");
+    const neuplny = (r) => r.dni < this.data.pravidla.min_dnu_roku
+      && !(this.data.uplnost.roky.find((u) => u.rok === r.rok)?.probiha);
     return `<section class="karta" aria-label="${nadpis}">
       <div class="karta-hlava">${ikona(druh === "nejvetsi" ? "povoden" : "sucho")}<h5>${nadpis}</h5></div>
       <div class="tabulka-obal"><table class="tabulka">
         <thead><tr><th>#</th><th class="vlevo">${t("Datum", "Date")}</th><th>${f.bezpecne(this.#jednotka)}</th></tr></thead>
         <tbody>${radky.map((r, i) => `<tr><td>${i + 1}</td><td class="vlevo">${f.datum(r.datum)}${r.overeno ? ""
-      : ` <small style="color:var(--md-sys-color-on-surface-variant)">${t("provozní", "operational")}</small>`}${r.dni < this.data.pravidla.min_dnu_roku
-        && !(this.data.uplnost.roky.find((u) => u.rok === r.rok)?.probiha) ? " *" : ""}</td>
+      : ` <small style="color:var(--md-sys-color-on-surface-variant)">${t("provozní", "operational")}</small>`}${neuplny(r) ? " *" : ""}</td>
           <td>${f.cislo(r.hodnota, v)}</td></tr>`).join("")}</tbody>
       </table></div>
-      <p class="popis t-body-sm">${popis}${radky.some((r) => r.dni < this.data.pravidla.min_dnu_roku) ? " " + t("* neúplný rok.", "* incomplete year.") : ""}</p>
+      <p class="popis t-body-sm">${popis}${radky.some(neuplny) ? " " + t("* neúplný rok.", "* incomplete year.") : ""}</p>
     </section>`;
   }
 
@@ -832,7 +857,7 @@ export class Analyza {
   // ledové jevy po zimách a průměry po desetiletích (zimy bez záznamu počítáme jako bez ledu)
   #kartaLedu() {
     const i = this.data.imgw;
-    if (!i?.zimy?.length) return "";
+    if (!i?.zimy?.some((z) => z.dni_ledu > 0)) return "";
     const overene = this.data.uplnost.roky.filter((r) => r.overenych > 0);
     const zimy = doplnZimy(i.zimy, null, overene.length ? overene[overene.length - 1].rok : null);
     const [prvni, posledni] = [zimy[0].rok, zimy[zimy.length - 1].rok];
@@ -875,30 +900,49 @@ export class Analyza {
 
   #metoda() {
     const p = this.data.pravidla;
+    const zdroje = new Set(this.#zdroje());
+    if (this.#imgw) zdroje.add("imgw"); else zdroje.add("chmu");
+    const castiZdroju = [];
+    if (zdroje.has("chmu")) {
+      castiZdroju.push(t("Český hydrometeorologický ústav (ČHMÚ), licence CC BY 4.0",
+        "Czech Hydrometeorological Institute (CHMI), licence CC BY 4.0"));
+    }
+    let atribuceImgw = "";
+    if (zdroje.has("imgw")) {
+      castiZdroju.push(t('Instytut Meteorologii i Gospodarki Wodnej (IMGW-PIB), <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>',
+        'Institute of Meteorology and Water Management (IMGW-PIB), <a href="https://danepubliczne.imgw.pl/">danepubliczne.imgw.pl</a>'));
+      const vety = this.info?.imgw?.atribuce?.length ? this.info.imgw.atribuce : [
+        "Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy.",
+        "Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.",
+      ];
+      atribuceImgw = ` <span lang="pl">${vety.map((veta) => f.bezpecne(veta)).join(" ")}</span>`;
+    }
+    const zdrojText = `${castiZdroju.length > 1 ? t("Zdroje dat", "Data sources") : t("Zdroj dat", "Data source")}: ${castiZdroju.join("; ")}.${atribuceImgw}`;
     if (this.#imgw) {
-      const atribuce = (this.info?.imgw?.atribuce ?? []).map((veta) => f.bezpecne(veta)).join(" ");
       return `<p class="zdroj">${t(`Metodika: Veškeré výpočty vycházejí z denních průměrů (UTC). Přednost mají ověřená denní data z archivu IMGW.
         V obdobích bez nich jsou doplněna průměry z provozních měření. Charakteristiky, kulminace a ledové jevy pocházejí z archivu IMGW a jsou
         uvedeny po hydrologických letech (listopad až říjen). Měsíční průměr se vyhodnocuje při alespoň ${p.min_dnu_mesice} dnech s daty,
-        roční charakteristiky při alespoň ${p.min_dnu_roku} dnech. Zdroj dat: Instytut Meteorologii i Gospodarki Wodnej (IMGW-PIB).`,
+        roční charakteristiky při alespoň ${p.min_dnu_roku} dnech.`,
       `Methodology: All calculations are based on daily means (UTC). Verified daily data from the IMGW archive take precedence. Missing periods
         are supplemented by daily means of operational measurements. Characteristics, peaks and ice phenomena come from the IMGW archive and are
         given by hydrological years (November to October). Monthly means require at least ${p.min_dnu_mesice} days with data, and annual statistics
-        at least ${p.min_dnu_roku} days. Data source: Institute of Meteorology and Water Management (IMGW-PIB).`)}
-        ${atribuce ? `<span lang="pl">${atribuce}</span>` : ""}</p>`;
+        at least ${p.min_dnu_roku} days.`)} ${zdrojText}</p>`;
     }
     return `<p class="zdroj">${t(`Metodika: Veškeré výpočty vycházejí z denních průměrů (UTC). Přednost mají ověřená data ČHMÚ (sekce historical).
       V obdobích bez ověřených dat jsou doplněna průměry z provozních měření. Měsíční průměr se vyhodnocuje při alespoň ${p.min_dnu_mesice} dnech s daty,
-      roční charakteristiky při alespoň ${p.min_dnu_roku} dnech. Zdroj dat: Český hydrometeorologický ústav (ČHMÚ), licence CC BY 4.0.`,
+      roční charakteristiky při alespoň ${p.min_dnu_roku} dnech.`,
       `Methodology: All calculations are based on daily means (UTC). Verified CHMI data (historical archive) take precedence.
       Missing periods are supplemented by daily means of operational measurements. Monthly means require at least ${p.min_dnu_mesice} days with data,
-      and annual statistics at least ${p.min_dnu_roku} days. Data source: Czech Hydrometeorological Institute (CHMI), licence CC BY 4.0.`)}</p>`;
+      and annual statistics at least ${p.min_dnu_roku} days.`)} ${zdrojText}</p>`;
   }
 
+  // místo pro kartu je na stránce jen po vykreslení, při dalších změnách už v ní karta je
   #vlozSrovnani() {
-    const misto = this.prvek.querySelector(".misto-srovnani");
-    misto?.replaceWith(this.srovnani.prvek);
-    if (!this.prvek.contains(this.srovnani.prvek)) return;
+    this.prvek.querySelector(".misto-srovnani")?.replaceWith(this.srovnani.prvek);
+    if (!this.prvek.contains(this.srovnani.prvek)) {
+      this.srovnani.odpoj();
+      return;
+    }
     this.srovnani.zobraz({ prvky: this.prvky, info: this.info, stanice: this.id, data: this.data, jednotka: this.#jednotka,
       nastaveni: this.nastaveni });
   }

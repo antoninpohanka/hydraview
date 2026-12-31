@@ -92,15 +92,21 @@ ON CONFLICT (station_id) DO UPDATE SET
 WHERE excluded.source_created >= station_imgw.source_created
 """
 
-# stejná výstraha chodí v každém kole, dokud platí nebo dokud ji IMGW nezruší
+# stejná výstraha chodí v každém kole, dokud platí nebo dokud ji IMGW nezruší (starší stažení nepřepíše novější údaje)
 SQL_VYSTRAHA_IMGW = """
 INSERT INTO warning_imgw (office, number, issued_ts, level, event, valid_from, valid_to, probability, course, comment,
                           areas, first_seen, last_seen)
 VALUES (:office, :number, :issued_ts, :level, :event, :valid_from, :valid_to, :probability, :course, :comment,
         :areas, :seen, :seen)
 ON CONFLICT (office, number, issued_ts) DO UPDATE SET
-    level = excluded.level, event = excluded.event, valid_from = excluded.valid_from, valid_to = excluded.valid_to,
-    probability = excluded.probability, course = excluded.course, comment = excluded.comment, areas = excluded.areas,
+    level = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.level ELSE warning_imgw.level END,
+    event = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.event ELSE warning_imgw.event END,
+    valid_from = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.valid_from ELSE warning_imgw.valid_from END,
+    valid_to = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.valid_to ELSE warning_imgw.valid_to END,
+    probability = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.probability ELSE warning_imgw.probability END,
+    course = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.course ELSE warning_imgw.course END,
+    comment = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.comment ELSE warning_imgw.comment END,
+    areas = CASE WHEN excluded.last_seen >= warning_imgw.last_seen THEN excluded.areas ELSE warning_imgw.areas END,
     first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen)
 """
 
@@ -411,15 +417,15 @@ def main(argumenty: list[str], cesta_databaze: str = db.VYCHOZI_DATABAZE) -> int
                 print(f"  CHYBA: {_popis_chyby(chyba)}")
                 nepodarilo += 1
                 continue
-            fronta.append((PORADI_DRUHU.index(druh), poradi, cesta))
+            fronta.append((PORADI_DRUHU.index(druh), _poradi_dat(cesta) if druh == "data" else 0, poradi, cesta))
 
-        vymezeni = [cesta for druh, _, cesta in fronta if PORADI_DRUHU[druh] == "vymezeni"]
+        vymezeni = [cesta for druh, _, _, cesta in fronta if PORADI_DRUHU[druh] == "vymezeni"]
         if len(vymezeni) > 1:
             print(f"UPOZORNĚNÍ: zadaná vymezení povodí: {len(vymezeni)}. Každé nahradí to předchozí, "
                   f"platit bude poslední ({vymezeni[-1]}).")
 
         stanice_imgw = None
-        for druh, _, cesta in sorted(fronta):
+        for druh, _, _, cesta in sorted(fronta):
             print(cesta)
             try:
                 if PORADI_DRUHU[druh] in ARCHIV_IMGW:
@@ -484,6 +490,20 @@ def _povodi_imgw(spojeni: sqlite3.Connection) -> bool:
         return False
     print(f"dílčí povodí polských stanic podle seznamu stanic: nastaveno nebo změněno u stanic: {zmen}")
     return True
+
+
+# při obnově DB z celého data/ musí jít ranní zálohy now/predpovedi před now, recent a historical
+def _poradi_dat(cesta: str) -> int:
+    casti = os.path.normpath(cesta).replace("\\", "/").lower().split("/")[:-1]
+    if "now" in casti and "predpovedi" in casti:
+        return 0
+    if "now" in casti:
+        return 1
+    if "recent" in casti:
+        return 2
+    if "historical" in casti:
+        return 3
+    return 2
 
 
 def _popis_chyby(chyba: Exception) -> str:

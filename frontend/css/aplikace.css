@@ -131,7 +131,7 @@
 }
 
 .zalozky>a:hover {
-  background: hsl(from var(--md-sys-color-surface-container-highest) h s calc(l - 4));
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-highest));
 }
 
 .zalozky>a:active {
@@ -258,6 +258,7 @@ html[lang="en"] [data-jazyk="cs"] {
 #mapa {
   position: absolute;
   inset: 0;
+  isolation: isolate;
   background: var(--md-sys-color-surface-container);
 }
 
@@ -751,7 +752,7 @@ html[lang="en"] [data-jazyk="cs"] {
 .graf-obal canvas {
   position: absolute;
   inset: 0;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -812,7 +813,7 @@ html[lang="en"] [data-jazyk="cs"] {
 .maly-graf canvas {
   position: absolute;
   inset: 0;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -1458,7 +1459,7 @@ html[lang="en"] [data-jazyk="cs"] {
   padding: 0 var(--okraj-ramecku) var(--okraj-ramecku);
   border-radius: var(--md-sys-shape-corner-xl);
   background: var(--barva-ramecku);
-  overflow: clip;
+  overflow-x: clip;
   scroll-margin-top: 12px;
 }
 
@@ -1477,6 +1478,7 @@ html[lang="en"] [data-jazyk="cs"] {
   gap: 8px 24px;
   margin-inline: calc(-1 * var(--okraj-ramecku));
   padding: 14px 20px 12px;
+  border-radius: var(--md-sys-shape-corner-xl) var(--md-sys-shape-corner-xl) 0 0;
   background: var(--barva-ramecku);
 }
 
@@ -2589,7 +2591,7 @@ html[lang="en"] [data-jazyk="cs"] {
     transition: transform 400ms var(--md-sys-motion-easing-emphasized), visibility 0s;
   }
 
-  .panel.taha-panel {
+  .taha-panel :is(.panel, .panel-clona) {
     transition: none;
   }
 
@@ -2609,7 +2611,7 @@ html[lang="en"] [data-jazyk="cs"] {
     cursor: grab;
   }
 
-  .panel.taha-panel .panel-lista-mobil {
+  .taha-panel .panel-lista-mobil {
     cursor: grabbing;
   }
 
@@ -2756,11 +2758,14 @@ html[lang="en"] [data-jazyk="cs"] {
     left: 50%;
     bottom: calc(var(--vyska-atribuce) + var(--odstup-navigace));
     transform: translateX(-50%);
-    transition: transform 400ms var(--pohyb-pruzina-mekka);
+    transition: transform 400ms var(--pohyb-pruzina-mekka), visibility 0s;
   }
 
   .hledani-otevrene .navigace {
     transform: translate(-50%, calc(100% + var(--vyska-atribuce) + var(--odstup-navigace) + 16px));
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 400ms var(--pohyb-pruzina-mekka), visibility 0s 400ms;
   }
 
   .zalozky {

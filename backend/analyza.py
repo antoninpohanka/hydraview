@@ -16,25 +16,76 @@ KLOUZAVY_PRUMER = 10          # let
 MIN_LET_V_OKNE = 7            # kolik úplných let musí v okně být
 NEJ = 10                      # počet let v žebříčcích extrémů
 MIN_LET_PRO_PERCENTILY = 10   # pod 10 let se místo p10-p90 používá min-max
-MAX_DNU = 400 * 366
 MIN_POKRYTI_CHMU = 0.9        # min. pokrytí období pro srovnání s Qa z ČHMÚ (i s SSQ z IMGW)
 
 DNI_POVODI = 30
-MIN_DNU_POVODI = 20           # u kratších období stačí dvě třetiny dní
 
 
 def denni_rada(spojeni, stanice_id: str, velicina: str) -> list[tuple[date, float, bool]]:
-    zacatek = datetime(1800, 1, 1, tzinfo=timezone.utc)
-    konec = datetime(2200, 1, 1, tzinfo=timezone.utc)
-    body, _ = dotazy._nacti_body(spojeni, stanice_id, velicina, "den", zacatek, konec, MAX_DNU)
-    return [(date.fromisoformat(b["cas"][:10]), b["hodnota"], b["overeno"]) for b in body if b["hodnota"] is not None]
+    # ověřená denní řada (QD/HD/TD) má přednost; hodinové a 10min řady dotazujeme jen v chybějících úsecích
+    body = {}
+    for kod, krok_rady, overeno in dotazy._zdroje(velicina, "den"):
+        if krok_rady == "den":
+            for ts, hodnota in spojeni.execute("""
+                    SELECT ts, value FROM observation
+                    WHERE station_id = ? AND tscon_id = ? AND ts >= '1800-01-01T00:00:00Z'
+                      AND ts < '2200-01-01T00:00:00Z' AND value IS NOT NULL
+                    ORDER BY ts
+                    """, (stanice_id, kod)):
+                den = date.fromisoformat(ts[:10])
+                if den not in body:
+                    body[den] = (hodnota, overeno)
+            continue
+        prvni = spojeni.execute("""
+            SELECT ts FROM observation
+            WHERE station_id = ? AND tscon_id = ? AND ts >= '1800-01-01T00:00:00Z' AND ts < '2200-01-01T00:00:00Z'
+            ORDER BY ts ASC LIMIT 1
+        """, (stanice_id, kod)).fetchone()
+        if prvni is None:
+            continue
+        posledni = spojeni.execute("""
+            SELECT ts FROM observation
+            WHERE station_id = ? AND tscon_id = ? AND ts >= '1800-01-01T00:00:00Z' AND ts < '2200-01-01T00:00:00Z'
+            ORDER BY ts DESC LIMIT 1
+        """, (stanice_id, kod)).fetchone()
+        for od_useku, do_useku in _chybejici_useky(date.fromisoformat(prvni[0][:10]),
+                                                   date.fromisoformat(posledni[0][:10]), body):
+            for den_text, prumer in spojeni.execute("""
+                    SELECT substr(ts, 1, 10) AS den, AVG(value) FROM observation
+                    WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts < ? AND value IS NOT NULL
+                    GROUP BY den
+                    """, (stanice_id, kod, f"{od_useku.isoformat()}T00:00:00Z",
+                          f"{(do_useku + timedelta(days=1)).isoformat()}T00:00:00Z")):
+                den = date.fromisoformat(den_text)
+                if den not in body and prumer is not None:
+                    body[den] = (dotazy._zaokrouhli(prumer), overeno)
+    return [(den, hodnota, overeno) for den, (hodnota, overeno) in sorted(body.items())]
+
+
+# souvislé úseky dnů v [od, do], které ještě nejsou v body (krátké přestávky sloučí kvůli menšímu počtu dotazů)
+def _chybejici_useky(od: date, do: date, hotove: dict) -> list[tuple[date, date]]:
+    if not hotove:
+        return [(od, do)]
+    useky = []
+    den = od
+    konec = timedelta(days=1)
+    while den <= do:
+        if den not in hotove:
+            if useky and (den - useky[-1][1]).days <= 14:
+                useky[-1] = (useky[-1][0], den)
+            else:
+                useky.append((den, den))
+        den += konec
+    if len(useky) > 32:
+        return [(useky[0][0], useky[-1][1])]
+    return useky
 
 
 def dostupne_veliciny(spojeni, stanice_id: str) -> list[str]:
     mozne = []
     for velicina in ("Q", "H", "T"):
-        kody = [kod for kod, (v, _, _) in dotazy.RADY.items() if v == velicina]
-        if any(spojeni.execute("SELECT 1 FROM observation WHERE station_id = ? AND tscon_id = ? LIMIT 1",
+        kody = [kod for kod, _, _ in dotazy._zdroje(velicina, "den")]
+        if any(spojeni.execute("SELECT 1 FROM observation WHERE station_id = ? AND tscon_id = ? AND value IS NOT NULL LIMIT 1",
                                (stanice_id, kod)).fetchone() for kod in kody):
             mozne.append(velicina)
     return mozne
@@ -160,8 +211,9 @@ def _srovnani_s_chmu(spojeni, stanice_id: str, rada) -> dict | None:
         return None
     hodnota, obdobi = radek
     roky = re.findall(r"\d{4}", obdobi or "")
-    if len(roky) != 2:
-        return {"chmu": hodnota, "obdobi": obdobi, "od": None, "do": None, "z_dat": None, "pokryti": None}
+    if len(roky) != 2 or int(roky[0]) > int(roky[1]):
+        return {"chmu": hodnota, "obdobi": obdobi, "od": None, "do": None, "z_dat": None, "pokryti": None,
+                "min_pokryti": MIN_POKRYTI_CHMU}
     od, do = int(roky[0]), int(roky[1])
     v_obdobi = [h for den, h, _ in rada if od <= den.year <= do]
     dni_obdobi = (date(do + 1, 1, 1) - date(od, 1, 1)).days
@@ -210,13 +262,13 @@ def _srovnani_s_imgw(rada, charakteristicke: dict | None) -> dict | None:
     }
 
 
-# měsíční průběh: pásmo z ostatních let vs. poslední rok v řadě
+# měsíční průběh: pásmo z ostatních let vs. poslední rok s aspoň jedním měsíčním průměrem (začátkem ledna tedy loňský)
 def _mesice(rada) -> dict:
     po_mesicich = {}
     for den, hodnota, _ in rada:
         po_mesicich.setdefault((den.year, den.month), []).append(hodnota)
     prumery = {klic: mean(h) for klic, h in po_mesicich.items() if len(h) >= MIN_DNU_MESICE}
-    rok = rada[-1][0].year
+    rok = max(prumery, default=(rada[-1][0].year, None))[0]
     mesice = []
     for mesic in range(1, 13):
         hodnoty = sorted(p for (r, m), p in prumery.items() if m == mesic and r != rok)
@@ -327,9 +379,10 @@ def _dny_ve_stavech_imgw(rada, velicina: str, limity: dict) -> dict | None:
 
 
 # průměrný průtok za posledních N dní proti měsíčním normálům (QM_AVG u ČHMÚ, průměr IMGW za normálové období)
+# procento vyjde jen u stanic, které mají data aspoň ze dvou třetin těch dní
 def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") -> dict:
     nejnovejsi = dotazy.nejnovejsi_mereni(spojeni, zdroj)
-    vysledek = {"zdroj": zdroj, "od": None, "do": None, "dni": dni, "min_dni": min(MIN_DNU_POVODI, math.ceil(dni * 2 / 3)),
+    vysledek = {"zdroj": zdroj, "od": None, "do": None, "dni": dni, "min_dni": math.ceil(dni * 2 / 3),
                 "obdobi_normalu": None, "stanice": []}
     if nejnovejsi is None:
         return vysledek
@@ -357,14 +410,12 @@ def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") ->
             SELECT station_id, dbc, name, stream, chp_2, lat, lon FROM station
             WHERE chp_2 IS NOT NULL ORDER BY chp_2, dbc""").fetchall()
 
+    konec_dne = konec.date()
     for station_id, dbc, nazev, tok, povodi, lat, lon in stanice:
-        denni = spojeni.execute("""
-            SELECT substr(ts, 1, 10) AS den, AVG(value) FROM observation
-            WHERE station_id = ? AND tscon_id = 'Q' AND ts >= ? AND ts <= ? AND value IS NOT NULL
-            GROUP BY den""", (station_id, f"{od.isoformat()}T00:00:00Z", nejnovejsi)).fetchall()
+        denni = _denni_q_v_okne(spojeni, station_id, od, konec_dne, nejnovejsi)
         mesicni = normaly.get(station_id, {})
-        prumer = mean(h for _, h in denni) if denni else None
-        normy = [mesicni.get(int(den[5:7])) for den, _ in denni]
+        prumer = mean(denni.values()) if denni else None
+        normy = [mesicni.get(den.month) for den in denni]
         normal = mean(normy) if denni and all(n is not None for n in normy) else None
         procent = None
         if prumer is not None and normal and len(denni) >= vysledek["min_dni"]:
@@ -376,7 +427,31 @@ def povodi_proti_normalu(spojeni, dni: int = DNI_POVODI, zdroj: str = "chmu") ->
     return vysledek
 
 
-# měsíční normály průtoku polských stanic {stanice: {kalendářní měsíc: průměr}} z IMGW (1 = listopad)
+# denní průtoky v okně [od, konec_dne]: přednost má ověřené QD, z QH a provozního Q čteme jen chybějící dny
+def _denni_q_v_okne(spojeni, station_id: str, od: date, do: date, nejnovejsi: str) -> dict[date, float]:
+    hodnoty = {}
+    for ts, hodnota in spojeni.execute("""
+            SELECT ts, value FROM observation
+            WHERE station_id = ? AND tscon_id = 'QD' AND ts >= ? AND ts <= ? AND value IS NOT NULL
+            """, (station_id, f"{od.isoformat()}T00:00:00Z", f"{do.isoformat()}T23:59:59Z")):
+        hodnoty[date.fromisoformat(ts[:10])] = hodnota
+    for kod in ("QH", "Q"):
+        useky = _chybejici_useky(od, do, hodnoty)
+        if not useky:
+            break
+        for u_od, u_do in useky:
+            do_text = min(nejnovejsi, f"{u_do.isoformat()}T23:59:59Z")
+            for den_text, prumer in spojeni.execute("""
+                    SELECT substr(ts, 1, 10) AS den, AVG(value) FROM observation
+                    WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts <= ? AND value IS NOT NULL
+                    GROUP BY den""", (station_id, kod, f"{u_od.isoformat()}T00:00:00Z", do_text)):
+                den = date.fromisoformat(den_text)
+                if den not in hodnoty and prumer is not None:
+                    hodnoty[den] = prumer
+    return hodnoty
+
+
+# měsíční normály průtoku polských stanic {stanice: {kalendářní měsíc: průměr}} z IMGW (všech 12 měsíců >= 20 let)
 def _normaly_imgw(spojeni) -> dict:
     normaly = {}
     for station_id, poradi, prumer in spojeni.execute("""
@@ -385,4 +460,4 @@ def _normaly_imgw(spojeni) -> dict:
             GROUP BY station_id, period HAVING COUNT(*) >= ?
             """, (dotazy.NORMAL_OD, dotazy.NORMAL_DO, dotazy.MIN_LET_NORMALU)):
         normaly.setdefault(station_id, {})[dotazy.kalendarni_mesic(poradi)] = prumer
-    return normaly
+    return {station_id: mesice for station_id, mesice in normaly.items() if len(mesice) == 12}

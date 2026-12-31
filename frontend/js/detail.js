@@ -10,7 +10,7 @@ import { jazyk, locale, t } from "./jazyk.js";
 import { doplnZimy, grafZim, hydrologickyRok, kalendarZimy, legendaLedu, nazevZimy, vetaZimy } from "./led.js";
 import { SIPKA } from "./ovladani.js";
 import { pojem, pojemVeliciny } from "./pojmy.js";
-import { POVODNOVE, TENDENCE, stav, stylBarvy } from "./stavy.js";
+import { POVODNOVE, TENDENCE, kodStavu, stav, stylBarvy } from "./stavy.js";
 
 // počet dní před posledním měřením (vse = celá řada)
 export const OBDOBI = {
@@ -67,6 +67,8 @@ export class Detail {
     this.grafy = [];
     this.prerusit = null;
     this.prerusitGraf = null;
+    this.prerusitPredpoved = null;
+    this.prerusitLed = null;
     this.rokLedu = null;        // vybraná zima v kartě ledových jevů
     this.mesicniVelicina = "Q"; // měsíční charakteristiky IMGW: průtok nebo vodní stav
   }
@@ -100,7 +102,7 @@ export class Detail {
     }
     this.#doplnVelicinu();
     this.#vykresli();
-    this.#nactiPredpovedStavu(signal);
+    this.#nactiPredpovedStavu();
     await this.#nactiGraf();
   }
 
@@ -140,6 +142,10 @@ export class Detail {
     const rozbalene = [...this.prvek.querySelectorAll("details")].map((d) => d.open);
     const pohled = this.prvek.closest(".pohled");
     const posun = pohled?.scrollTop;
+    this.prerusit?.abort();
+    this.prerusitPredpoved?.abort();
+    this.prerusitLed?.abort();
+    this.prerusit = new AbortController();
     this.#vykresli();
     this.prvek.querySelectorAll("details").forEach((d, i) => { if (rozbalene[i]) d.open = true; });
     if (pohled && posun !== undefined) pohled.scrollTop = posun;
@@ -168,6 +174,8 @@ export class Detail {
   #uklid() {
     this.prerusit?.abort();
     this.prerusitGraf?.abort();
+    this.prerusitPredpoved?.abort();
+    this.prerusitLed?.abort();
     for (const graf of this.grafy) graf.znic();
     this.grafy = [];
     this.grafRady = null;
@@ -231,7 +239,7 @@ export class Detail {
     const s = stav(a.stav);
     const hodnota = (velicina) => {
       const jednotka = d.veliciny.find((v) => v.velicina === velicina)?.jednotka ?? { H: "cm", Q: "m3/s", T: "°C" }[velicina];
-      return { cislo: f.cislo(a[velicina], velicina), jednotka: f.jednotka(jednotka) };
+      return { cislo: f.cislo(a[velicina], velicina), jednotka: f.bezpecne(f.jednotka(jednotka)) };
     };
     // napřed veličina, podle které se vyhlašují SPA (u Šance pod nádrží průtok)
     const poradi = d.spa_podle === "Q" ? ["Q", "H"] : ["H", "Q"];
@@ -264,7 +272,7 @@ export class Detail {
     return `
       <section class="hrdina" style="${stylBarvy(a.stav)}" aria-label="${t("Aktuální stav", "Current status")}">
         <div class="hrdina-radek">
-          <span class="stav-cip"><span class="stav-tecka ${a.stav}" style="${stylBarvy(a.stav)}"></span>${f.bezpecne(s.nazev)}</span>
+          <span class="stav-cip"><span class="stav-tecka ${kodStavu(a.stav)}" style="${stylBarvy(a.stav)}"></span>${f.bezpecne(s.nazev)}</span>
           ${d.spa_podle ? `<span class="t-body-sm" style="color:var(--md-sys-color-on-surface-variant)">
             ${jeImgw(d) ? t(`${pojem("stavy_pl", "výstražný a poplachový stav")} IMGW podle vodního stavu`,
               `IMGW ${pojem("stavy_pl", "warning and alarm levels")} based on water level`)
@@ -276,17 +284,22 @@ export class Detail {
       </section>`;
   }
 
-  async #nactiPredpovedStavu(signal) {
+  async #nactiPredpovedStavu() {
     const d = this.detail;
     const velicina = d.spa_podle && d.predpovedi[d.spa_podle] ? d.spa_podle : d.predpovedi.H ? "H" : null;
     if (!velicina) return;
+    this.prerusitPredpoved?.abort();
+    this.prerusitPredpoved = new AbortController();
+    const signal = this.prerusitPredpoved.signal;
     const id = this.id;
     let p;
     try { p = await api.predpoved(id, velicina, signal); } catch { return; }
     const misto = this.prvek.querySelector(".predpoved-stavu");
-    if (id !== this.id || !misto || !p.nejvyssi) return;
+    if (signal.aborted || id !== this.id || !misto || !p.nejvyssi) return;
     const konec = p.body.length ? p.body[p.body.length - 1].cas : null;
-    const stara = konec && d.aktualni.cas && konec < d.aktualni.cas;
+    const budoucnost = p.body.filter((b) => b.hodnota !== null && b.hodnota !== undefined
+      && (!d.aktualni.cas || b.cas > d.aktualni.cas));
+    const stara = (konec && d.aktualni.cas && konec <= d.aktualni.cas) || (jeImgw(d) && !budoucnost.length);
     const pocatek = f.denACas(p.pocatek);
     if (stara) {
       const text = jeImgw(d) ? starsiPredpovedImgw(p.pocatek, d.aktualni.cas)
@@ -296,13 +309,23 @@ export class Detail {
       return;
     }
     const n = p.nejvyssi;
-    const vazne = POVODNOVE.includes(n.stav);
-    const hodnotaHtml = (b) => `<strong class="cisla">${f.cislo(b.hodnota, velicina)} ${f.jednotka(p.jednotka)}</strong> (${f.denACas(b.cas)})`;
-    const stavText = n.stav ? `, ${f.bezpecne(prvniMalym(stav(n.stav).nazev))}` : "";
+    let stavPredpovedi = n.stav;
+    if (jeImgw(d)) {
+      const maxH = Math.max(...budoucnost.map((b) => b.hodnota));
+      const lim = d.limity?.H;
+      if (lim?.poplachovy !== null && lim?.poplachovy !== undefined && maxH >= lim.poplachovy) stavPredpovedi = "pl_poplachovy";
+      else if (lim?.vystrazny !== null && lim?.vystrazny !== undefined && maxH >= lim.vystrazny) stavPredpovedi = "pl_vystrazny";
+      else if (lim?.vystrazny != null || lim?.poplachovy != null) stavPredpovedi = "normalni";
+      else stavPredpovedi = "bez_limitu";
+    }
+    const vazne = POVODNOVE.includes(stavPredpovedi);
+    const jednotka = f.bezpecne(f.jednotka(p.jednotka));
+    const hodnotaHtml = (b) => `<strong class="cisla">${f.cislo(b.hodnota, velicina)} ${jednotka}</strong> (${f.denACas(b.cas)})`;
+    const stavText = stavPredpovedi ? `, ${f.bezpecne(prvniMalym(stav(stavPredpovedi).nazev))}` : "";
     // IMGW předpovídá jednu hodnotu na den, vypíšeme proto jednotlivé dny a ne jen maximum
-    const dny = p.body.filter((b) => !d.aktualni.cas || b.cas > d.aktualni.cas).map(hodnotaHtml).join(", ");
+    const dny = budoucnost.map(hodnotaHtml).join(", ");
     misto.innerHTML = `
-      <div class="upozorneni${vazne ? " vazne" : ""}" style="${n.stav ? stylBarvy(n.stav) : ""}">
+      <div class="upozorneni${vazne ? " vazne" : ""}" style="${stavPredpovedi ? stylBarvy(stavPredpovedi) : ""}">
         ${ikona(vazne ? "varovani" : "predpoved")}
         <p>${jeImgw(d) ? t(`Předpověď IMGW (počátek ${pocatek}): ${dny}`, `IMGW forecast (issued ${pocatek}): ${dny}`)
           : t(`Předpověď ČHMÚ (počátek ${pocatek}): předpokládané maximum ${hodnotaHtml(n)}`,
@@ -328,8 +351,8 @@ export class Detail {
           <div class="radek-cipu" role="group" aria-label="${t("Období", "Period")}">${obdobi}
             <button type="button" class="cip" data-obdobi="vlastni">${ikona("kalendar")}${t("Vlastní", "Custom")}</button></div>
           <div class="vlastni-obdobi skryte">
-            <label>${t("od", "from")} <input type="date" data-pole="od"></label>
-            <label>${t("do", "to")} <input type="date" data-pole="do"></label>
+            <label>${t("od", "from")} <input type="date" data-pole="od" min="1800-01-01" max="2200-12-31"></label>
+            <label>${t("do", "to")} <input type="date" data-pole="do" min="1800-01-01" max="2200-12-31"></label>
             <button type="button" class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="pouzit">${t("Zobrazit", "Show")}</button>
           </div>
           <div class="radek-cipu" role="group" aria-label="${t("Zobrazované prvky", "Displayed layers")}">
@@ -381,9 +404,9 @@ export class Detail {
       if (u.target.closest("[data-akce=pouzit]")) {
         const od = karta.querySelector('[data-pole="od"]').value;
         const doDne = karta.querySelector('[data-pole="do"]').value;
-        if (!od || !doDne || od > doDne) {
-          this.priChybe(t("Zadejte platný počátek i konec období (počáteční datum nesmí být pozdější než koncové).",
-                          "Enter a valid start and end date (the start date must not be later than the end date)."));
+        if (!jePlatneDatum(od) || !jePlatneDatum(doDne) || od > doDne) {
+          this.priChybe(t("Zadejte platný počátek i konec období v rozmezí let 1800 až 2200 (počáteční datum nesmí být pozdější než koncové).",
+                          "Enter a valid start and end date between 1800 and 2200 (the start date must not be later than the end date)."));
           return;
         }
         this.#zmen({ obdobi: "vlastni", od, do: doDne });
@@ -460,21 +483,20 @@ export class Detail {
     obal.querySelector(".nacitani-blok")?.remove();
     obal.insertAdjacentHTML("beforeend", '<div class="nacitani-blok"><div class="nacitani"></div></div>');
 
-    const parametry = { velicina: n.velicina };
-    if (n.obdobi === "vlastni" && n.od && n.do) {
-      parametry.od = f.proApi(new Date(`${n.od}T00:00:00`));
-      parametry.do = f.proApi(new Date(`${n.do}T23:59:59`));
-    } else {
-      const velicina = d.veliciny.find((v) => v.velicina === n.velicina);
-      const o = OBDOBI[n.obdobi] ?? OBDOBI["7d"];
-      if (velicina) {
-        const konec = new Date(velicina.do).getTime();
-        parametry.od = o.dni ? f.proApi(konec - o.dni * 864e5) : velicina.od;
-      }
-    }
-
     const maPredpoved = ["H", "Q"].includes(n.velicina) && !!d.predpovedi[n.velicina];
     try {
+      const parametry = { velicina: n.velicina };
+      if (n.obdobi === "vlastni" && jePlatneDatum(n.od) && jePlatneDatum(n.do) && n.od <= n.do) {
+        parametry.od = f.proApi(new Date(`${n.od}T00:00:00`));
+        parametry.do = f.proApi(new Date(`${n.do}T23:59:59`));
+      } else {
+        const velicina = d.veliciny.find((v) => v.velicina === n.velicina);
+        const o = OBDOBI[n.obdobi] ?? OBDOBI["7d"];
+        if (velicina) {
+          const konec = new Date(velicina.do).getTime();
+          parametry.od = o.dni ? f.proApi(konec - o.dni * 864e5) : velicina.od;
+        }
+      }
       const [rada, predpoved] = await Promise.all([
         api.rada(this.id, parametry, signal),
         maPredpoved && n.predpoved ? api.predpoved(this.id, n.velicina, signal) : null,
@@ -486,8 +508,8 @@ export class Detail {
       }
       this.okno = { od: rada.od, do: rada.do };
       for (const odkaz of karta.querySelectorAll("[data-format]")) {
-        odkaz.href = api.exportUrl(this.id, { velicina: n.velicina, od: rada.od, do: rada.do, format: odkaz.dataset.format,
-                                              jazyk: jazyk() });
+        odkaz.href = api.exportUrl(this.id, { velicina: n.velicina, od: rada.od, do: rada.do, krok: rada.krok,
+                                              format: odkaz.dataset.format, jazyk: jazyk() });
       }
       this.#zobrazGraf(rada, predpoved, behy);
     } catch (chyba) {
@@ -508,10 +530,12 @@ export class Detail {
     }
     const konecPredpovedi = predpoved?.body?.length ? new Date(predpoved.body[predpoved.body.length - 1].cas).getTime() : null;
     const posledniMereni = rada.body.length ? new Date(rada.body[rada.body.length - 1].cas).getTime() : null;
-    // předpověď kreslíme jen pokud zasahuje za poslední měření a patří k zobrazenému oknu
+    const oknoDo = rada.do ? new Date(rada.do).getTime() : null;
+    const zakotveni = posledniMereni ?? oknoDo;
+    // předpověď kreslíme jen pokud zasahuje za poslední měření (nebo zvolené okno) a patří k zobrazenému oknu
     const zacatekPredpovedi = predpoved?.pocatek ? new Date(predpoved.pocatek).getTime() : null;
-    const platna = n.predpoved && konecPredpovedi && (!posledniMereni ||
-      (konecPredpovedi > posledniMereni && zacatekPredpovedi - posledniMereni < 2 * 864e5));
+    const platna = n.predpoved && konecPredpovedi && (!zakotveni ||
+      (konecPredpovedi > zakotveni && zacatekPredpovedi - zakotveni < 2 * 864e5));
     // hlášku o vypršení ukazujeme jen když opravdu skončila před posledním měřením
     const posledniHodnota = d.veliciny.find((v) => v.velicina === n.velicina)?.do;
     const skoncila = konecPredpovedi && posledniHodnota && konecPredpovedi < new Date(posledniHodnota).getTime();
@@ -543,7 +567,7 @@ export class Detail {
       ? `${popisKroku(rada.krok)} · ${jeImgw(d) ? t("řady IMGW", "IMGW series") : t("řady ČHMÚ", "CHMI series")}: ${zdroje}`
       : t("Ve zvoleném období nejsou k dispozici žádná data.", "No data are available for the selected period.");
 
-    const polozky = [`<span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(rada.velicina, f.bezpecne(nazev))} [${jednotka}]</span>`];
+    const polozky = [`<span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(rada.velicina, f.bezpecne(nazev))} [${f.bezpecne(jednotka)}]</span>`];
     const pocatek = predpoved?.pocatek ? f.denACas(predpoved.pocatek) : "";
     if (platna) polozky.push(`<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ${ustav(d)} (počátek ${pocatek})`, `${ustav(d)} forecast (issued ${pocatek})`)}</span>`);
     else if (n.predpoved && predpoved?.pocatek && skoncila) {
@@ -715,14 +739,22 @@ export class Detail {
   async #nactiLed(details) {
     const obsah = details.querySelector(".obsah");
     const id = this.id;
+    this.prerusitLed?.abort();
+    this.prerusitLed = new AbortController();
+    const signal = this.prerusitLed.signal;
     try {
-      const data = await api.ledoveJevy(id, this.rokLedu, this.prerusit?.signal);
-      if (id !== this.id || !details.isConnected) return;
+      const data = await api.ledoveJevy(id, this.rokLedu, signal);
+      if (signal.aborted || id !== this.id || !details.isConnected) return;
       this.led = data;
       this.rokLedu = data.rok;
       this.#vykresliLed(details);
     } catch (chyba) {
       if (chyba.name !== "AbortError") {
+        if (this.grafLedu && this.grafy.includes(this.grafLedu)) {
+          this.grafLedu.znic();
+          this.grafy = this.grafy.filter((g) => g !== this.grafLedu);
+          this.grafLedu = null;
+        }
         obsah.innerHTML = `<p class="popis">${t("Ledové jevy se nepodařilo načíst", "Ice phenomena could not be loaded")}
           (${f.bezpecne(chyba.message)}).</p>`;
       }
@@ -749,7 +781,7 @@ export class Detail {
     const volby = data.zimy.filter((z) => z.dni_ledu > 0 || z.dni_zarustani > 0).reverse();
     const rozsah = zimy.length ? [zimy[0].rok, zimy[zimy.length - 1].rok] : null;
     obsah.innerHTML = `
-      ${rozsah ? `<p class="popis">${t(`IMGW zaznamenal ledové jevy v ${f.pocet(sLedem.length, ["zimě", "zimách", "zimách"], ["winter", "winters"])}
+      ${rozsah && sLedem.length ? `<p class="popis">${t(`IMGW zaznamenal ledové jevy v ${f.pocet(sLedem.length, ["zimě", "zimách", "zimách"], ["winter", "winters"])}
         z období ${nazevZimy(rozsah[0])} až ${nazevZimy(rozsah[1])}, celkem ${dni(dniLedu)}. Rok pod sloupci je hydrologický, zima 2009/10
         patří do roku 2010. Kliknutím na sloupec zobrazíte kalendář dané zimy.`,
         `IMGW recorded ice in ${f.pocet(sLedem.length, ["zimě", "zimách", "zimách"], ["winter", "winters"])} between ${nazevZimy(rozsah[0])}
@@ -762,11 +794,11 @@ export class Detail {
         <select data-pole="zima">${volby.map((z) => `<option value="${z.rok}"${z.rok === data.rok ? " selected" : ""}>${nazevZimy(z.rok)}
           (${dni(z.dni_ledu)})</option>`).join("")}</select></label>` : ""}
       <p class="veta">${vetaZimy(zima)}</p>
-      ${zima.dni_ledu ? `${kalendarZimy(data.dny, data.rok)}<p class="kal-vybrany t-body-sm" aria-live="polite"></p>` : ""}
+      ${zima.dni_ledu ? `${kalendarZimy(data.dny, data.rok)}<p class="kal-vybrany t-body-sm" aria-live="polite"></p>
       <p class="popis t-body-sm">${t(`Jednotlivá pole kalendáře představují dny a barva označuje skupinu ledového jevu. Podrobnosti dne se zobrazí
         po najetí myší nebo klepnutí. U prázdných dnů ani u zim bez záznamu IMGW žádný ledový jev neuvádí.`,
         `Each calendar cell represents one day, coloured by ice phenomenon group. Hover over or tap a day to view
-        details. IMGW reports no ice phenomenon for empty days or for winters without a record.`)}</p>`;
+        details. IMGW reports no ice phenomenon for empty days or for winters without a record.`)}</p>` : ""}`;
     if (this.grafLedu && this.grafy.includes(this.grafLedu)) {
       this.grafLedu.znic();
       this.grafy = this.grafy.filter((g) => g !== this.grafLedu);
@@ -842,9 +874,10 @@ export class Detail {
   }
 
   async #nactiKrivku(details) {
+    const id = this.id;
     try {
-      const krivka = await api.krivka(this.id, this.prerusit?.signal);
-      if (!krivka.body.length) return;
+      const krivka = await api.krivka(id, this.prerusit?.signal);
+      if (id !== this.id || !details.isConnected || !krivka.body.length) return;
       this.grafy.push(grafKrivky(details.querySelector("canvas"), krivka, this.detail.aktualni, this.detail.limity?.H));
     } catch (chyba) {
       if (chyba.name !== "AbortError") this.priChybe(t("Měrnou křivku se nepodařilo načíst.", "The rating curve could not be loaded."));
@@ -853,15 +886,17 @@ export class Detail {
 
   async #nactiPresnost(details) {
     const obsah = details.querySelector(".obsah");
+    const id = this.id;
     const velicina = this.detail.predpovedi.H ? "H" : "Q";
     try {
-      const p = await api.presnost(this.id, velicina, this.prerusit?.signal);
+      const p = await api.presnost(id, velicina, this.prerusit?.signal);
+      if (id !== this.id || !details.isConnected) return;
       if (!p.predstih.length) {
         obsah.innerHTML = `<p class="popis">${t("Pro vyhodnocení přesnosti zatím chybí odpovídající naměřené hodnoty ke staženým předpovědím.",
           "Corresponding observed values are not yet available to evaluate the stored forecasts.")}</p>`;
         return;
       }
-      const jednotka = f.jednotka(p.jednotka);
+      const jednotka = f.bezpecne(f.jednotka(p.jednotka));
       const podle = Object.fromEntries(p.predstih.map((r) => [r.hodin, r]));
       const hodiny = [24, 48].filter((h) => podle[h]?.abs_chyba !== null && podle[h]?.abs_chyba !== undefined);
       const hodnotaHtml = (hodnota) => `<strong class="cisla">${f.cislo(hodnota, velicina)} ${jednotka}</strong>`;
@@ -874,10 +909,16 @@ export class Detail {
           ` The ${pojem("mae", "mean absolute error (MAE)")} of the ${co.en} forecast is
           ${hodiny.map((h) => `${hodnotaHtml(podle[h].abs_chyba)} at a ${h}-hour lead time`).join(" and ")}.`);
         if (hodiny.every((h) => podle[h].setrvalost !== null)) {
+          const jinaPodmnozina = hodiny.some((h) => (podle[h].dvojic_setrvalost ?? podle[h].dvojic) < podle[h].dvojic)
+            && hodiny.every((h) => podle[h].abs_chyba_setrvalost !== null && podle[h].abs_chyba_setrvalost !== undefined);
+          const srovnani = jinaPodmnozina
+            ? t(` (na stejné podmnožině běhů činí MAE předpovědi ${hodiny.map((h) => hodnotaHtml(podle[h].abs_chyba_setrvalost)).join(" a ")})`,
+              ` (on the same subset of runs, the forecast MAE is ${hodiny.map((h) => hodnotaHtml(podle[h].abs_chyba_setrvalost)).join(" and ")})`)
+            : "";
           vysledek += t(` Pro referenční ${pojem("setrvalost", "model setrvalosti")} (předpoklad zachování poslední naměřené hodnoty)
-            činí MAE ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" a ")}.`,
+            činí MAE ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" a ")}${srovnani}.`,
             ` For the ${pojem("setrvalost", "persistence baseline")} (assuming the last observed value remains unchanged), the MAE is
-            ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" and ")}.`);
+            ${hodiny.map((h) => hodnotaHtml(podle[h].setrvalost)).join(" and ")}${srovnani}.`);
         }
       }
       const kdo = ustav(this.detail);
@@ -930,11 +971,12 @@ export class Detail {
     const d = this.detail;
     const lim = d.limity ?? {};
     const i = d.imgw ?? {};
-    const obdobi = f.bezpecne((lim.Q?.obdobi ?? d.charakteristiky?.obdobi ?? "").replace(/\s*[-–]\s*/, t(" až ", " to ")));
+    const obdobiText = (lim.Q?.obdobi ?? d.charakteristiky?.obdobi ?? "").replace(/\s*[-–]\s*/, t(" až ", " to "));
+    const obdobi = f.bezpecne(obdobiText);
     const radkyLimitu = [
       ["pl_vystrazny", stav("pl_vystrazny").nazev, lim.H?.vystrazny, null],
       ["pl_poplachovy", stav("pl_poplachovy").nazev, lim.H?.poplachovy, null],
-      ["sucho", t(`Sucho (pod SNQ ${obdobi})`, `Drought (below SNQ ${obdobi})`), null, lim.Q?.sucho],
+      ["sucho", t(`Sucho (pod SNQ ${obdobiText})`, `Drought (below SNQ ${obdobiText})`), null, lim.Q?.sucho],
     ].filter(([, , h, q]) => (h !== null && h !== undefined) || (q !== null && q !== undefined))
       .map(([kod, nazev, h, q]) => `<tr><td><span class="stav-tecka ${kod}" style="${stylBarvy(kod)}"></span> ${f.bezpecne(nazev)}</td>
         <td>${f.cislo(h, "H")}</td><td>${f.cislo(q, "Q")}</td></tr>`).join("");
@@ -947,7 +989,7 @@ export class Detail {
       [pojem("ricni_km", t("Říční kilometr", "River kilometre")), i.km !== null && i.km !== undefined ? `${metry.format(i.km)} km` : "–"],
       [pojem("nula_vodoctu", t("Nula vodočtu", "Gauge zero")), i.nula_vodocetu !== null && i.nula_vodocetu !== undefined
         ? `${metry.format(i.nula_vodocetu)} ${t("m n. m.", "m a.s.l.")}` : "–"],
-      [t("Souřadnice", "Coordinates"), d.lat !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
+      [t("Souřadnice", "Coordinates"), d.lat !== null && d.lon !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
       [t("Aktualizace údajů IMGW", "IMGW metadata updated"), i.stazeno ? f.denACas(i.stazeno) : "–"],
     ];
     return `
@@ -998,7 +1040,7 @@ export class Detail {
       [t("Povodí II. řádu", "2nd-order basin"), `${f.bezpecne(d.povodi ?? "–")} ${f.bezpecne(d.povodi ? f.nazevPovodi(d.povodi, d.povodi_nazev) : "")}`],
       [t("Povodí IV. řádu", "4th-order basin"), f.bezpecne(d.hlgp4 ?? "–")],
       [pojem("plocha_povodi", t("Plocha povodí", "Basin area")), d.plocha_povodi_km2 ? `${f.cislo(d.plocha_povodi_km2)} km²` : "–"],
-      [t("Souřadnice", "Coordinates"), d.lat !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
+      [t("Souřadnice", "Coordinates"), d.lat !== null && d.lon !== null ? `${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}` : "–"],
       [t("Aktualizace katalogu ČHMÚ", "CHMI catalogue updated"), f.denACas(d.katalog)],
     ];
     const podle = d.spa_podle === "Q" ? t("průtoku", "discharge") : t("vodního stavu", "water level");
@@ -1033,9 +1075,10 @@ export function jeKratkeObdobi(n) {
 export function dnyPrekroceni(q, mDenni) {
   const body = [...mDenni].filter((r) => r.q !== null).sort((a, b) => a.m - b.m);
   if (!body.length) return null;
-  const dni = (n) => t(`${n} dní v roce`, `${n} days a year`);
+  const dni = (n) => `${f.pocet(n, ["den", "dny", "dní"], ["day", "days"])} ${t("v roce", "a year")}`;
   if (q > body[0].q) return `${t("méně než", "less than")} ${dni(body[0].m)}`;
   if (q < body[body.length - 1].q) return `${t("více než", "more than")} ${dni(body[body.length - 1].m)}`;
+  if (body.length === 1) return `${t("přibližně", "approx.")} ${dni(Math.round(body[0].m))}`;
   for (let i = 1; i < body.length; i++) {
     const [a, b] = [body[i - 1], body[i]];
     if (q <= a.q && q >= b.q) {
@@ -1044,6 +1087,14 @@ export function dnyPrekroceni(q, mDenni) {
     }
   }
   return null;
+}
+
+function jePlatneDatum(text) {
+  if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const [r, m, d] = text.split("-").map(Number);
+  if (r < 1800 || r > 2200) return false;
+  const dt = new Date(Date.UTC(r, m - 1, d));
+  return dt.getUTCFullYear() === r && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
 // expirovaná předpověď IMGW: podle stáří rozlišujeme víkendovou pauzu od stanic bez pravidelné předpovědi

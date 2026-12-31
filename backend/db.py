@@ -165,7 +165,16 @@ CREATE TABLE IF NOT EXISTS source_check (
     source          TEXT NOT NULL PRIMARY KEY,   -- imgw_vystrahy
     checked_ts      TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- pokrývající index pro výpočet SNQ a měsíčních normálů IMGW přes všechny stanice
+CREATE INDEX IF NOT EXISTS idx_period_imgw_norm
+    ON period_imgw (quantity, stat, period, hydro_year, station_id, value);
 """
+
+INDEX_PERIOD_IMGW = (
+    "CREATE INDEX IF NOT EXISTS idx_period_imgw_norm "
+    "ON period_imgw (quantity, stat, period, hydro_year, station_id, value)"
+)
 
 
 class StaraDatabaze(Exception):
@@ -192,18 +201,48 @@ def pripoj(cesta: str = VYCHOZI_DATABAZE) -> sqlite3.Connection:
                 "Smažte ten soubor a naplňte databázi znovu ze stažených souborů.")
 
         if cesta != ":memory:":
-            # WAL dovolí číst z API a zároveň zapisovat z pipeline
-            spojeni.execute("PRAGMA journal_mode = WAL")
-        if pocet_tabulek > 0 and verze in PREVODITELNE:
-            _preved(spojeni)
-        spojeni.executescript(SCHEMA)
-        if verze != VERZE_STAVBY:
-            # zapisovat jen při migraci, zbytečně by to jinak zamykalo DB
-            spojeni.execute(f"PRAGMA user_version = {VERZE_STAVBY}")
+            # WAL dovolí číst z API a zároveň zapisovat z pipeline (měníme jen když ještě není WAL)
+            rezim = spojeni.execute("PRAGMA journal_mode").fetchone()[0]
+            if str(rezim).lower() != "wal":
+                spojeni.execute("PRAGMA journal_mode = WAL")
+
+        ma_index = (pocet_tabulek > 0 and verze == VERZE_STAVBY and spojeni.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_period_imgw_norm'"
+        ).fetchone() is not None)
+        if pocet_tabulek == 0 or verze != VERZE_STAVBY or not ma_index:
+            pred_izolaci = spojeni.isolation_level
+            spojeni.isolation_level = None
+            try:
+                spojeni.execute("BEGIN IMMEDIATE")
+                try:
+                    if pocet_tabulek > 0 and verze in PREVODITELNE:
+                        _preved(spojeni)
+                    if pocet_tabulek == 0 or verze != VERZE_STAVBY:
+                        _spust_ddl(spojeni, SCHEMA)
+                        spojeni.execute(f"PRAGMA user_version = {VERZE_STAVBY}")
+                    else:
+                        spojeni.execute(INDEX_PERIOD_IMGW)
+                    spojeni.execute("COMMIT")
+                except BaseException:
+                    if spojeni.in_transaction:
+                        spojeni.execute("ROLLBACK")
+                    raise
+            finally:
+                spojeni.isolation_level = pred_izolaci
     except Exception:
         spojeni.close()
         raise
     return spojeni
+
+
+def _spust_ddl(spojeni: sqlite3.Connection, sql: str) -> None:
+    casti = []
+    for radek in sql.splitlines():
+        casti.append(radek)
+        prikaz = "\n".join(casti)
+        if sqlite3.complete_statement(prikaz) and prikaz.strip():
+            spojeni.execute(prikaz)
+            casti.clear()
 
 
 # migrace staršího schématu (nové tabulky založí SCHEMA, tady jen idempotentní ALTER)

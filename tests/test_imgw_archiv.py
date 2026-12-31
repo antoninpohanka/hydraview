@@ -421,6 +421,36 @@ class TestDenni(SeSouborem):
                                                 f'CHAŁUPKI,"{CHALUPKI}",Odra (1),"2025","01","02",166,,,"11"']))
         self.assertIn("codz_2025.zip, řádek č. 2: první pole 'CHAŁUPKI' není číslo stanice", str(chyba.exception))
 
+    def test_bom_uprostred_souboru_a_ojedinele_vadne_id(self):
+        # některé měsíční archivy telemetrie a denních dat mají UTF-8 BOM uprostřed souboru nebo ojedinělý rozbitý řádek
+        platne = [radek_2025(CIZI, 2025, 1, (den % 28) + 1, 100, "", "", 11) for den in range(25)]
+        radky = [platne[0], "\ufeff" + radek_2025(CHALUPKI, 2025, 1, 2, 165, "21.400", "", 11)] + platne[1:] + [
+            'rozbity-radek,CHAŁUPKI,Odra (1),"2025","01","03",166,,,"11"']
+        with self.assertLogs(imgw_archiv.log, "WARNING") as zaznam:
+            mereni, souhrn = self.precti(denni("codz_2025.zip", radky, kodovani="utf-8"))
+            souhrn.varuj()
+        self.assertEqual(mereni, [("IMGW-149180020", "HD", "2024-11-02T00:00:00Z", 165.0),
+                                  ("IMGW-149180020", "QD", "2024-11-02T00:00:00Z", 21.4),
+                                  ("IMGW-149180020", "TD", "2024-11-02T00:00:00Z", None)])
+        self.assertEqual(souhrn.vadnych_id, 1)
+        self.assertIn("poškozeným číslem stanice", "\n".join(zaznam.output))
+
+    def test_duplicitni_den_s_prazdnym_prvnim_radkem_nesmaze_platnou_hodnotu(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        ciselnik(spojeni)
+        load.zapis_ciselniku(spojeni, rozeber_metadata(historicky_ciselnik()))
+        load.zapis(spojeni, rozeber_imgw(obal_imgw(zaznam_imgw(CHALUPKI))))
+        data = denni("codz_2025.zip", [
+            radek_2025(CHALUPKI, 2025, 1, 1, 165, "", "", 11),
+            radek_2025(CHALUPKI, 2025, 1, 1, 165, "21.400", "", 11),
+        ])
+        with self.assertLogs(imgw_archiv.log, "WARNING"):
+            imgw_archiv.zapis_soubor(spojeni, self.uloz("codz_2025.zip", data), STANICE, jmeno="codz_2025.zip")
+        self.assertEqual(spojeni.execute(
+            "SELECT tscon_id, value FROM observation WHERE station_id = ? AND ts = '2024-11-01T00:00:00Z' ORDER BY 1",
+            ("IMGW-149180020",)).fetchall(), [("HD", 165.0), ("QD", 21.4)])
+
     def test_archiv_s_vice_soubory(self):
         with self.assertRaises(ChybaFormatu) as chyba:
             self.precti(zip_bajty({"codz_2025.csv": b"", "zjaw_2025.csv": b""}))

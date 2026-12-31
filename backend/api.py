@@ -2,6 +2,8 @@
 # Spuštění: python -m backend.api  (dokumentace běží na /docs)
 
 import argparse
+import asyncio
+import logging
 import mimetypes
 import multiprocessing
 import os
@@ -9,8 +11,10 @@ import signal
 import sqlite3
 import sys
 import threading
+import weakref
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
@@ -22,8 +26,12 @@ from fastapi.staticfiles import StaticFiles
 
 from backend import analyza, db, dotazy, export
 
+log = logging.getLogger(__name__)
+
 VERZE = "1.4"
 MAX_RADKU_EXPORTU = 1_000_000        # limit listu v Excelu je 1 048 576
+MAX_SOUBEZNYCH_EXPORTU = 4
+LIMIT_EXPORTU_S = 120
 
 POPIS_API = """
 Data o vodních stavech, průtocích a teplotě vody na stanicích povodí Odry v Česku (ČHMÚ) a v Polsku (IMGW-PIB).
@@ -233,22 +241,37 @@ def ledove_jevy(stanice_id: OznaceniStanice, spojeni: Spojeni, rok: Annotated[in
 
 @router.get("/stanice/{stanice_id}/export", tags=["data"],
             summary="Stažení řady jako CSV (pro programy) nebo XLSX (pro Excel)")
-def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
-                velicina: ParametrVelicina = "H", od: ParametrOd = None, do: ParametrDo = None,
-                krok: ParametrKrok = "auto",
-                format_souboru: Annotated[Literal["csv", "xlsx"], Query(
-                    alias="format", description="csv = čárka a desetinná tečka, UTF-8; xlsx = Excel")] = "csv",
-                jazyk: Annotated[Literal["cs", "en"], Query(
-                    description="jazyk záhlaví a listu s informacemi (stránka posílá svůj)")] = "cs"):
-    s = _stanice_nebo_404(spojeni, stanice_id)
+async def export_rady(stanice_id: OznaceniStanice, request: Request,
+                      velicina: ParametrVelicina = "H", od: ParametrOd = None, do: ParametrDo = None,
+                      krok: ParametrKrok = "auto",
+                      format_souboru: Annotated[Literal["csv", "xlsx"], Query(
+                          alias="format", description="csv = čárka a desetinná tečka, UTF-8; xlsx = Excel")] = "csv",
+                      jazyk: Annotated[Literal["cs", "en"], Query(
+                          description="jazyk záhlaví a listu s informacemi (stránka posílá svůj)")] = "cs"):
+    # kontrola parametrů a vyhledání stanice bez držení otevřené čtecí transakce po dobu běhu exportu
+    od_cas = dotazy.precti_cas(od, "od") if od is not None else None
+    do_cas = dotazy.precti_cas(do, "do", konec_dne=True) if do is not None else None
+    if od_cas and do_cas and od_cas > do_cas:
+        raise dotazy.ChybaParametru("od musí být dřív než do")
+    spojeni = dotazy.otevri_pro_cteni(request.app.state.databaze)
     try:
-        uloha = _proces_exportu().submit(export.vytvor, request.app.state.databaze, s, velicina, od, do,
-                                         krok, format_souboru, MAX_RADKU_EXPORTU, jazyk)
-        obsah, typ, jmeno = uloha.result()
-    except BrokenProcessPool:
-        _zrus_proces_exportu()
-        raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
-                                                    "příkazem python -m backend.api a export zkuste znovu") from None
+        s = _stanice_nebo_404(spojeni, stanice_id)
+    finally:
+        spojeni.close()
+
+    async with _semafor_exportu():
+        pool, uloha = _odesli_export(export.vytvor, request.app.state.databaze, s, velicina, od, do,
+                                     krok, format_souboru, MAX_RADKU_EXPORTU, jazyk)
+        try:
+            obsah, typ, jmeno = await asyncio.wait_for(asyncio.wrap_future(uloha), timeout=LIMIT_EXPORTU_S)
+        except asyncio.TimeoutError:
+            uloha.cancel()
+            raise HTTPException(status_code=504,
+                                detail="export trval příliš dlouho; zvolte kratší období nebo delší krok") from None
+        except BrokenProcessPool:
+            _zrus_proces_exportu(pool)
+            raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
+                                                        "příkazem python -m backend.api a export zkuste znovu") from None
     return Response(content=obsah, media_type=typ,
                     headers={"Content-Disposition": f'attachment; filename="{jmeno}"'})
 
@@ -256,21 +279,32 @@ def export_rady(stanice_id: OznaceniStanice, request: Request, spojeni: Spojeni,
 # Worker pro exporty (vznikne až při prvním exportu, aby se zbytečně nespouštěl při startu)
 _proces = None
 _zamek_procesu = threading.Lock()
+_semafory_exportu: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
-def _proces_exportu() -> ProcessPoolExecutor:
+def _semafor_exportu() -> asyncio.Semaphore:
+    smycka = asyncio.get_running_loop()
+    semafor = _semafory_exportu.get(smycka)
+    if semafor is None:
+        semafor = asyncio.Semaphore(MAX_SOUBEZNYCH_EXPORTU)
+        _semafory_exportu[smycka] = semafor
+    return semafor
+
+
+def _odesli_export(*args):
     global _proces
     with _zamek_procesu:
         if _proces is None:
             _proces = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
                                           initializer=_bez_ctrl_c)
-        return _proces
+        pool = _proces
+        return pool, pool.submit(*args)
 
 
-def _zrus_proces_exportu() -> None:
+def _zrus_proces_exportu(jen_pool=None) -> None:
     global _proces
     with _zamek_procesu:
-        if _proces is not None:
+        if _proces is not None and (jen_pool is None or _proces is jen_pool):
             _proces.shutdown(wait=False)
             _proces = None
 
@@ -290,12 +324,25 @@ def _databaze_nedostupna(request: Request, chyba: Exception) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": str(chyba)})
 
 
+def _chyba_databaze(request: Request, chyba: Exception) -> JSONResponse:
+    log.error("chyba databáze při %s: %s", request.url.path, chyba)
+    return JSONResponse(status_code=503, content={"detail": "databáze je dočasně nedostupná nebo ji nejde přečíst"})
+
+
 def _chyba_exportu(request: Request, chyba: Exception) -> JSONResponse:
     return JSONResponse(status_code=500, content={"detail": str(chyba)})
 
 
 def _na_dokumentaci():
     return RedirectResponse("/docs")
+
+
+@asynccontextmanager
+async def _zivotnost(_app: FastAPI):
+    try:
+        yield
+    finally:
+        _zrus_proces_exportu()
 
 
 # no-cache u statických souborů, ať prohlížeč po změně kódu nenačítá staré JS/CSS
@@ -307,7 +354,7 @@ class SouboryStranky(StaticFiles):
 
 
 def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = "frontend") -> FastAPI:
-    app = FastAPI(title="Hydrologická data povodí Odry", version=VERZE, description=POPIS_API)
+    app = FastAPI(title="Hydrologická data povodí Odry", version=VERZE, description=POPIS_API, lifespan=_zivotnost)
     app.state.databaze = databaze
 
     app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -315,6 +362,7 @@ def vytvor_aplikaci(databaze: str = db.VYCHOZI_DATABAZE, frontend: str | None = 
                        expose_headers=["Content-Disposition"])
     app.add_exception_handler(dotazy.ChybaParametru, _chyba_parametru)
     app.add_exception_handler(dotazy.DatabazeNedostupna, _databaze_nedostupna)
+    app.add_exception_handler(sqlite3.Error, _chyba_databaze)
     app.add_exception_handler(export.ChybaExportu, _chyba_exportu)
     app.include_router(router)
 

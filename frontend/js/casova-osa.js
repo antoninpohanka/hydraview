@@ -66,9 +66,10 @@ function rozdil(vetsi, mensi, jednotka) {
 function zacatek(cas, jednotka, denTydne) {
   const d = new Date(cas);
   switch (jednotka) {
-    case "second": d.setMilliseconds(0); break;
-    case "minute": d.setSeconds(0, 0); break;
-    case "hour": d.setMinutes(0, 0, 0); break;
+    // poddenní jednotky počítáme odečtením zbytku ms, ať při podzimním přechodu DST neskočí o hodinu zpět
+    case "second": return cas - d.getMilliseconds();
+    case "minute": return cas - (d.getSeconds() * 1000 + d.getMilliseconds());
+    case "hour": return cas - ((d.getMinutes() * 60 + d.getSeconds()) * 1000 + d.getMilliseconds());
     case "day": d.setHours(0, 0, 0, 0); break;
     case "week":
     case "isoWeek": {

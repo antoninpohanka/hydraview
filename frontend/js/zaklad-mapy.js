@@ -46,12 +46,22 @@ function nactiGeojson(soubor) {
   return nactene.get(soubor);
 }
 
+// výběr stanice myší i klávesnicí (Leaflet dává značce roli tlačítka, ale na Enter a mezerník sám nereaguje)
+export function naVyber(znackaMapy, vyber) {
+  znackaMapy.on("click", vyber);
+  znackaMapy.on("keydown", ({ originalEvent: u }) => {
+    if (u.key !== "Enter" && u.key !== " ") return;
+    u.preventDefault();
+    vyber();
+  });
+}
+
 export class ZakladMapy {
   #popisky = null;
 
   // viditelnost: vrstvy s posuvníkem v pořadí v panelu a jejich výchozí hodnota v procentech
   // klic: pod čím si prohlížeč nastavení posuvníků pamatuje, predpona: odlišuje id posuvníků, když jsou mapy dvě
-  constructor(prvek, { viditelnost, klic, predpona = "" }) {
+  constructor(prvek, { viditelnost, klic, predpona = "", dvojdotykZoom = true }) {
     this.prvek = prvek;
     this.klic = klic;
     this.predpona = predpona;
@@ -61,7 +71,10 @@ export class ZakladMapy {
     this.povodi = new Map();       // poskytovatel -> vrstva Leafletu s obrysy
     this.poskytovatele = new Set();   // čí stanice mapa ukazuje (kvůli uvedení zdroje)
 
-    this.mapa = L.map(prvek, { zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17 });
+    this.mapa = L.map(prvek, {
+      zoomControl: false, doubleClickZoom: false, minZoom: 6, maxZoom: 17,
+      zoomSnap: 0.5, zoomDelta: 0.5, wheelPxPerZoomLevel: 180,
+    });
     this.#popisky = hlidejPopisky(this.mapa, prvek, L);
     // prázdná plocha SVG s řekami nesmí zakrýt povodí pod sebou, samotné čáry myš dál zachytí
     for (const [vrstva, { poradi }] of Object.entries(VODA)) this.pridejPodokno(vrstva, poradi);
@@ -80,7 +93,11 @@ export class ZakladMapy {
     this.#priblizeni();
     this.#panelVrstev();
     this.#meritko();
-    this.#dvojdotykZoom(prvek);
+    if (dvojdotykZoom) this.#dvojdotykZoom(prvek);
+  }
+
+  zavriPopisek() {
+    this.#popisky?.zavri();
   }
 
   pridejPodokno(jmeno, poradi) {
@@ -255,8 +272,9 @@ export class ZakladMapy {
       if (!stav?.moved) return;
       potlacKlikDo = Date.now() + 350;
       if (!dokoncitZoom) return;
-      if (mapa.options.zoomAnimation) mapa._animateZoom(stav.center, stav.zoom, true, false);
-      else mapa._move(stav.center, stav.zoom)._moveEnd(true);
+      const cilovyZoom = mapa._limitZoom(stav.zoom);
+      if (mapa.options.zoomAnimation) mapa._animateZoom(stav.center, cilovyZoom, true, false);
+      else mapa._resetView(stav.center, cilovyZoom);
     };
 
     prvek.addEventListener("click", (u) => {
@@ -380,15 +398,30 @@ export class ZakladMapy {
     }
   }
 
-  // na desktopu jsou panely otevřené hned, na mobilu se navzájem zavírají
+  // na desktopu jsou panely otevřené hned, na mobilu se navzájem zavírají (při zúžení se sbalí, po rozšíření se vrátí)
   otevirani(obal) {
-    (this.panely ??= []).push(obal);
-    const prepni = (otevrit) => {
+    if (!this.panely) {
+      this.panely = [];
+      let bylaSiroka = this.siroka;
+      let otevrene = [];
+      new ResizeObserver(() => {
+        // mapa na skryté záložce má nulovou šířku, ta se za zúžení nepočítá
+        if (!this.prvek.offsetWidth || this.siroka === bylaSiroka) return;
+        bylaSiroka = !bylaSiroka;
+        if (!bylaSiroka) otevrene = this.panely.filter((panel) => panel.classList.contains("otevrena"));
+        for (const panel of otevrene) panel.classList.toggle("otevrena", bylaSiroka);
+      }).observe(this.prvek);
+    }
+    this.panely.push(obal);
+    const otevritBtn = obal.querySelector(".legenda-tlacitko");
+    const zavritBtn = obal.querySelector(".legenda-hlava button");
+    const prepni = (otevrit, presunFokus = false) => {
       if (otevrit && !this.siroka) for (const panel of this.panely) panel.classList.remove("otevrena");
       obal.classList.toggle("otevrena", otevrit);
+      if (presunFokus) (otevrit ? zavritBtn : otevritBtn)?.focus();
     };
-    obal.querySelector(".legenda-tlacitko").addEventListener("click", () => prepni(true));
-    obal.querySelector(".legenda-hlava button").addEventListener("click", () => prepni(false));
+    otevritBtn.addEventListener("click", () => prepni(true, true));
+    zavritBtn.addEventListener("click", () => prepni(false, true));
     prepni(this.siroka);
   }
 
@@ -491,7 +524,7 @@ const vzorReky = (vrstva) => `<svg class="vzor-reky vzor-${vrstva}" viewBox="0 0
   <path class="voda-lem" d="M3 9c5-6 9-6 13-2s8 4 13-2"/><path class="voda-jadro" d="M3 9c5-6 9-6 13-2s8 4 13-2"/></svg>`;
 
 // chybějící nebo poškozené hodnoty nahradí výchozí, zbytek omezí na 0 až 100 a zaokrouhlí na krok
-export function viditelnostZTextu(text, vychozi = { stanice: 100, reka: 100, pritoky: 100 }) {
+export function viditelnostZTextu(text, vychozi = { stanice: 70, reka: 100, pritoky: 50 }) {
   let ulozene = null;
   try { ulozene = JSON.parse(text); } catch { /* poškozený záznam */ }
   return Object.fromEntries(Object.entries(vychozi).map(([vrstva, zaklad]) => {
@@ -647,12 +680,17 @@ export function hlidejPopisky(mapa, prvek, leaflet = window.L, volby = {}) {
     }
   };
 
+  const priKlikuMapy = (u) => {
+    if (!vrstvaPopisku(prvek, mapa, u.originalEvent?.target)) zavri();
+  };
+
   mapa.on("tooltipopen", priOtevreni);
   mapa.on("tooltipclose", priZavreni);
   mapa.on("dragstart", priZacatkuTazeni);
   mapa.on("movestart zoomstart", zavri);
   mapa.on("move", priPohybu);
   mapa.on("moveend", priKonciPohybu);
+  mapa.on("click", priKlikuMapy);
 
   const ac = new AbortController();
   const { signal } = ac;
@@ -664,6 +702,8 @@ export function hlidejPopisky(mapa, prvek, leaflet = window.L, volby = {}) {
       kurzor = { clientX: u.clientX, clientY: u.clientY };
     } else {
       kurzor = null;
+      const vrstva = vrstvaPopisku(prvek, mapa, u.target);
+      if (otevreny && otevreny._source !== vrstva) zavri();
     }
   }, { passive: true, signal });
 
@@ -713,6 +753,7 @@ export function hlidejPopisky(mapa, prvek, leaflet = window.L, volby = {}) {
       mapa.off("movestart zoomstart", zavri);
       mapa.off("move", priPohybu);
       mapa.off("moveend", priKonciPohybu);
+      mapa.off("click", priKlikuMapy);
       zavri();
       delete mapa._potlacitPopisky;
     },

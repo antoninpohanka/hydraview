@@ -132,6 +132,7 @@ JEVY_VYSTRAH = {
 PREDSTIHY = (24, 48, 72)
 DNI_PRESNOSTI = 365
 PREDPOVED_IMGW_DNI = timedelta(days=14)   # stanice, u kterých IMGW naposledy předpovídal dřív, v přehledu nejsou
+PREDPOVED_CHMU_DNI = timedelta(days=14)   # totéž pro ČHMÚ (vyřadí zrušené/dlouho neaktualizované předpovědi)
 
 TENDENCE = {
     "rychle_klesajici": "rychle klesající",
@@ -393,42 +394,45 @@ def _jednotky(spojeni) -> dict:
 
 
 # limity podle stanic: ČHMÚ stupně SPA a sucho, IMGW výstražný/poplachový stav z API a SNQ z charakteristik
-def _limity(spojeni, stanice_id: str | None = None) -> dict:
+def _limity(spojeni, stanice_id: str | None = None, zdroj: str | None = None, bez_snq: bool = False) -> dict:
     jednotky = _jednotky(spojeni)
     vysledek = {}
-    for (station_id, quantity, dry, spa1, spa2, spa3, q50, source_created) in spojeni.execute("""
-            SELECT station_id, quantity, dry, spa1, spa2, spa3, q50, source_created
-            FROM station_limit
-            WHERE station_id IN (SELECT station_id FROM station
-                                 WHERE (? IS NULL AND chp_2 IS NOT NULL) OR station_id = ?)
-            """, (stanice_id, stanice_id)):
-        vysledek.setdefault(station_id, {})[quantity] = {
-            "jednotka": jednotky.get(quantity),
-            "sucho": dry,
-            "spa1": spa1,
-            "spa2": spa2,
-            "spa3": spa3,
-            "q50": q50,
-            "katalog": source_created,
-        }
-    for station_id, vystrazny, poplachovy, source_created in spojeni.execute("""
-            SELECT station_id, warning_cm, alarm_cm, source_created FROM station_imgw
-            WHERE (? IS NULL AND basin IS NOT NULL) OR station_id = ?
-            """, (stanice_id, stanice_id)):
-        if vystrazny is not None or poplachovy is not None:
-            vysledek.setdefault(station_id, {})["H"] = {
-                "jednotka": jednotky.get("H"),
-                "vystrazny": vystrazny,
-                "poplachovy": poplachovy,
+    if zdroj in (None, "chmu"):
+        for (station_id, quantity, dry, spa1, spa2, spa3, q50, source_created) in spojeni.execute("""
+                SELECT station_id, quantity, dry, spa1, spa2, spa3, q50, source_created
+                FROM station_limit
+                WHERE station_id IN (SELECT station_id FROM station
+                                     WHERE (? IS NULL AND chp_2 IS NOT NULL) OR station_id = ?)
+                """, (stanice_id, stanice_id)):
+            vysledek.setdefault(station_id, {})[quantity] = {
+                "jednotka": jednotky.get(quantity),
+                "sucho": dry,
+                "spa1": spa1,
+                "spa2": spa2,
+                "spa3": spa3,
+                "q50": q50,
                 "katalog": source_created,
             }
-    for station_id, snq, let in _snq_imgw(spojeni, stanice_id):
-        vysledek.setdefault(station_id, {})["Q"] = {
-            "jednotka": jednotky.get("Q"),
-            "sucho": _zaokrouhli(snq),
-            "obdobi": OBDOBI_NORMALU,
-            "let": let,
-        }
+    if zdroj in (None, "imgw"):
+        for station_id, vystrazny, poplachovy, source_created in spojeni.execute("""
+                SELECT station_id, warning_cm, alarm_cm, source_created FROM station_imgw
+                WHERE (? IS NULL AND basin IS NOT NULL) OR station_id = ?
+                """, (stanice_id, stanice_id)):
+            if vystrazny is not None or poplachovy is not None:
+                vysledek.setdefault(station_id, {})["H"] = {
+                    "jednotka": jednotky.get("H"),
+                    "vystrazny": vystrazny,
+                    "poplachovy": poplachovy,
+                    "katalog": source_created,
+                }
+        if not bez_snq:
+            for station_id, snq, let in _snq_imgw(spojeni, stanice_id):
+                vysledek.setdefault(station_id, {})["Q"] = {
+                    "jednotka": jednotky.get("Q"),
+                    "sucho": _zaokrouhli(snq),
+                    "obdobi": OBDOBI_NORMALU,
+                    "let": let,
+                }
     return vysledek
 
 
@@ -446,8 +450,11 @@ def _snq_imgw(spojeni, stanice_id: str | None = None) -> list[tuple]:
 
 
 def seznam_stanic(spojeni, povodi: str | None = None, zdroj: str | None = None) -> list[dict]:
+    zdroj_limitu = zdroj
+    if zdroj_limitu is None and povodi:
+        zdroj_limitu = "imgw" if povodi.startswith("PL-") else "chmu"
     nejnovejsi = {kod: nejnovejsi_mereni(spojeni, kod) for kod in ZDROJE if zdroj in (None, kod)}
-    limity = _limity(spojeni)
+    limity = _limity(spojeni, zdroj=zdroj_limitu)
     radky = spojeni.execute(f"""
         SELECT {SLOUPCE_STANICE} FROM {TABULKY_STANICE}
         WHERE {V_PLATFORME} AND (:povodi IS NULL OR COALESCE(s.chp_2, i.basin) = :povodi)
@@ -503,7 +510,7 @@ def detail_stanice(spojeni, oznaceni: str) -> dict | None:
     if s is None:
         return None
     s["povodi_nazev"] = nazev_povodi(s["povodi"])
-    s["limity"] = _limity(spojeni, s["id"]).get(s["id"], {})
+    s["limity"] = _limity(spojeni, s["id"], zdroj=s["zdroj"]).get(s["id"], {})
 
     aktualni, posledni = _aktualni(spojeni, s, s["limity"], nejnovejsi_mereni(spojeni, s["zdroj"]))
     aktualni["posledni"] = {v: ({"cas": p[0], "hodnota": p[1]} if p else None) for v, p in posledni.items()}
@@ -547,19 +554,25 @@ def _rady(spojeni, stanice_id: str) -> list[dict]:
     rady = []
     for kod, nazev, jednotka in spojeni.execute(
             "SELECT tscon_id, name, unit FROM indicator ORDER BY tscon_id").fetchall():
-        od, do, pocet = spojeni.execute("""
-            SELECT MIN(ts), MAX(ts), COUNT(*) FROM observation
+        # oddělený seek přes PK index (O(log N) místo skenu milionů řádků kvůli COUNT(*))
+        od = spojeni.execute("""
+            SELECT ts FROM observation
             WHERE station_id = ? AND tscon_id = ?
+            ORDER BY ts ASC LIMIT 1
         """, (stanice_id, kod)).fetchone()
-        if pocet:
+        if od is not None:
+            do = spojeni.execute("""
+                SELECT ts FROM observation
+                WHERE station_id = ? AND tscon_id = ?
+                ORDER BY ts DESC LIMIT 1
+            """, (stanice_id, kod)).fetchone()
             rady.append({
                 "ukazatel": kod,
                 "nazev": nazev,
                 "jednotka": jednotka,
                 "overeno": kod not in PROVOZNI.values(),
-                "hodnot": pocet,
-                "od": od,
-                "do": do,
+                "od": od[0],
+                "do": do[0],
             })
     return rady
 
@@ -606,8 +619,14 @@ def rocni_imgw(spojeni, stanice_id: str, velicina: str) -> dict:
         r["pulroku"].add((obdobi, stat))
         if stat == 1 and (r["minimum"] is None or hodnota < r["minimum"]):
             r.update(minimum=hodnota, minimum_od=od)
-        elif stat == 3 and (r["maximum"] is None or hodnota > r["maximum"]):
-            r.update(maximum=hodnota, maximum_od=od, maximum_vyskytu=vyskytu)
+        elif stat == 3:
+            if r["maximum"] is None or hodnota > r["maximum"]:
+                r.update(maximum=hodnota, maximum_od=od, maximum_vyskytu=vyskytu)
+            elif hodnota == r["maximum"]:
+                if r["maximum_vyskytu"] is not None and vyskytu is not None:
+                    r["maximum_vyskytu"] += vyskytu
+                else:
+                    r["maximum_vyskytu"] = None
     for r in roky.values():
         pulroky = r.pop("pulroku")
         r["uplny_minimum"] = {(13, 1), (14, 1)} <= pulroky
@@ -880,25 +899,45 @@ def _nacti_body(spojeni, stanice_id, velicina, krok, zacatek, konec, max_bodu) -
 
     body = {}
     puvod = {}
+    delka_useku = {"hodina": timedelta(hours=max_bodu + 1), "den": timedelta(days=max_bodu + 1)}.get(krok)
     for kod, krok_rady, overeno in _zdroje(velicina, krok):
         prepocet = krok_rady != krok               # min/max má smysl jen u přepočítaných průměrů
-        for obdobi, prumer, nejmensi, nejvetsi in spojeni.execute(f"""
-                SELECT {KLIC_OBDOBI[krok]} AS obdobi, AVG(value), MIN(value), MAX(value)
-                FROM observation
-                WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts < ?
-                GROUP BY obdobi
-                """, (stanice_id, kod, od_text, do_text)):
-            dosavadni = body.get(obdobi)
-            if dosavadni is not None and (dosavadni["hodnota"] is not None or prumer is None):
-                continue                           # přednostní řada už toto období vyplnila
-            body[obdobi] = {
-                "cas": obdobi,
-                "hodnota": _zaokrouhli(prumer) if prepocet else prumer,
-                "min": nejmensi if prepocet else None,
-                "max": nejvetsi if prepocet else None,
-                "overeno": overeno,
-            }
-            puvod[obdobi] = kod
+        prvni = spojeni.execute("""
+            SELECT ts FROM observation
+            WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts < ?
+            ORDER BY ts ASC LIMIT 1
+        """, (stanice_id, kod, od_text, do_text)).fetchone()
+        if prvni is None:
+            continue
+        posledni = spojeni.execute("""
+            SELECT ts FROM observation
+            WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts < ?
+            ORDER BY ts DESC LIMIT 1
+        """, (stanice_id, kod, od_text, do_text)).fetchone()
+        usek_od = _zacatek_obdobi(z_textu(prvni[0]), krok)
+        konec_rady = min(konec, _dalsi_obdobi(_zacatek_obdobi(z_textu(posledni[0]), krok), krok))
+        while usek_od < konec_rady:
+            usek_do = min(konec_rady, usek_od + delka_useku) if delka_useku is not None else konec_rady
+            for obdobi, prumer, nejmensi, nejvetsi in spojeni.execute(f"""
+                    SELECT {KLIC_OBDOBI[krok]} AS obdobi, AVG(value), MIN(value), MAX(value)
+                    FROM observation
+                    WHERE station_id = ? AND tscon_id = ? AND ts >= ? AND ts < ?
+                    GROUP BY obdobi
+                    LIMIT ?
+                    """, (stanice_id, kod, na_text(usek_od), na_text(usek_do), max_bodu + 1)):
+                dosavadni = body.get(obdobi)
+                if dosavadni is not None and (dosavadni["hodnota"] is not None or prumer is None):
+                    continue                           # přednostní řada už toto období vyplnila
+                body[obdobi] = {
+                    "cas": obdobi,
+                    "hodnota": _zaokrouhli(prumer) if prepocet else prumer,
+                    "min": nejmensi if prepocet else None,
+                    "max": nejvetsi if prepocet else None,
+                    "overeno": overeno,
+                }
+                puvod[obdobi] = kod
+                _hlidej_pocet(len(body), max_bodu)
+            usek_od = usek_do
     _hlidej_pocet(len(body), max_bodu)
     return [body[k] for k in sorted(body)], Counter(puvod.values())
 
@@ -910,20 +949,21 @@ def _hlidej_pocet(pocet: int, max_bodu: int) -> None:
 
 def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str | None = None,
          krok: str = "auto", max_bodu: int = MAX_BODU) -> dict:
-    od_cas = precti_cas(od, "od") if od else None
-    do_cas = precti_cas(do, "do", konec_dne=True) if do else None
+    od_cas = precti_cas(od, "od") if od is not None else None
+    do_cas = precti_cas(do, "do", konec_dne=True) if do is not None else None
     if od_cas and do_cas and od_cas > do_cas:
         raise ChybaParametru("od musí být dřív než do")
 
-    # hledáme po řadách (přes PK index je to rychlé)
+    # hledáme po řadách odpovídajících kroku (přes PK index je to rychlé)
+    kandidati = ([(kod, krok_rady) for kod, (v, krok_rady, _) in RADY.items() if v == velicina]
+                 if krok == "auto" else [(kod, krok_rady) for kod, krok_rady, _ in _zdroje(velicina, krok)])
     posledni, krok_posledni = None, "puvodni"
-    for kod, (v, krok_rady, _) in RADY.items():
-        if v == velicina:
-            cas = spojeni.execute("SELECT MAX(ts) FROM observation WHERE station_id = ? AND tscon_id = ?",
-                                  (stanice_id, kod)).fetchone()[0]
-            if cas is not None and (posledni is None or cas > posledni):
-                posledni, krok_posledni = cas, krok_rady
-    okno = VYCHOZI_OKNA[krok_posledni]
+    for kod, krok_rady in kandidati:
+        cas = spojeni.execute("SELECT MAX(ts) FROM observation WHERE station_id = ? AND tscon_id = ?",
+                              (stanice_id, kod)).fetchone()[0]
+        if cas is not None and (posledni is None or cas > posledni):
+            posledni, krok_posledni = cas, krok_rady
+    okno = VYCHOZI_OKNA[krok_posledni if krok == "auto" else krok]
 
     zacatek = konec = None
     if do_cas is not None:
@@ -968,7 +1008,16 @@ def rada(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
 
 # Předpovědi
 
-def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = None) -> dict | None:
+def _nazev_predpovedi(spojeni, stanice_id: str, kod: str) -> tuple:
+    nazev, jednotka = _ukazatel(spojeni, kod)
+    radek = spojeni.execute("SELECT provider FROM station WHERE station_id = ?", (stanice_id,)).fetchone()
+    if radek is not None and radek[0] == "IMGW":
+        nazev = NAZEV_PREDPOVEDI_IMGW          # v katalogu ČHMÚ je to "Modelová předpověď", komunikát o modelu nemluví
+    return nazev, jednotka
+
+
+def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = None,
+              limity: dict | None = None) -> dict | None:
     kod = velicina + "_F"
     if pocatek is None:
         pocatek_text = spojeni.execute("""
@@ -987,16 +1036,14 @@ def predpoved(spojeni, stanice_id: str, velicina: str, pocatek: str | None = Non
     if pocatek is not None and not body:
         return None
 
-    nazev, jednotka = _ukazatel(spojeni, kod)
-    if spojeni.execute("SELECT provider FROM station WHERE station_id = ?", (stanice_id,)).fetchone()[0] == "IMGW":
-        nazev = NAZEV_PREDPOVEDI_IMGW          # v katalogu ČHMÚ je to "Modelová předpověď", komunikát o modelu nemluví
+    nazev, jednotka = _nazev_predpovedi(spojeni, stanice_id, kod)
     return {
         "stanice": stanice_id,
         "velicina": velicina,
         "nazev": nazev,
         "jednotka": jednotka,
         "pocatek": pocatek_text,
-        "nejvyssi": _nejvyssi(spojeni, stanice_id, velicina, body),
+        "nejvyssi": _nejvyssi(spojeni, stanice_id, velicina, body, limity=limity),
         "body": body,
     }
 
@@ -1005,7 +1052,7 @@ def _ukazatel(spojeni, kod: str) -> tuple:
     return spojeni.execute("SELECT name, unit FROM indicator WHERE tscon_id = ?", (kod,)).fetchone() or (None, None)
 
 
-def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | None:
+def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list, limity: dict | None = None) -> dict | None:
     s_hodnotou = [b for b in body if b["hodnota"] is not None]
     if not s_hodnotou:
         return None
@@ -1014,15 +1061,17 @@ def _nejvyssi(spojeni, stanice_id: str, velicina: str, body: list) -> dict | Non
     spa_typ, provider = spojeni.execute("SELECT spa_typ, provider FROM station WHERE station_id = ?",
                                         (stanice_id,)).fetchone() or (None, None)
     if velicina == ("H" if provider == "IMGW" else spa_typ):
-        limity = _limity(spojeni, stanice_id).get(stanice_id, {})
+        if limity is None:
+            zdroj = "imgw" if provider == "IMGW" else "chmu"
+            limity = _limity(spojeni, stanice_id, zdroj=zdroj, bez_snq=(provider == "IMGW")).get(stanice_id, {})
         h, q = (nejvyssi["hodnota"], None) if velicina == "H" else (None, nejvyssi["hodnota"])
         stav = urci_stav_imgw(limity, h, q) if provider == "IMGW" else urci_stav(velicina, limity, h, q)
     return {"cas": nejvyssi["cas"], "hodnota": nejvyssi["hodnota"], "stav": stav, "stav_nazev": STAVY.get(stav)}
 
 
 def _okno_pocatku(od: str | None, do: str | None) -> tuple:
-    od_cas = precti_cas(od, "od") if od else None
-    do_cas = precti_cas(do, "do", konec_dne=True) if do else None
+    od_cas = precti_cas(od, "od") if od is not None else None
+    do_cas = precti_cas(do, "do", konec_dne=True) if do is not None else None
     if od_cas and do_cas and od_cas > do_cas:
         raise ChybaParametru("od musí být dřív než do")
     return (na_text(od_cas) if od_cas else None), (na_text(do_cas) if do_cas else None)
@@ -1048,7 +1097,7 @@ def behy(spojeni, stanice_id: str, velicina: str, od: str | None = None, do: str
                 """, (stanice_id, kod, pocatky[0], pocatky[-1])):
             body.setdefault(pocatek, []).append({"cas": ts, "hodnota": hodnota})
 
-    nazev, jednotka = _ukazatel(spojeni, kod)
+    nazev, jednotka = _nazev_predpovedi(spojeni, stanice_id, kod)
     return {
         "stanice": stanice_id,
         "velicina": velicina,
@@ -1063,6 +1112,10 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
     od_text, do_text = _okno_pocatku(od, do)
     parametry = {"stanice": stanice_id, "kod_f": velicina + "_F", "kod_o": PROVOZNI[velicina],
                  "od": od_text, "do": do_text}
+    provider = (spojeni.execute("SELECT provider FROM station WHERE station_id = ?",
+                                (stanice_id,)).fetchone() or (None,))[0]
+    # komunikát IMGW vychází po 08:00 UTC s výchozím stavem v 06:00 UTC (<= zahrne i přesné měření v 06:00)
+    porovnani = "<=" if provider == "IMGW" else "<"
     tabulky = """
         FROM forecast f
         JOIN observation o ON o.station_id = f.station_id AND o.tscon_id = :kod_o AND o.ts = f.ts
@@ -1077,11 +1130,11 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
         parametry).fetchone()
 
     radky = spojeni.execute(f"""
-        WITH vychozi AS (
+        WITH vychozi AS MATERIALIZED (
             SELECT origin_ts,
                    (SELECT value FROM observation m
                     WHERE m.station_id = :stanice AND m.tscon_id = :kod_o AND m.value IS NOT NULL
-                      AND m.ts < b.origin_ts
+                      AND m.ts {porovnani} b.origin_ts
                       AND m.ts >= strftime('%Y-%m-%dT%H:%M:%SZ', b.origin_ts, '-1 hour')
                     ORDER BY m.ts DESC LIMIT 1) AS hodnota
             FROM (SELECT DISTINCT origin_ts FROM forecast
@@ -1095,7 +1148,8 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
                AVG((f.value - o.value) * (f.value - o.value)),
                MAX(ABS(f.value - o.value)),
                COUNT(v.hodnota),
-               AVG(ABS(v.hodnota - o.value))
+               AVG(ABS(v.hodnota - o.value)),
+               AVG(CASE WHEN v.hodnota IS NOT NULL THEN ABS(f.value - o.value) END)
         {tabulky}
         JOIN vychozi v ON v.origin_ts = f.origin_ts
         {podminky}
@@ -1115,12 +1169,13 @@ def presnost(spojeni, stanice_id: str, velicina: str, od: str | None = None, do:
             "hodin": hodin,
             "dvojic": n,
             "chyba": _zaokrouhli(chyba),                  # bias (kladné = předpověď nad skutečností)
-            "abs_chyba": _zaokrouhli(abs_chyba),          # MAE
+            "abs_chyba": _zaokrouhli(abs_chyba),          # MAE ze všech běhů
             "kv_chyba": _zaokrouhli(math.sqrt(ctverec)),  # RMSE
             "max_chyba": _zaokrouhli(nejvetsi),
             "setrvalost": _zaokrouhli(setrvalost),        # MAE setrvalého stavu
+            "abs_chyba_setrvalost": _zaokrouhli(abs_chyba_setrvalost),  # spárovaná MAE předpovědi nad stejnými běhy
             "dvojic_setrvalost": n_setrvalost,
-        } for hodin, n, chyba, abs_chyba, ctverec, nejvetsi, n_setrvalost, setrvalost in radky],
+        } for hodin, n, chyba, abs_chyba, ctverec, nejvetsi, n_setrvalost, setrvalost, abs_chyba_setrvalost in radky],
     }
 
 
@@ -1139,7 +1194,7 @@ def presnost_uzemi(spojeni, dni: int = DNI_PRESNOSTI) -> dict:
             continue
         predstih = {}
         for hodin in PREDSTIHY:
-            dvojic, chyba, abs_chyba, setrvalost = _presnost_predstihu(spojeni, station_id, od, hodin)
+            dvojic, chyba, abs_chyba, setrvalost = _presnost_predstihu(spojeni, station_id, od, hodin, zdroj)
             if dvojic:
                 predstih[str(hodin)] = {"dvojic": dvojic, "chyba": _zaokrouhli(chyba),
                                         "abs_chyba": _zaokrouhli(abs_chyba), "setrvalost": _zaokrouhli(setrvalost)}
@@ -1150,8 +1205,9 @@ def presnost_uzemi(spojeni, dni: int = DNI_PRESNOSTI) -> dict:
 
 
 # počátky běhů hledáme skokem po indexu, CROSS JOIN drží pořadí spojení proti full scanu měření
-def _presnost_predstihu(spojeni, stanice_id: str, od: str, hodin: int) -> tuple:
-    return spojeni.execute("""
+def _presnost_predstihu(spojeni, stanice_id: str, od: str, hodin: int, zdroj: str = "chmu") -> tuple:
+    porovnani = "<=" if zdroj == "imgw" else "<"
+    return spojeni.execute(f"""
         WITH RECURSIVE behy (pocatek) AS (
             SELECT MIN(origin_ts) FROM forecast WHERE station_id = :stanice AND tscon_id = 'H_F' AND origin_ts >= :od
             UNION ALL
@@ -1161,7 +1217,7 @@ def _presnost_predstihu(spojeni, stanice_id: str, od: str, hodin: int) -> tuple:
         ), dvojice AS (
             SELECT f.value AS predpoved, o.value AS skutecnost,
                    (SELECT value FROM observation m
-                    WHERE m.station_id = :stanice AND m.tscon_id = 'H' AND m.value IS NOT NULL AND m.ts < b.pocatek
+                    WHERE m.station_id = :stanice AND m.tscon_id = 'H' AND m.value IS NOT NULL AND m.ts {porovnani} b.pocatek
                       AND m.ts >= strftime('%Y-%m-%dT%H:%M:%SZ', b.pocatek, '-1 hour')
                     ORDER BY m.ts DESC LIMIT 1) AS vychozi
             FROM behy b
@@ -1195,12 +1251,13 @@ def _predpovedi_imgw(spojeni) -> list[dict]:
     if not posledni:
         return []
     hranice = na_text(z_textu(max(pocatek for _, pocatek in posledni)) - PREDPOVED_IMGW_DNI)
-    limity = _limity(spojeni)
+    limity = _limity(spojeni, zdroj="imgw", bez_snq=True)
     vysledek = []
     for station_id, pocatek in posledni:
         if pocatek < hranice:
             continue
-        beh = predpoved(spojeni, station_id, "H")
+        lim_stanice = limity.get(station_id, {})
+        beh = predpoved(spojeni, station_id, "H", limity=lim_stanice)
         vysledek.append({
             "stanice": station_id,
             "zdroj": "imgw",
@@ -1209,14 +1266,15 @@ def _predpovedi_imgw(spojeni) -> list[dict]:
             "pocatek": pocatek,
             "konec": beh["body"][-1]["cas"],
             "nejvyssi": beh["nejvyssi"],
-            "body": [dict(bod, stav=urci_stav_imgw(limity.get(station_id, {}), bod["hodnota"], None))
+            "body": [dict(bod, stav=urci_stav_imgw(lim_stanice, bod["hodnota"], None))
                      for bod in beh["body"]],
         })
     return vysledek
 
 
 def _predpovedi_chmu(spojeni) -> list[dict]:
-    vysledek = []
+    limity = _limity(spojeni, zdroj="chmu")
+    kandidati = []
     for station_id, spa_typ in spojeni.execute("""
             SELECT station_id, spa_typ FROM station s
             WHERE chp_2 IS NOT NULL AND EXISTS (SELECT 1 FROM forecast f WHERE f.station_id = s.station_id)
@@ -1226,10 +1284,10 @@ def _predpovedi_chmu(spojeni) -> list[dict]:
         if not mozne:
             continue
         velicina = spa_typ if spa_typ in mozne else mozne[0]
-        beh = predpoved(spojeni, station_id, velicina)
+        beh = predpoved(spojeni, station_id, velicina, limity=limity.get(station_id, {}))
         if not beh or not beh["body"]:
             continue
-        vysledek.append({
+        kandidati.append({
             "stanice": station_id,
             "zdroj": "chmu",
             "velicina": velicina,
@@ -1238,7 +1296,10 @@ def _predpovedi_chmu(spojeni) -> list[dict]:
             "konec": beh["body"][-1]["cas"],
             "nejvyssi": beh["nejvyssi"],
         })
-    return vysledek
+    if not kandidati:
+        return []
+    hranice = na_text(z_textu(max(k["pocatek"] for k in kandidati)) - PREDPOVED_CHMU_DNI)
+    return [k for k in kandidati if k["pocatek"] >= hranice]
 
 
 def pocatky_predpovedi(spojeni, stanice_id: str, velicina: str, pocet: int = 50) -> list[dict]:
@@ -1298,11 +1359,17 @@ def info(spojeni) -> dict:
         SELECT basin, COUNT(*) FROM station_imgw WHERE basin IS NOT NULL GROUP BY basin ORDER BY basin
     """).fetchall()
     nazvy_pl = povodi_imgw()
-    # dotaz po stanicích přes index místo full scanu celé tabulky forecast
+    # dotaz po stanicích přes index místo full scanu celé tabulky forecast (H_F i Q_F)
     posledni_predpoved = spojeni.execute("""
-        SELECT MAX((SELECT MAX(origin_ts) FROM forecast f
-                    WHERE f.station_id = s.station_id AND f.tscon_id = 'H_F'))
-        FROM station s WHERE s.chp_2 IS NOT NULL
+        SELECT MAX(cas) FROM (
+            SELECT (SELECT MAX(origin_ts) FROM forecast f
+                    WHERE f.station_id = s.station_id AND f.tscon_id = 'H_F') AS cas
+            FROM station s WHERE s.chp_2 IS NOT NULL
+            UNION ALL
+            SELECT (SELECT MAX(origin_ts) FROM forecast f
+                    WHERE f.station_id = s.station_id AND f.tscon_id = 'Q_F')
+            FROM station s WHERE s.chp_2 IS NOT NULL
+        )
     """).fetchone()[0]
     posledni_predpoved_pl = spojeni.execute("""
         SELECT MAX((SELECT MAX(origin_ts) FROM forecast f

@@ -1,13 +1,14 @@
 // Jednoduché browser testy pro čisté JS funkce frontendu (spouští se otevřením /testy.html).
 // Časové testy vyžadují zónu Europe/Prague, v jiném pásmu se přeskočí.
 
-import { legendaDnu, median, useky } from "./analyza.js";
+import { Analyza, legendaDnu, median, useky } from "./analyza.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { jsouStara, posledniMereni } from "./cerstvost.js";
 import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, bodyPredpovedi, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, polomeryOsamelych, pripojDotyk,
   radyDnu, rozestup, vyberBezPrekryvu } from "./graf.js";
+import { ikona } from "./ikony.js";
 import { nastavJazyk, prelozStranku } from "./jazyk.js";
 import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } from "./led.js";
 import { Naseptavac } from "./naseptavac.js";
@@ -16,10 +17,10 @@ import { hlavaStranky, ramecekStanice } from "./oddily.js";
 import { mezeSirkyPanelu, omezSirkuPanelu, pripojSirkuPanelu, pripojStazeniPanelu, sirkaPaneluZTextu } from "./panel.js";
 import { POJMY, pojem, polohaVysvetlivky } from "./pojmy.js";
 import { predpovediChmuHtml, souhrnPresnosti, tabulkaChmu, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
-import { proHledani, shodaStanice } from "./seznam.js";
-import { casovaOsa, nazvyReky, oknoObdobi, platneMeritko, pridelMista, souhrnRady, srovnejNaOsu, staniceNaRece, vMeritku,
-  vzdalenost, vzhledRady } from "./srovnani.js";
-import { PORADI, POVODNOVE, STAVY, TENDENCE, znacka } from "./stavy.js";
+import { Seznam, proHledani, shodaStanice } from "./seznam.js";
+import { Srovnani, casovaOsa, nazvyReky, oknoObdobi, platneMeritko, pridelMista, souhrnRady, srovnejNaOsu, staniceNaRece,
+  vMeritku, vzdalenost, vzhledRady } from "./srovnani.js";
+import { PORADI, POVODNOVE, STAVY, TENDENCE, kodStavu, znacka } from "./stavy.js";
 import { dalPoProudu, hlidejPopisky, popisPritoku, sirkaPritoku, sirkaReky, viditelnostZTextu } from "./zaklad-mapy.js";
 
 const vysledky = [];
@@ -52,12 +53,16 @@ test("přičtení dne a měsíce v místním čase", () => {
   rovno(osa.pridej(cas("2026-01-15T11:00:00Z"), 1, "month"), cas("2026-02-15T11:00:00Z"));
 });
 
-test("začátek dne, týdne (pondělí) a měsíce", () => {
+test("začátek dne, týdne (pondělí), měsíce i hodiny při podzimní změně času", () => {
   if (!praha) return;
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "day"), cas("2026-10-27T23:00:00Z"));
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "week"), cas("2026-10-25T23:00:00Z"));
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "month"), cas("2026-09-30T22:00:00Z"));
   rovno(osa.zacatek(cas("2026-10-28T15:20:00Z"), "year"), cas("2025-12-31T23:00:00Z"));
+  // druhá výskytná 2. hodina při přechodu ze SELČ na SEČ (01:30 UTC) nesmí skočit zpět na 00:00 UTC
+  rovno(osa.zacatek(cas("2026-10-25T01:30:15.500Z"), "hour"), cas("2026-10-25T01:00:00Z"));
+  rovno(osa.zacatek(cas("2026-10-25T01:30:15.500Z"), "minute"), cas("2026-10-25T01:30:00Z"));
+  rovno(osa.zacatek(cas("2026-10-25T01:30:15.500Z"), "second"), cas("2026-10-25T01:30:15Z"));
 });
 
 test("rozdíl počítá jen celé jednotky", () => {
@@ -128,6 +133,8 @@ test("dny překročení mezi M-denními průtoky", () => {
   rovno(dnyPrekroceni(9.0, BOHUMIN), "přibližně 350 dní v roce");
   rovno(dnyPrekroceni(100, BOHUMIN), "méně než 30 dní v roce");
   rovno(dnyPrekroceni(5, BOHUMIN), "více než 364 dní v roce");
+  rovno(dnyPrekroceni(10, [{ m: 1, q: 10 }]), "přibližně 1 den v roce");
+  rovno(dnyPrekroceni(10, [{ m: 2, q: 10 }]), "přibližně 2 dny v roce");
   rovno(dnyPrekroceni(5, []), null);
 });
 
@@ -419,7 +426,11 @@ test("značka stanice: polská čtvercová podle zdroje i podle polského stavu"
   rovno([imgw("pl_vystrazny"), imgw("pl_poplachovy"), imgw("normalni", "imgw"), imgw("sucho", "imgw"), imgw("bez_dat", "imgw")],
         [true, true, true, true, true]);
   rovno([imgw("normalni", "chmu"), imgw("spa1"), imgw("normalni"), imgw("sucho", "chmu")], [false, false, false, false]);
+  rovno(kodStavu("neznamy"), "bez_dat");
+  rovno(kodStavu("spa1"), "spa1");
   rovno(html(znacka("neznamy", "imgw")).firstChild.getAttribute("style"), "--barva-stavu: var(--stav-bez-dat)");
+  rovno(html(znacka('x" onclick="1', "imgw")).firstChild.classList.contains("bez_dat"), true);
+  rovno(ikona("zpet", 'Zpět "hlavní" <x>').includes('aria-label="Zpět &quot;hlavní&quot; &lt;x&gt;"'), true);
 });
 
 test("polská povodí: krátké názvy, kódy, poskytovatel a země", () => {
@@ -518,16 +529,28 @@ anglicky("anglicky: polské stavy, povodí, zdroje a výskyt extrému", () => {
 
 // Mapa: Odra, přítoky a viditelnost vrstev
 
-test("viditelnost vrstev: uložené hodnoty, výchozích 100 % a poškozený záznam", () => {
-  const vse = { stanice: 100, reka: 100, pritoky: 100 };
-  rovno(viditelnostZTextu(null), vse);
+test("seznam stanic: viditelne() vrací stanice ve stejném seřazeném pořadí jako v DOM", () => {
+  const obal = document.createElement("div");
+  const seznam = new Seznam(obal, { priVyberu: () => {}, priZmeneFiltru: () => {} });
+  seznam.aktualizuj([
+    { id: "a", properties: { nazev: "Zábřeh", tok: "Morava", zdroj: "chmu", povodi: "2-01", stav: "normalni", H: 100, Q: null, T: null } },
+    { id: "b", properties: { nazev: "Bohumín", tok: "Odra", zdroj: "chmu", povodi: "2-03", stav: "spa2", H: 520, Q: null, T: null } },
+    { id: "c", properties: { nazev: "Albrechtice", tok: "Opava", zdroj: "chmu", povodi: "2-02", stav: "normalni", H: 90, Q: null, T: null } },
+  ], { stanic: 3, povodi: [{ kod: "2-01", nazev: "Odra" }, { kod: "2-02", nazev: "Opava" }, { kod: "2-03", nazev: "Ostravice" }] });
+  rovno(seznam.viditelne().map((p) => p.id), ["b", "c", "a"]);
+  rovno([...obal.querySelectorAll(".seznam [data-id]")].map((el) => el.dataset.id), ["b", "c", "a"]);
+});
+
+test("viditelnost vrstev: uložené hodnoty, výchozí 70/100/50 % a poškozený záznam", () => {
+  const vychozi = { stanice: 70, reka: 100, pritoky: 50 };
+  rovno(viditelnostZTextu(null), vychozi);
   rovno(viditelnostZTextu('{"stanice":0,"reka":42,"pritoky":63}'), { stanice: 0, reka: 40, pritoky: 65 });
   // nastavení uložené dřív, než přibyly přítoky
-  rovno(viditelnostZTextu('{"stanice":55,"reka":0}'), { stanice: 55, reka: 0, pritoky: 100 });
-  rovno(viditelnostZTextu('{"stanice":-20,"reka":250}'), { stanice: 0, reka: 100, pritoky: 100 });
-  rovno(viditelnostZTextu('{"stanice":"50","reka":null}'), vse);
-  rovno(viditelnostZTextu("nesmysl"), vse);
-  rovno(viditelnostZTextu("[30]"), vse);
+  rovno(viditelnostZTextu('{"stanice":55,"reka":0}'), { stanice: 55, reka: 0, pritoky: 50 });
+  rovno(viditelnostZTextu('{"stanice":-20,"reka":250}'), { stanice: 0, reka: 100, pritoky: 50 });
+  rovno(viditelnostZTextu('{"stanice":"50","reka":null}'), vychozi);
+  rovno(viditelnostZTextu("nesmysl"), vychozi);
+  rovno(viditelnostZTextu("[30]"), vychozi);
 });
 
 test("šířka řek podle přiblížení mapy, Odra je vždy výrazně silnější", () => {
@@ -656,6 +679,14 @@ test("popisky na mapě: při tažení nevyskakují, po posunu zůstane nejvýš 
     mapa.fire("dragstart");
     podBodem = a._el;
     mapa.fire("moveend");
+    rovno([...otevrene], []);
+
+    // 6. klepnutí dotykovým prstem mimo otevřenou vrstvu i metoda zavri() zavřou popisek
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    mys(obal, "pointerdown", { pointerType: "touch", buttons: 1 });
+    rovno([...otevrene], []);
+    a._openTooltip({ type: "mouseover", target: a, originalEvent: { buttons: 0 } });
+    hlidac.zavri();
     rovno([...otevrene], []);
   } finally {
     hlidac.znic();
@@ -897,6 +928,61 @@ test("souhrn řady a měřítka osy", () => {
   rovno([platneMeritko("Q", "km2"), platneMeritko("H", "km2"), platneMeritko("T", "odchylka")], ["km2", "hodnoty", "hodnoty"]);
 });
 
+// místo serveru jen zapíše, na co se web ptá a co z toho zrušil, odpověď nikdy nepřijde
+function bezServeru(telo) {
+  const puvodni = window.fetch;
+  const dotazy = [];
+  window.fetch = (adresa, { signal } = {}) => {
+    dotazy.push({ stanice: new URL(adresa).pathname.match(/stanice\/([^/]+)\/rada$/)?.[1] ?? null, signal });
+    return new Promise(() => {});
+  };
+  try { telo(() => dotazy.filter((d) => d.stanice).map((d) => `${d.stanice}${d.signal.aborted ? " zrušeno" : ""}`)); }
+  finally { window.fetch = puvodni; }
+}
+
+const naOdre = ["A", "B", "C"].map((id, i) => ({
+  id, geometry: { coordinates: [17 + i, 50] }, properties: { dbc: id, nazev: id, tok: "Odra", zdroj: "chmu", Q: 1 },
+}));
+const dataAnalyzy = {
+  zdroj: "chmu", velicina: "Q", jednotka: "m3/s", veliciny: ["Q"], od: "2026-12-19", do: "2026-12-21", dni: 3,
+  pravidla: { min_dnu_mesice: 20, min_dnu_roku: 330, klouzavy_prumer: 10, min_let_v_okne: 7 },
+  uplnost: { roky: [{ rok: 2026, dni: 3, overenych: 0, dni_v_roce: 365, probiha: true }], let: 1, chybi: [], neuplne: [] },
+  zakladni: { prumer: 2, median: 2, p10: 1, p90: 3, minimum: { hodnota: 1, datum: "2026-12-19" },
+    maximum: { hodnota: 3, datum: "2026-12-21" }, dni: 3, overenych: 0 },
+  chmu: null, mesice: { rok: 2026, pasmo: "min_max", mesice: [] }, roky: [], extremy: { nejvetsi: [], nejmensi: [] }, dny: null, imgw: null,
+};
+
+test("srovnání: další změna během načítání zruší jen dotazy, které už nejsou potřeba", () => bezServeru((dotazy) => {
+  const srovnani = new Srovnani({ priZmene: () => {} });
+  const zobraz = (nastaveni) => srovnani.zobraz({ prvky: naOdre, info: null, stanice: "A", data: dataAnalyzy, jednotka: "m³/s",
+    nastaveni: { srovnani: ["B"], obdobi: "12m", meritko: "hodnoty", log: false, ...nastaveni } });
+  zobraz({});
+  rovno(dotazy(), ["A", "B"]);
+  zobraz({ meritko: "procenta" });
+  zobraz({ srovnani: ["B", "C"] });
+  rovno(dotazy(), ["A", "B", "C"], "jiné měřítko a přidaná stanice");
+  zobraz({ srovnani: ["C"] });
+  rovno(dotazy(), ["A", "B zrušeno", "C"], "odebraná stanice");
+  zobraz({ srovnani: ["C"], obdobi: "90d" });
+  rovno(dotazy(), ["A zrušeno", "B zrušeno", "C zrušeno", "A", "C"], "jiné období");
+  srovnani.odpoj();
+  rovno(dotazy().filter((d) => !d.endsWith("zrušeno")), [], "odchod ze stránky");
+}));
+
+test("analýza: ovládání srovnání funguje i po prvním vykreslení", () => bezServeru((dotazy) => {
+  const prvek = document.createElement("div");
+  const analyza = new Analyza(prvek, { priZmene: () => {}, priVyberuNaMape: () => {}, priHledani: () => {} });
+  analyza.nastavStanice(naOdre, null);
+  Object.assign(analyza, { id: "A", data: dataAnalyzy });
+  analyza.preloz();   // vykreslí stránku
+  rovno(dotazy(), ["A"]);
+  prvek.querySelector('button[data-pridej="reka0"]').click();
+  rovno(dotazy(), ["A", "B", "C"], "přidaná řeka");
+  prvek.querySelector('button[data-meritko="procenta"]').click();
+  rovno(prvek.querySelector('button[data-meritko="procenta"]').getAttribute("aria-pressed"), "true", "měřítko");
+  rovno(dotazy(), ["A", "B", "C"], "nic se nezrušilo");
+}));
+
 test("popisky na konci čar se nepřekryjí a zůstanou v grafu", () => {
   rovno(rozestup([10, 12, 80], 16, 8, 100), [10, 26, 80]);
   rovno(rozestup([90, 95, 99], 16, 8, 100), [68, 84, 100]);
@@ -981,11 +1067,13 @@ test("šířka bočního panelu: tažení, meze, pamatování přes schování a
 });
 
 test("mobilní panel: stažení za horní úchyt dolů panel zavře, krátký tah ho vrátí", () => {
+  const plocha = document.createElement("div");
   const panel = document.createElement("aside");
   const madlo = document.createElement("div");
   const clona = document.createElement("div");
   panel.append(madlo);
-  document.body.append(clona, panel);
+  plocha.append(clona, panel);
+  document.body.append(plocha);
   let zavreno = 0;
   let cas = 1000;
   const ovladani = pripojStazeniPanelu(madlo, panel, clona, {
@@ -995,13 +1083,20 @@ test("mobilní panel: stažení za horní úchyt dolů panel zavře, krátký ta
   });
   const tah = (typ, clientY) => madlo.dispatchEvent(new PointerEvent(typ, { bubbles: true, pointerId: 1, pointerType: "touch", clientY }));
   try {
-    // krátký pomalý tah dolů panel nezavře a uklidí posun
+    // krátký pomalý tah dolů panel nezavře a uklidí posun i třídu taha-panel na ploše
     tah("pointerdown", 100);
+    rovno(plocha.classList.contains("taha-panel"), true);
     cas += 400;
     tah("pointermove", 130);
     rovno(panel.style.getPropertyValue("--posun-panelu"), "30px");
     tah("pointerup", 130);
-    rovno([zavreno, panel.style.getPropertyValue("--posun-panelu")], [0, ""]);
+    rovno([zavreno, panel.style.getPropertyValue("--posun-panelu"), plocha.classList.contains("taha-panel")], [0, "", false]);
+
+    // ztráta zachycení ukazatele stav také uklidí
+    tah("pointerdown", 100);
+    tah("pointermove", 140);
+    madlo.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1 }));
+    rovno([zavreno, panel.style.getPropertyValue("--posun-panelu"), plocha.classList.contains("taha-panel")], [0, "", false]);
 
     // dlouhý tah dolů panel zavře
     tah("pointerdown", 100);
@@ -1011,8 +1106,7 @@ test("mobilní panel: stažení za horní úchyt dolů panel zavře, krátký ta
     rovno(zavreno, 1);
   } finally {
     ovladani.znic();
-    panel.remove();
-    clona.remove();
+    plocha.remove();
   }
 });
 

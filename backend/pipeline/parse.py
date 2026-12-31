@@ -490,16 +490,21 @@ def _vystraha(zaznam, kde: str) -> dict:
     except (TypeError, ValueError):
         raise ChybaFormatu(f"{kde}: stopień {stopien!r} není číslo") from None
     pravdepodobnost = str(zaznam.get("prawdopodobienstwo") or "").strip()
+    numer = _vezmi(zaznam, "numer", kde)
+    if numer is None or isinstance(numer, bool):
+        raise ChybaFormatu(f"{kde}: sloupec numer má být neprázdný text, je v něm {numer!r}")
     do = _vezmi(zaznam, "data_do", kde)
+    bez_konce = do is None or (isinstance(do, str) and (not do.strip() or do.strip().startswith("9999")))
+    vydano = cas_v_polsku(_vezmi(zaznam, "opublikowano", kde), f"{kde}, opublikowano")
     return {
         "office": _text(_vezmi(zaznam, "biuro", kde), kde, "biuro"),
-        "number": _text(str(_vezmi(zaznam, "numer", kde)), kde, "numer"),
-        "issued_ts": cas_v_polsku(_vezmi(zaznam, "opublikowano", kde), f"{kde}, opublikowano"),
+        "number": _text(str(numer), kde, "numer"),
+        "issued_ts": vydano,
         "level": stupen,
         "event": _text(_vezmi(zaznam, "zdarzenie", kde), kde, "zdarzenie"),
         "valid_from": cas_v_polsku(_vezmi(zaznam, "data_od", kde), f"{kde}, data_od"),
-        # do odvolání = "9999-12-31 23:59:59"
-        "valid_to": None if str(do).startswith("9999") else cas_v_polsku(do, f"{kde}, data_do"),
+        # do odvolání = "9999-12-31 23:59:59", prázdný text nebo null; u nejednoznačné hodiny DST volíme pozdější fold=1
+        "valid_to": None if bez_konce else cas_v_polsku(do, f"{kde}, data_do", fold=1),
         "probability": int(pravdepodobnost) if pravdepodobnost.isascii() and pravdepodobnost.isdigit() else None,
         "course": str(zaznam.get("przebieg") or "").strip() or None,
         "comment": str(zaznam.get("komentarz") or "").strip() or None,
@@ -516,14 +521,14 @@ def _tyka_se_odry(vystraha: dict) -> bool:
 
 
 # místní čas v Polsku bez pásma na UTC ("2026-12-24 15:17:36" -> "2026-12-24T14:17:36Z")
-def cas_v_polsku(text, kde: str) -> str:
+def cas_v_polsku(text, kde: str, fold: int = 0) -> str:
     cas = datetime.fromisoformat(cas_imgw(text, kde)[:-1])
     try:
         pasmo = ZoneInfo(PASMO_IMGW)
     except ZoneInfoNotFoundError:
         raise ChybaFormatu(f"{kde}: chybí údaje o časovém pásmu {PASMO_IMGW}, nainstalujte balíček tzdata: "
                            "python -m pip install -r requirements.txt") from None
-    return cas.replace(tzinfo=pasmo).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return cas.replace(tzinfo=pasmo, fold=fold).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # z IMGW chodí čísla jako text ("92", "7.89"), ale vezmeme i normální číslo

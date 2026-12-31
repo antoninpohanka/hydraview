@@ -483,7 +483,8 @@ class TestDetailuStanice(SPokusnouDatabazi):
         self.assertEqual(set(rady), {"H", "Q", "HC", "HD", "QD", "QM", "TD"})
         self.assertFalse(rady["H"]["overeno"])
         self.assertTrue(rady["HC"]["overeno"])
-        self.assertEqual(rady["QM"]["hodnot"], 12)
+        self.assertEqual(rady["QM"]["od"], "2025-01-01T00:00:00Z")
+        self.assertEqual(rady["QM"]["do"], "2025-12-01T00:00:00Z")
         veliciny = {v["velicina"]: v for v in detail["veliciny"]}
         self.assertEqual(set(veliciny), {"H", "Q", "T"})
         self.assertEqual(veliciny["T"]["do"], "2025-12-31T00:00:00Z")
@@ -692,9 +693,11 @@ class TestPredpovedi(SPokusnouDatabazi):
         predstih = {p["hodin"]: p for p in presnost["predstih"]}
         self.assertEqual(sorted(predstih), list(range(32)))
         self.assertEqual(predstih[0], {"hodin": 0, "dvojic": 2, "chyba": 5.0, "abs_chyba": 5.0, "kv_chyba": 7.07107,
-                                       "max_chyba": 10.0, "setrvalost": 0.0, "dvojic_setrvalost": 2})
+                                       "max_chyba": 10.0, "setrvalost": 0.0, "abs_chyba_setrvalost": 5.0,
+                                       "dvojic_setrvalost": 2})
         self.assertEqual(predstih[7], {"hodin": 7, "dvojic": 2, "chyba": 2.0, "abs_chyba": 5.0, "kv_chyba": 5.38516,
-                                       "max_chyba": 7.0, "setrvalost": 10.0, "dvojic_setrvalost": 2})
+                                       "max_chyba": 7.0, "setrvalost": 10.0, "abs_chyba_setrvalost": 5.0,
+                                       "dvojic_setrvalost": 2})
         self.assertEqual((predstih[29]["dvojic"], predstih[29]["chyba"]), (1, 22.3333))
 
     def test_presnost_setrvaly_stav_z_mereni_pred_pocatkem(self):
@@ -722,9 +725,9 @@ class TestPredpovedi(SPokusnouDatabazi):
         self.assertEqual(presnost["behu"], 2)
         self.assertEqual(presnost["predstih"], [
             {"hodin": 0, "dvojic": 2, "chyba": -5.0, "abs_chyba": 5.0, "kv_chyba": 7.07107, "max_chyba": 10.0,
-             "setrvalost": 100.0, "dvojic_setrvalost": 1},
+             "setrvalost": 100.0, "abs_chyba_setrvalost": 10.0, "dvojic_setrvalost": 1},
             {"hodin": 1, "dvojic": 2, "chyba": 7.5, "abs_chyba": 7.5, "kv_chyba": 7.90569, "max_chyba": 10.0,
-             "setrvalost": 100.0, "dvojic_setrvalost": 1},
+             "setrvalost": 100.0, "abs_chyba_setrvalost": 10.0, "dvojic_setrvalost": 1},
         ])
 
     def test_presnost_v_okne_a_pro_prutok(self):
@@ -736,6 +739,55 @@ class TestPredpovedi(SPokusnouDatabazi):
         bez = self.json("/api/stanice/257000/presnost")
         self.assertEqual((bez["behu"], bez["od"], bez["predstih"]), (0, None, []))
         self.json("/api/stanice/294000/presnost?velicina=T", kod=422)
+
+    def test_prazdny_parametr_od_nebo_do_odmitne(self):
+        self.json("/api/stanice/294000/rada?od=", kod=422)
+        self.json("/api/stanice/294000/rada?do=", kod=422)
+
+    def test_krok_puvodni_najde_posledni_provozni_mereni_i_kdyz_denni_je_novejsi(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'CM', 'cm', '2026-10-18T00:00:00Z')",
+                                [("H", "Vodní stav"), ("HD", "Denní vodní stav")])
+            spojeni.execute(VLOZ_STANICI, (A, "294000", "Bohumín", "Odra", 49.9, 18.3, "H", 0, None, None,
+                                           "2-03", "2026-10-18T00:00:00Z"))
+            spojeni.executemany("INSERT INTO observation VALUES (?, ?, ?, ?)", [
+                (A, "H", "2026-09-01T10:00:00Z", 150.0),
+                (A, "HD", "2026-10-15T00:00:00Z", 160.0),
+            ])
+        r = dotazy.rada(spojeni, A, "H", krok="puvodni")
+        self.assertEqual([b["hodnota"] for b in r["body"]], [150.0])
+
+    def test_info_posledni_predpoved_bere_i_prutok_a_stara_chmu_zmizi_z_prehledu(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'M3_S', 'm3/s', '2026-10-18T00:00:00Z')",
+                                [("Q", "Průtok"), ("Q_F", "Předpověď průtoku")])
+            spojeni.execute(VLOZ_STANICI, (A, "294000", "Bohumín", "Odra", 49.9, 18.3, "Q", 1, None, None,
+                                           "2-03", "2026-10-18T00:00:00Z"))
+            spojeni.execute(VLOZ_STANICI, (B, "257000", "Stará", "Odra", 49.8, 18.2, "Q", 1, None, None,
+                                           "2-03", "2026-10-18T00:00:00Z"))
+            spojeni.execute("INSERT INTO observation VALUES (?, 'Q', '2026-10-18T12:00:00Z', 40.0)", (A,))
+            spojeni.executemany("INSERT INTO forecast VALUES (?, 'Q_F', ?, ?, ?)", [
+                (A, "2026-10-18T05:00:00Z", "2026-10-19T05:00:00Z", 45.0),
+                (B, "2026-09-01T05:00:00Z", "2026-09-02T05:00:00Z", 30.0),
+            ])
+        self.assertEqual(dotazy.info(spojeni)["posledni_predpoved"], "2026-10-18T05:00:00Z")
+        self.assertEqual([p["stanice"] for p in dotazy.prehled_predpovedi(spojeni, zdroj="chmu")], [A])
+
+    def test_rocni_imgw_scita_vyskyty_pri_stejnem_maximu(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.execute(VLOZ_STANICI.replace("VALUES (", "VALUES (").replace(", ?)", ", ?)"),
+                            (A, "149180020", "Chałupki", "Odra", 49.9, 18.3, None, 0, None, None, None, "2026-10-18T00:00:00Z"))
+            spojeni.executemany("INSERT INTO period_imgw VALUES (?, 'Q', 2020, ?, 3, 50.0, ?, ?, ?)", [
+                (A, 13, "2020-02-01", "2020-02-01", 2),
+                (A, 14, "2020-07-01", "2020-07-01", 1),
+            ])
+        self.assertEqual(dotazy.rocni_imgw(spojeni, A, "Q")[2020]["maximum_vyskytu"], 3)
 
 
 class TestCharakteristik(SPokusnouDatabazi):
@@ -788,6 +840,21 @@ class TestExportu(SPokusnouDatabazi):
         self.assertEqual(radky[1], ["2026-10-18T11:00:00Z", "2026-10-18T13:00:00+02:00",
                                     str(vodni_stav_a("2026-10-18T11:00:00Z")), "0"])
         self.assertEqual(len(radky), 1 + 7)
+
+    def test_export_bezpecny_nazev_souboru_a_xlsx_bez_vzorcu(self):
+        import openpyxl
+        stanice = {"dbc": '294/000"x', "nazev": "=SUM(A1:A2)", "tok": "+Odra", "id": A, "povodi": "2-03",
+                   "povodi_nazev": "@Ostravice", "zdroj": "chmu"}
+        _, _, jmeno = export.vytvor(self.databaze, stanice, "H", "2026-10-18T11:00Z", "2026-10-18T12:00Z",
+                                    "puvodni", "csv", 1000, "cs")
+        self.assertEqual(jmeno, "294_000_x_H_puvodni_20261018-20261018.csv")
+        obsah, _, _ = export.vytvor(self.databaze, stanice, "H", "2026-10-18T11:00Z", "2026-10-18T12:00Z",
+                                    "puvodni", "xlsx", 1000, "cs")
+        sesit = openpyxl.load_workbook(io.BytesIO(obsah))
+        info = sesit["Informace"]
+        for radek in (1, 2):
+            self.assertEqual(info.cell(radek, 2).data_type, "s")
+        self.assertEqual((info.cell(1, 2).value, info.cell(2, 2).value), ('=SUM(A1:A2) (294/000"x)', "+Odra"))
 
     def test_csv_prumery_a_zimni_cas(self):
         odpoved = self.get("/api/stanice/294000/export?od=2025-12-31&do=2026-01-01&krok=den&format=csv")

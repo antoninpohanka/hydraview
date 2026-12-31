@@ -165,6 +165,7 @@ export class Srovnani {
     this.rady = [];              // vykreslené řady i se souhrny
     this.osa = [];
     this.graf = null;
+    this.bezi = new Map();       // klíč rozdělaného dotazu -> AbortController
 
     this.prvek.addEventListener("click", (u) => this.#klik(u));
     this.prvek.addEventListener("change", (u) => {
@@ -179,6 +180,7 @@ export class Srovnani {
   // stav: { prvky, info, stanice (rozebíraná v Analýze), data (odpověď /analyza), jednotka, nastaveni }
   zobraz(stav) {
     this.stav = stav;
+    this.skryte.delete(stav.stanice);
     const klic = [stav.stanice, stav.data.velicina, anglicky()].join("|");
     if (klic !== this.klicKarty) {
       this.klicKarty = klic;
@@ -189,9 +191,16 @@ export class Srovnani {
     this.#nacti();
   }
 
+  odpoj() {
+    this.#zrusDotazy();
+    this.graf?.znic();
+    this.graf = null;
+  }
+
   // nová měření, předchozí graf zůstane vidět, než přijdou
   async obnov() {
     if (!this.prvek.isConnected) return;
+    this.#zrusDotazy();
     this.odpovedi.clear();
     this.chyby.clear();
     await this.#nacti();
@@ -233,20 +242,40 @@ export class Srovnani {
 
   // Načítání
 
+  // zruší rozdělané dotazy kromě těch, jejichž klíč je v potrebne
+  #zrusDotazy(potrebne = []) {
+    for (const [klic, ac] of this.bezi) {
+      if (potrebne.includes(klic)) continue;
+      ac.abort();
+      this.bezi.delete(klic);
+      this.odpovedi.delete(klic);
+    }
+  }
+
   async #nacti() {
     const okno = this.#okno();
-    const chybi = this.#stanice.filter((id) => !this.odpovedi.has(this.#klic(id, okno)) && !this.chyby.has(this.#klic(id, okno)));
-    const dotazy = chybi.map((id) => [id, this.#klic(id, okno)]);
-    for (const [, klic] of dotazy) this.odpovedi.set(klic, null);
+    const klice = this.#stanice.map((id) => [id, this.#klic(id, okno)]);
+    // dotazy na stanice, které v grafu zůstávají, necháme doběhnout i při změně měřítka nebo přidání dalších
+    this.#zrusDotazy(klice.map(([, klic]) => klic));
+    const dotazy = klice.filter(([, klic]) => !this.odpovedi.has(klic) && !this.chyby.has(klic));
+    for (const [, klic] of dotazy) {
+      this.odpovedi.set(klic, null);
+      this.bezi.set(klic, new AbortController());
+    }
     this.#vypln();
     const parametry = { velicina: this.#velicina, ...okno };
     await Promise.all(dotazy.map(async ([id, klic]) => {
+      const ac = this.bezi.get(klic);
       try {
-        this.odpovedi.set(klic, (await api.rada(id, parametry)).body);
+        const { body } = await api.rada(id, parametry, ac.signal);
+        if (ac.signal.aborted) return;
+        this.odpovedi.set(klic, body);
       } catch {
+        if (ac.signal.aborted) return;
         this.odpovedi.delete(klic);
         this.chyby.add(klic);
       }
+      this.bezi.delete(klic);
       this.#vypln();
     }));
   }
@@ -352,7 +381,14 @@ export class Srovnani {
 
   #aktualizujOvladani() {
     const n = this.stav.nastaveni;
-    this.prvek.querySelector("[data-pole=obdobi]").value = n.obdobi;
+    const vyberObdobi = this.prvek.querySelector("[data-pole=obdobi]");
+    if (![...vyberObdobi.options].some((o) => o.value === n.obdobi)) {
+      const volba = document.createElement("option");
+      volba.value = n.obdobi;
+      volba.textContent = n.obdobi;
+      vyberObdobi.append(volba);
+    }
+    vyberObdobi.value = n.obdobi;
     const log = this.prvek.querySelector("[data-pole=log]");
     if (log) log.checked = n.log;
     for (const b of this.prvek.querySelectorAll("button[data-meritko]")) b.setAttribute("aria-pressed", String(b.dataset.meritko === this.#meritko));
@@ -477,7 +513,7 @@ export class Srovnani {
   }
 
   #puvodni(hodnota) {
-    return `${f.cislo(this.#velicina === "H" ? Math.round(hodnota) : hodnota, this.#velicina)}\u00a0${this.stav.jednotka}`;
+    return `${f.cislo(this.#velicina === "H" ? Math.round(hodnota) : hodnota, this.#velicina)}\u00a0${f.bezpecne(this.stav.jednotka)}`;
   }
 
   #casText(cas, krok = this.#okno().krok) {

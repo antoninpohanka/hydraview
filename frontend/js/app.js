@@ -4,7 +4,6 @@
 import { Analyza, DNY_POVODI, VYCHOZI_ANALYZY } from "./analyza.js";
 import { api } from "./api.js";
 import { Detail, OBDOBI, VYCHOZI } from "./detail.js";
-import * as f from "./format.js";
 import { prekresliVse } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { jazyk, nastavJazyk, priZmeneJazyka, t, vychoziJazyk } from "./jazyk.js";
@@ -152,6 +151,7 @@ function popisPanelu() {
 
 function nastavPanel(otevreny, { ulozit = true, animovat = true } = {}) {
   panelOtevreny = otevreny;
+  if (otevreny && UZKY.matches) mapa.zavriPopisek();
   const plocha = prvky.panel.parentElement;
   plocha.classList.toggle("bez-animace", !animovat);
   plocha.classList.toggle("panel-schovany", !otevreny);
@@ -238,7 +238,7 @@ function zobrazZalozku(zalozka) {
 function nastavOvladatelnost() {
   const naMape = stav.zalozka === "mapa";
   const siroky = prvky.panel.classList.contains("siroky");
-  prvky.mapa.inert = !naMape || (UZKY.matches && panelOtevreny && !stav.hledaniOtevrene);
+  prvky.mapa.inert = !naMape || (UZKY.matches && (panelOtevreny || stav.hledaniOtevrene));
   prvky.prepinac.inert = !naMape || (UZKY.matches ? panelOtevreny : siroky);
   prvky.oddelovac.inert = !naMape || UZKY.matches || !panelOtevreny || siroky;
   prvky.panel.inert = !naMape || (!panelOtevreny && !stav.hledaniOtevrene);
@@ -310,7 +310,7 @@ const analyza = new Analyza(prvky.stranky.analyza.querySelector(".stranka-obsah"
 
 const naseptavac = new Naseptavac(prvky.hledani, prvky.naseptavac, {
   priVyberu: (id) => {
-    const zHledani = Boolean(history.state?.hledani);
+    const zHledani = stav.hledaniOtevrene || Boolean(history.state?.hledani);
     zavriHledani({ zHistorie: true });
     prvky.hledani.value = "";
     prvky.smazat.classList.add("skryte");
@@ -332,7 +332,7 @@ const dbcStanice = (id) => stav.prvky.find((p) => p.id === id)?.properties.dbc ?
 const idStanice = (oznaceni) => stav.prvky.find((p) => p.id === oznaceni || p.properties.dbc === oznaceni)?.id ?? oznaceni;
 
 // při otevření z Přehledu/Analýzy ukládáme původní hash do history.state pro návrat
-function otevriStanici(id, { zHledani = Boolean(history.state?.hledani) } = {}) {
+function otevriStanici(id, { zHledani = stav.hledaniOtevrene || Boolean(history.state?.hledani) } = {}) {
   const odkud = stav.zalozka === "mapa" ? null : location.hash;
   zavriHledani({ zHistorie: true });
   if (odkud && !panelOtevreny) nastavPanel(true);
@@ -348,7 +348,8 @@ function otevriStanici(id, { zHledani = Boolean(history.state?.hledani) } = {}) 
 
 function zavriStanici() {
   if (history.state?.navrat) {
-    stav.mapaAdresa = "#/";
+    zobrazSeznam();
+    stav.mapaAdresa = stav.zobrazenaMapa = "#/";
     history.back();
   } else {
     location.hash = "#/";
@@ -374,6 +375,18 @@ function adresaAnalyzy(id, nastaveni) {
 
 // Hash routing
 
+function dekoduj(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+function jePlatneDatum(text) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text ?? "")) return false;
+  const [rok, mesic, den] = text.split("-").map(Number);
+  if (rok < 1800 || rok > 2200 || mesic < 1 || mesic > 12 || den < 1 || den > 31) return false;
+  const d = new Date(Date.UTC(rok, mesic - 1, den));
+  return d.getUTCFullYear() === rok && d.getUTCMonth() === mesic - 1 && d.getUTCDate() === den;
+}
+
 function prectiAdresu() {
   const [cesta, dotaz = ""] = location.hash.replace(/^#/, "").split("?");
   const casti = cesta.split("/").filter(Boolean);
@@ -383,17 +396,17 @@ function prectiAdresu() {
     return { zalozka: "prehled", stanice: null, nastaveni: { uzemi: ["chmu", "imgw"].includes(uzemi) ? uzemi : "vse" } };
   }
   if (casti[0] === "analyza") return {
-    zalozka: "analyza", stanice: casti[1] ? decodeURIComponent(casti[1]) : null,
+    zalozka: "analyza", stanice: casti[1] ? dekoduj(casti[1]) : null,
     nastaveni: nastaveniAnalyzy(parametry)
   };
   const nastaveni = {};
   if (parametry.has("velicina")) nastaveni.velicina = parametry.get("velicina");
   if (OBDOBI[parametry.get("obdobi")] || parametry.get("obdobi") === "vlastni") nastaveni.obdobi = parametry.get("obdobi");
-  for (const klic of ["od", "do"]) if (/^\d{4}-\d{2}-\d{2}$/.test(parametry.get(klic) ?? "")) nastaveni[klic] = parametry.get(klic);
+  for (const klic of ["od", "do"]) if (jePlatneDatum(parametry.get(klic))) nastaveni[klic] = parametry.get(klic);
   for (const klic of ["predpoved", "limity", "osa", "starsi", "normal"]) {
     if (parametry.has(klic)) nastaveni[klic] = parametry.get(klic) === "1";
   }
-  return { zalozka: "mapa", stanice: casti[0] === "stanice" ? decodeURIComponent(casti[1] ?? "") : null, nastaveni };
+  return { zalozka: "mapa", stanice: casti[0] === "stanice" ? dekoduj(casti[1] ?? "") : null, nastaveni };
 }
 
 function nastaveniAnalyzy(parametry) {
@@ -402,7 +415,9 @@ function nastaveniAnalyzy(parametry) {
   if (["prumer", "maximum", "minimum"].includes(parametry.get("vyvoj"))) n.vyvoj = parametry.get("vyvoj");
   if (parametry.get("srovnani")) n.srovnani = parametry.get("srovnani").split(",").filter(Boolean);
   const obdobi = parametry.get("obdobi") ?? "";
-  if (Object.hasOwn(OBDOBI_SROVNANI, obdobi) || /^\d{4}$/.test(obdobi)) n.obdobi = obdobi;
+  if (Object.hasOwn(OBDOBI_SROVNANI, obdobi) || (/^\d{4}$/.test(obdobi) && Number(obdobi) >= 1800 && Number(obdobi) <= 2200)) {
+    n.obdobi = obdobi;
+  }
   if (MERITKA.Q.includes(parametry.get("meritko")) || MERITKA.H.includes(parametry.get("meritko"))) n.meritko = parametry.get("meritko");
   else if (parametry.get("km2") === "1") n.meritko = "km2";   // odkazy ze starší verze
   if (parametry.get("log") === "1") n.log = true;
@@ -424,28 +439,36 @@ function zapisAdresu(id, nastaveni) {
   stav.mapaAdresa = stav.zobrazenaMapa = location.hash;
 }
 
+function titulekAnalyzy(id) {
+  const nazev = stav.prvky.find((p) => p.id === id)?.properties.nazev ?? id;
+  return nazev ? `${t("Analýza", "Analysis")}: ${nazev}` : t("Analýza", "Analysis");
+}
+
 async function podleAdresy() {
   const { zalozka, stanice: oznaceni, nastaveni } = prectiAdresu();
   const { naStanici } = stav;
   stav.naStanici = false;
   zobrazZalozku(zalozka);
+  if (!stav.info) return;
   if (zalozka === "prehled") {
     nastavTitulek(t("Přehled", "Overview"));
     stav.prehledAdresa = location.hash;
-    if (stav.info) await prehled.zobraz(stav.info, stav.prvky, nastaveni);
+    await prehled.zobraz(stav.info, stav.prvky, nastaveni);
     return;
   }
   if (zalozka === "analyza") {
     stav.analyzaAdresa = location.hash;
     const id = oznaceni ? idStanice(oznaceni) : analyza.vychoziStanice();
-    nastavTitulek(`${t("Analýza", "Analysis")}: ${stav.prvky.find((p) => p.id === id)?.properties.nazev ?? id ?? ""}`);
+    nastavTitulek(titulekAnalyzy(id));
     if (location.hash === stav.zobrazenaAnalyza) {
       if (naStanici) analyza.ukazStanici();
       return;
     }
-    stav.zobrazenaAnalyza = location.hash;
     if (nastaveni.srovnani) nastaveni.srovnani = nastaveni.srovnani.map(idStanice);
-    if (id) await analyza.otevri(id, nastaveni, { naStanici });
+    if (id) {
+      stav.zobrazenaAnalyza = location.hash;
+      await analyza.otevri(id, nastaveni, { naStanici });
+    }
     return;
   }
   stav.mapaAdresa = location.hash || "#/";
@@ -494,7 +517,15 @@ function nastavTitulek(stanice) {
 
 window.addEventListener("hashchange", podleAdresy);
 window.addEventListener("popstate", () => {
-  if (stav.hledaniOtevrene && !history.state?.hledani) zavriHledani({ zHistorie: true });
+  if (stav.hledaniOtevrene && !history.state?.hledani) {
+    zavriHledani({ zHistorie: true });
+  } else if (!stav.hledaniOtevrene && history.state?.hledani) {
+    if (UZKY.matches) otevriHledani({ zHistorie: true });
+    else {
+      const { hledani: _, ...zbytek } = history.state;
+      history.replaceState(Object.keys(zbytek).length ? zbytek : null, "", location.href);
+    }
+  }
 });
 
 // Vyhledávání
@@ -528,10 +559,13 @@ prvky.hledani.addEventListener("focus", () => {
 });
 prvky.hledani.addEventListener("blur", () => naseptavac.zavri());
 
-function otevriHledani() {
+function otevriHledani({ zHistorie = false } = {}) {
   if (!stav.hledaniOtevrene) {
     stav.hledaniOtevrene = true;
-    history.pushState({ ...history.state, hledani: true }, "", location.href);
+    if (!zHistorie) {
+      const { hledani: _, ...zaklad } = history.state ?? {};
+      history.pushState({ ...zaklad, hledani: true }, "", location.href);
+    }
   }
   seznam.seradPodleShody(true);
   aktualizujNavigaci();
@@ -554,31 +588,40 @@ function zavriHledani({ zHistorie = false } = {}) {
   if (!zHistorie && history.state?.hledani) history.back();
 }
 
-prvky.hledatKruh.addEventListener("click", otevriHledani);
-prvky.zavritHledani.addEventListener("click", (u) => {
-  u.preventDefault();   // tlačítko leží uvnitř <label>
-  zavriHledani();
+prvky.hledatKruh.addEventListener("click", () => otevriHledani());
+prvky.zavritHledani.addEventListener("click", () => zavriHledani());
+document.querySelector(".hledani").addEventListener("click", (u) => {
+  if (!u.target.closest("button, input")) prvky.hledani.focus();
 });
 
-// sledování výšky virtuální klávesnice na mobilu pro posun vyhledávacího pole
+// sledování výšky virtuální klávesnice na mobilu pro posun vyhledávacího pole (při přiblížení stránky 0)
 if (window.visualViewport) {
   const klavesnice = () => {
     const v = window.visualViewport;
-    const vyska = Math.max(0, Math.round(window.innerHeight - v.height - v.offsetTop));
+    const vyska = v.scale > 1.01 ? 0 : Math.max(0, Math.round(window.innerHeight - v.height - v.offsetTop));
     document.documentElement.style.setProperty("--klavesnice", `${vyska}px`);
   };
   window.visualViewport.addEventListener("resize", klavesnice);
   window.visualViewport.addEventListener("scroll", klavesnice);
 }
+// zakázat přibližování stránky dvěma prsty mimo mapy (iOS Safari ignoruje user-scalable=no)
+const mimoMapu = (u) => !u.target?.closest?.(".leaflet-container");
+document.addEventListener("gesturestart", (u) => { if (mimoMapu(u)) u.preventDefault(); }, { passive: false });
+document.addEventListener("gesturechange", (u) => { if (mimoMapu(u)) u.preventDefault(); }, { passive: false });
+document.addEventListener("touchmove", (u) => { if (u.touches.length > 1 && mimoMapu(u)) u.preventDefault(); }, { passive: false });
+
 prvky.smazat.addEventListener("click", () => {
   prvky.hledani.value = "";
   prvky.hledani.dispatchEvent(new Event("input"));
   prvky.hledani.focus();
 });
 document.addEventListener("keydown", (u) => {
-  if (u.key === "/" && document.activeElement?.tagName !== "INPUT") {
+  const aktivni = document.activeElement;
+  const veVstupu = aktivni?.matches?.("input, textarea, select") || aktivni?.isContentEditable;
+  if (u.key === "/" && !veVstupu && !dialog.open) {
     u.preventDefault();
-    prvky.hledani.focus();
+    if (UZKY.matches) otevriHledani();
+    else prvky.hledani.focus();
   } else if (u.key === "Escape" && UZKY.matches && panelOtevreny && !stav.hledaniOtevrene
     && stav.zalozka === "mapa" && !dialog.open) {
     nastavPanel(false);
@@ -607,8 +650,17 @@ async function nactiData() {
   analyza.nastavStanice(stanice.features, info);
 }
 
+let nacitaSe = false;
+
 async function obnovData() {
-  if (document.hidden) return;
+  if (document.hidden || nacitaSe) return;
+  if (stav.chybaStartu || !stav.info) {
+    document.querySelector(".chyba-cela").classList.add("skryte");
+    stav.chybaStartu = null;
+    await start();
+    return;
+  }
+  nacitaSe = true;
   prvky.prubeh.classList.add("aktivni");
   try {
     await nactiData();
@@ -623,6 +675,7 @@ async function obnovData() {
     zprava(t("Obnovení dat se nezdařilo. Další pokus proběhne za 5 minut.",
       "Failed to refresh data. The next attempt will occur in 5 minutes."));
   } finally {
+    nacitaSe = false;
     prvky.prubeh.classList.remove("aktivni");
   }
 }
@@ -646,6 +699,8 @@ function chybaPriStartu(chyba) {
 }
 
 async function start() {
+  if (nacitaSe) return;
+  nacitaSe = true;
   prvky.prubeh.classList.add("aktivni");
   try {
     await nactiData();
@@ -653,6 +708,7 @@ async function start() {
     chybaPriStartu(chyba);
     return;
   } finally {
+    nacitaSe = false;
     prvky.prubeh.classList.remove("aktivni");
   }
   const adresa = prectiAdresu();
@@ -671,7 +727,7 @@ priZmeneJazyka(() => {
   mapa.preloz();
   popisZalozek();
   if (stav.zalozka === "prehled") nastavTitulek(t("Přehled", "Overview"));
-  else if (stav.zalozka === "analyza") nastavTitulek(`${t("Analýza", "Analysis")}: ${stav.prvky.find((p) => p.id === analyza.id)?.properties.nazev ?? ""}`);
+  else if (stav.zalozka === "analyza") nastavTitulek(titulekAnalyzy(analyza.id));
   else nastavTitulek(stav.vybrana ? stav.prvky.find((p) => p.id === stav.vybrana)?.properties.nazev ?? stav.vybrana : null);
   if (stav.chybaStartu) chybaPriStartu(stav.chybaStartu);
   detail.preloz();
@@ -679,6 +735,7 @@ priZmeneJazyka(() => {
   analyza.preloz();
 });
 
+nastavTitulek(null);
 popisJazyka();
 popisZalozek();
 popisPanelu();

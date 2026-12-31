@@ -12,7 +12,7 @@ import { hlavaStranky, oddil, ramecekStanice, skocNaOddil, sloupec, spojene, tla
 import { prepinacUzemi } from "./ovladani.js";
 import { pojem, pojemVeliciny } from "./pojmy.js";
 import { predpovediChmuHtml, predpovediImgwHtml, presnostHtml, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
-import { PORADI, POVODNOVE, TENDENCE, stav, stylBarvy, znacka } from "./stavy.js";
+import { PORADI, POVODNOVE, TENDENCE, kodStavu, stav, stylBarvy, znacka } from "./stavy.js";
 
 // Bohumín uzavírá českou část, Gozdowice jsou poslední profil IMGW na Odře s měřeným průtokem pod Vartou
 export const ZAVERY = [
@@ -50,6 +50,7 @@ export class Prehled {
     this.presnostNactena = 0;
     this.zavery = new Map();     // dbc -> null (načítá se), false (chyba), nebo načtená data
     this.grafy = new Map();      // dbc -> GrafRady
+    this.prerusit = new Map();   // klíč zdroje -> AbortController běžícího dotazu
     this.rozbalene = new Set();  // delší seznamy (stavy, výstrahy, předpovědi), které chce uživatel vidět celé
     prvek.addEventListener("click", (u) => {
       if (skocNaOddil(prvek, u)) return;
@@ -78,25 +79,40 @@ export class Prehled {
     this.uzemi = uzemi;
     this.#vykresli();
     const ulohy = [];
-    if (znovu || this.predpovedi === null) {
-      ulohy.push(this.#nacti("predpovedi", api.predpovediUzemi, () => { this.#vyplnPredpovedi(); this.#vyplnPredpovediImgw(); }));
+    if (znovu || this.predpovedi === null || this.predpovedi === false) {
+      ulohy.push(this.#nacti("predpovedi", api.predpovediUzemi, () => { this.#vyplnPredpovedi(); this.#vyplnPredpovediImgw(); }, znovu));
     }
-    if (znovu || this.vystrahy === null) ulohy.push(this.#nacti("vystrahy", api.vystrahy, () => this.#vyplnVystrahy()));
-    if (Date.now() - this.presnostNactena > PLATNOST_PRESNOSTI || (znovu && this.presnost === false)) {
-      this.presnostNactena = Date.now();
-      ulohy.push(this.#nacti("presnost", () => api.presnostUzemi(DNI_PRESNOSTI), () => this.#vyplnPresnost()));
+    if (znovu || this.vystrahy === null || this.vystrahy === false) {
+      ulohy.push(this.#nacti("vystrahy", api.vystrahy, () => this.#vyplnVystrahy(), znovu));
+    }
+    if (znovu || this.presnost === null || this.presnost === false || Date.now() - this.presnostNactena > PLATNOST_PRESNOSTI) {
+      ulohy.push(this.#nacti("presnost", (signal) => api.presnostUzemi(DNI_PRESNOSTI, signal), () => this.#vyplnPresnost(), znovu));
     }
     for (const zaver of this.#zavery()) {
-      if (znovu || !this.zavery.has(zaver.dbc)) ulohy.push(this.#nactiZaver(zaver));
+      if (znovu || !this.zavery.has(zaver.dbc) || this.zavery.get(zaver.dbc) === false) ulohy.push(this.#nactiZaver(zaver, znovu));
     }
     await Promise.all(ulohy);
   }
 
-  async #nacti(co, dotaz, vypln) {
+  async #nacti(co, dotaz, vypln, znovu = false) {
+    if (!znovu && this.prerusit.has(co)) return;
+    this.prerusit.get(co)?.abort();
+    const ac = new AbortController();
+    this.prerusit.set(co, ac);
+    if (this[co] === false) {
+      this[co] = null;
+      vypln();
+    }
     try {
-      this[co] = await dotaz();
-    } catch {
+      const data = await dotaz(ac.signal);
+      if (ac.signal.aborted) return;
+      this[co] = data;
+      if (co === "presnost") this.presnostNactena = Date.now();
+    } catch (chyba) {
+      if (chyba.name === "AbortError" || ac.signal.aborted) return;
       this[co] = false;
+    } finally {
+      if (this.prerusit.get(co) === ac) this.prerusit.delete(co);
     }
     vypln();
   }
@@ -409,19 +425,31 @@ export class Prehled {
 
   // Závěrové profily (Bohumín, Gozdowice)
 
-  async #nactiZaver(zaver) {
+  async #nactiZaver(zaver, znovu = false) {
+    const klic = `zaver:${zaver.dbc}`;
+    if (!znovu && this.prerusit.has(klic)) return;
+    this.prerusit.get(klic)?.abort();
+    const ac = new AbortController();
+    this.prerusit.set(klic, ac);
     const { prvek } = zaver;
-    if (!this.zavery.get(zaver.dbc)) this.zavery.set(zaver.dbc, null);   // při obnově zůstanou vidět předchozí data
+    if (!this.zavery.get(zaver.dbc)) {
+      this.zavery.set(zaver.dbc, null);   // při obnově zůstanou vidět předchozí data
+      this.#vyplnZaver(zaver);
+    }
     try {
-      const detail = await api.detail(prvek.id);
+      const detail = await api.detail(prvek.id, ac.signal);
       const velicina = detail.spa_podle === "Q" && detail.veliciny.some((v) => v.velicina === "Q") ? "Q" : "H";
       const [rada, predpoved] = await Promise.all([
-        api.rada(prvek.id, { velicina }),
-        detail.predpovedi?.[velicina] ? api.predpoved(prvek.id, velicina).catch(() => null) : null,
+        api.rada(prvek.id, { velicina }, ac.signal),
+        detail.predpovedi?.[velicina] ? api.predpoved(prvek.id, velicina, ac.signal).catch(() => null) : null,
       ]);
+      if (ac.signal.aborted) return;
       this.zavery.set(zaver.dbc, { detail, velicina, rada, predpoved });
-    } catch {
+    } catch (chyba) {
+      if (chyba.name === "AbortError" || ac.signal.aborted) return;
       this.zavery.set(zaver.dbc, false);
+    } finally {
+      if (this.prerusit.get(klic) === ac) this.prerusit.delete(klic);
     }
     this.#vyplnZaver(zaver);
   }
@@ -455,13 +483,13 @@ export class Prehled {
           <span class="co">${pojemVeliciny(v, f.nazevVeliciny(v))}</span></div>`).join("")}
       </div>
       <div class="hrdina-radek">
-        <span class="stav-cip" style="${stylBarvy(a.stav)}"><span class="stav-tecka ${a.stav}${jePolska(zaver.prvek) ? " imgw" : ""}"></span>${f.bezpecne(stav(a.stav).nazev)}</span>
+        <span class="stav-cip" style="${stylBarvy(a.stav)}"><span class="stav-tecka ${kodStavu(a.stav)}${jePolska(zaver.prvek) ? " imgw" : ""}"></span>${f.bezpecne(stav(a.stav).nazev)}</span>
         ${tend ? `<span class="tendence">${ikona(tend.ikona)}${pojem("tendence", f.bezpecne(tend.nazev))}</span>` : ""}
         <span class="casove-razitko">${ikona("cas")}${f.denACas(a.cas)}</span>
       </div>
       <div class="graf-obal"><canvas role="img" aria-label="${t(`Časová řada posledních dní, ${nazev}`, `Time series of recent days, ${nazev}`)}"></canvas></div>
       <div class="graf-legenda t-body-sm">
-        <span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(velicina, f.bezpecne(f.nazevVeliciny(velicina)))} [${f.jednotka(rada.jednotka)}]</span>
+        <span><b style="color:var(--md-sys-color-primary)">━</b> ${pojemVeliciny(velicina, f.bezpecne(f.nazevVeliciny(velicina)))} [${f.bezpecne(f.jednotka(rada.jednotka))}]</span>
         ${platna ? `<span><b style="color:var(--md-sys-color-tertiary)">╍</b> ${t(`předpověď ${ustav} od ${f.denACas(predpoved.pocatek)}`,
         `${ustav} forecast from ${f.denACas(predpoved.pocatek)}`)}</span>` : ""}
       </div>`;

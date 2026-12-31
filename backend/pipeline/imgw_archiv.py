@@ -293,6 +293,8 @@ class Souhrn:
         self.nesedi_mesic = []           # prvních pár řádků, kde kalendářní měsíc nesedí s měsícem hydrologického roku
         self.nesedicich = 0
         self.ruznych_extremu = 0         # opakovaný výskyt extrému s jinou hodnotou
+        self.vadna_id = []               # ojedinělá poškozená čísla stanic uvnitř jinak platného souboru
+        self.vadnych_id = 0
 
     def necitelna(self, kde: str, text) -> None:
         self.necitelnych += 1
@@ -308,6 +310,11 @@ class Souhrn:
         self.nesedicich += 1
         if len(self.nesedi_mesic) < NEJVIC_PRIKLADU:
             self.nesedi_mesic.append(kde)
+
+    def vadne_id(self, kde: str, cislo: str) -> None:
+        self.vadnych_id += 1
+        if len(self.vadna_id) < NEJVIC_PRIKLADU:
+            self.vadna_id.append(f"{kde}: {_citelne(cislo[:20])!r}")
 
     def varuj(self) -> None:
         if self.necitelnych:
@@ -325,6 +332,9 @@ class Souhrn:
         if self.ruznych_extremu:
             log.warning("%s: extrém je v souboru víckrát s různou hodnotou: %d, platí první řádek", self.jmeno,
                         self.ruznych_extremu)
+        if self.vadnych_id:
+            log.warning("%s: řádků s poškozeným číslem stanice se přeskočilo: %d (%s)", self.jmeno,
+                        self.vadnych_id, "; ".join(self.vadna_id))
         if self.mimo_obdobi:
             log.info("%s: hodnot s časem mimo měsíc souboru: %d (zapíšou se také)", self.jmeno, self.mimo_obdobi)
         if self.preskocene_kody:
@@ -348,9 +358,11 @@ def mereni_telemetrie(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = N
                 kde_souboru = f"{jmeno}, {info.filename}"
                 muze_byt_hlavicka = True
                 with archiv.open(info) as soubor:
+                    platnych = 0
                     for cislo_radku, radek in enumerate(soubor, start=1):
-                        if cislo_radku == 1:
-                            radek = radek.removeprefix(BOM)
+                        # IMGW občas spojí části CSV a vloží UTF-8 BOM i doprostřed souboru
+                        if radek.startswith(BOM):
+                            radek = radek[len(BOM):]
                         cislo, _, zbytek = radek.partition(b";")
                         cislo = cislo.strip()
                         station_id = idcka.get(cislo)
@@ -358,10 +370,13 @@ def mereni_telemetrie(cesta: str, stanice, souhrn: Souhrn, jmeno: str | None = N
                             if cislo:
                                 if not cislo.isdigit():
                                     _kontroluj_cizi(cislo.decode("latin-1"), muze_byt_hlavicka,
-                                                    f"{kde_souboru}, řádek č. {cislo_radku}")
+                                                    f"{kde_souboru}, řádek č. {cislo_radku}", souhrn, platnych)
+                                else:
+                                    platnych += 1
                                 souhrn.cizich_radku += 1
                                 muze_byt_hlavicka = False
                             continue
+                        platnych += 1
                         muze_byt_hlavicka = False
                         pole = zbytek.rstrip(b"\r\n").split(b";")
                         if len(pole) == 4 and not pole[3].strip():
@@ -422,9 +437,20 @@ def _cas_telemetrie(text: bytes, kde: str) -> str:
     return f"{datum}T{hodina}:{minuta}:00Z"
 
 
-# cizí stanice nečteme, ale ověřujeme číselné ID proti tiché změně sloupců (kromě hlavičky na 1. řádku)
-def _kontroluj_cizi(cislo: str, muze_byt_hlavicka: bool, kde: str) -> None:
+# cizí stanice nečteme, ale ověřujeme číselné ID proti tiché změně sloupců (kromě hlavičky na 1. řádku;
+# ojedinělé poškozené řádky uvnitř jinak platného rozsáhlého CSV přeskočíme s varováním)
+MAX_VADNYCH_ID = 100
+MIN_PLATNYCH_PRO_PRESKOK = 20
+
+
+def _kontroluj_cizi(cislo: str, muze_byt_hlavicka: bool, kde: str, souhrn: Souhrn | None = None,
+                    platnych: int = 0) -> None:
     if not muze_byt_hlavicka and not (cislo.isascii() and cislo.isdigit()):
+        if (souhrn is not None and platnych >= MIN_PLATNYCH_PRO_PRESKOK
+                and souhrn.vadnych_id < MAX_VADNYCH_ID
+                and (souhrn.vadnych_id + 1) * 20 <= platnych):
+            souhrn.vadne_id(kde, cislo)
+            return
         raise parse.ChybaFormatu(f"{kde}: první pole {_citelne(cislo[:20])!r} není číslo stanice, formát souboru "
                                  "se nejspíš změnil")
 
@@ -438,22 +464,30 @@ def _citelne(text: str) -> str:
         return bajty.decode("cp1250", "replace")
 
 
+BOM_LATIN1 = BOM.decode("latin-1")
+
+
 # řádky vybraných stanic jako (kde, cislo, pole), čteme jen ASCII pole od konce kvůli různému kódování a čárkám
 def _radky_stanic(text: str, jmeno: str, stanice, souhrn: Souhrn):
     oddelovac = _oddelovac(text)
     muze_byt_hlavicka = True
-    for cislo_radku, pole in enumerate(csv.reader(io.StringIO(text, newline=""), delimiter=oddelovac), start=1):
+    platnych = 0
+    radky = (radek.removeprefix(BOM_LATIN1) for radek in io.StringIO(text, newline=""))
+    for cislo_radku, pole in enumerate(csv.reader(radky, delimiter=oddelovac), start=1):
         if len(pole) == 1 and oddelovac in pole[0]:
             pole = next(csv.reader([pole[0]], delimiter=oddelovac))   # celý řádek v uvozovkách (rok 2024)
         if not any(cast.strip() for cast in pole):
             continue
         kde = f"{jmeno}, řádek č. {cislo_radku}"
-        cislo = pole[0].strip()
+        cislo = pole[0].removeprefix(BOM_LATIN1).strip()
         if cislo not in stanice:
-            _kontroluj_cizi(cislo, muze_byt_hlavicka, kde)
+            _kontroluj_cizi(cislo, muze_byt_hlavicka, kde, souhrn, platnych)
+            if cislo.isascii() and cislo.isdigit():
+                platnych += 1
             souhrn.cizich_radku += 1
             muze_byt_hlavicka = False
             continue
+        platnych += 1
         muze_byt_hlavicka = False
         yield kde, cislo, pole
 
@@ -723,6 +757,8 @@ def _cas_vyskytu(skupina: list, souhrn: Souhrn, kde: str) -> str | None:
             souhrn.necitelna(f"{kde} výskyt extrému", ",".join(skupina))
             return None
         cisla.append(int(cast))
+    if len(cisla) == 1:
+        return f"{cisla[0]:04d}"
     if len(cisla) == 2 and 1 <= cisla[1] <= 12:
         return f"{cisla[0]:04d}-{cisla[1]:02d}"
     if len(cisla) < 3:
@@ -794,12 +830,12 @@ def zapis_soubor(spojeni, cesta: str, stanice, jmeno: str | None = None) -> str:
     smazano = 0
     with spojeni:
         if denni:
-            zapsat, smazat = [], []
+            # při duplicitním (stanice, den) platí poslední řádek, takže zapsat a smazat se nesmí překrývat
+            posledni = {}
             for station_id, ukazatel, ts, hodnota in mereni_denni(cesta, stanice, souhrn, jmeno):
-                if hodnota is None:
-                    smazat.append((station_id, ukazatel, ts))
-                else:
-                    zapsat.append((station_id, ukazatel, ts, hodnota))
+                posledni[(station_id, ukazatel, ts)] = hodnota
+            zapsat = [(*klic, hodnota) for klic, hodnota in posledni.items() if hodnota is not None]
+            smazat = [klic for klic, hodnota in posledni.items() if hodnota is None]
             spojeni.executemany(SQL_MERENI, zapsat)
             smazano = spojeni.executemany(SQL_SMAZ, smazat).rowcount if smazat else 0
         else:
@@ -944,7 +980,16 @@ class Hlidac:
         self.posledni_api = time.monotonic()
 
     def kdyz_je_cas(self) -> None:
-        self.prubeh.now_kdyz_je_cas()   # now ČHMÚ v celém kole
+        # výpadek ČHMÚ now nesmí přerušit zdravé stahování archivu IMGW
+        try:
+            self.prubeh.now_kdyz_je_cas()   # now ČHMÚ v celém kole
+        except Exception as chyba:
+            if type(chyba).__name__ != "KoloPreruseno":
+                raise
+            self.prubeh.chyb += 1
+            self.prubeh.za_sebou = 0
+            self.prubeh.posledni_now = time.monotonic()
+            log.error("průběžné stažení ČHMÚ now se nepovedlo (%s), archiv IMGW pokračuje", chyba)
         if time.monotonic() - self.posledni_api >= API_ZNOVU_PO:
             log.info("IMGW archiv: stahování trvá déle, mezitím stahuji aktuální data z API")
             imgw.krok(self.prubeh, self.zkouska)
@@ -1076,7 +1121,7 @@ def stahni_mesic(prubeh, rok: int, mesic: int, stanice: set[str]) -> str:
     return stav
 
 
-# v hodinovém kole doplní další vydaný měsíc telemetrie (max 1 za kolo)
+# v hodinovém kole doplní další vydaný měsíc telemetrie (max 1 za kolo; vrací se i k opožděným mezerám v okně)
 def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
     if not DOPLNOVAT_TELEMETRII:
         return None
@@ -1086,10 +1131,14 @@ def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
     posledni = max(na_disku)
     if (ted.year * 12 + ted.month) - (posledni[0] * 12 + posledni[1]) - 1 > NAVAZAT_NEJVIC_PO:
         return None   # řada skončila před víc než rokem, sama se neprodlužuje
+    # od nejstaršího měsíce v okně (ale ne před min(na_disku)) hledáme mezery i nové měsíce
+    limit = _posun_mesic((ted.year, ted.month), -(NAVAZAT_NEJVIC_PO + 1))
+    zacatek = max(min(na_disku), limit)
     kandidati = []
-    mesic = _dalsi_mesic(posledni)
+    mesic = zacatek
     while je_vydany(mesic, ted):
-        kandidati.append(mesic)
+        if mesic not in na_disku:
+            kandidati.append(mesic)
         mesic = _dalsi_mesic(mesic)
     if not kandidati:
         return None
@@ -1103,6 +1152,11 @@ def doplnuj_telemetrii(prubeh, ted: datetime) -> str | None:
             continue
         return stav   # stažený měsíc nebo chyba, další měsíc až v příštím kole
     return fetch.CHYBI
+
+
+def _posun_mesic(mesic: tuple[int, int], posun: int) -> tuple[int, int]:
+    celkem = mesic[0] * 12 + (mesic[1] - 1) + posun
+    return celkem // 12, celkem % 12 + 1
 
 
 # hydrologické roky s denními daty na disku
@@ -1126,7 +1180,7 @@ def doplnuj_rocni(prubeh, ted: datetime) -> bool:
     if not roky_:
         return False
     posledni = max(roky_)
-    if posledni < hydrologicky_rok(ted.date()) - 2:
+    if posledni < hydrologicky_rok(ted.date()) - 3:
         return False
     znacka = os.path.join(prubeh.s["imgw_archiv"], SOUBOR_KONTROLY)
     minule = cas_kontroly(znacka)

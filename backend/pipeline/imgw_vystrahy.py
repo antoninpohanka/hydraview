@@ -16,13 +16,21 @@ ADRESA = "https://danepubliczne.imgw.pl/api/data/warningshydro"
 PRIPONA = ".json.zip"
 
 
+def _je_prazdna_odpoved(odpoved) -> bool:
+    return (isinstance(odpoved, dict) and odpoved.get("status") is False
+            and "no products were found" in str(odpoved.get("message") or "").lower())
+
+
 def krok(prubeh, ted: datetime) -> None:
     try:
-        odpoved = fetch.json_z_adresy(ADRESA)
+        odpoved = fetch.json_z_adresy(ADRESA, pri_404=True)
     except fetch.ChybaStahovani as chyba:
         prubeh.chyba(f"IMGW výstrahy nejdou stáhnout, zkusí se to v příštím kole: {chyba}")
         return
-    if not isinstance(odpoved, list):
+    if _je_prazdna_odpoved(odpoved):
+        # když v Polsku neplatí žádná výstraha, API IMGW posílá 404/200 s {"status": false, "message": "No products were found"}
+        odpoved = []
+    elif not isinstance(odpoved, list):
         # prázdný seznam je v pořádku (žádná výstraha neplatí), jiný obsah nejde vyložit
         prubeh.chyba(f"IMGW výstrahy: {ADRESA} poslal místo seznamu výstrah {str(odpoved)[:200]}")
         return

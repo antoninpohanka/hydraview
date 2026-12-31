@@ -23,7 +23,7 @@ from backend.pipeline import fetch, imgw, imgw_archiv, imgw_komunikat, imgw_vyst
 from backend.pipeline.parse import ChybaFormatu
 from tests.server_chmu import ServerCHMU
 from tests.test_api import SPokusnouDatabazi
-from tests.test_imgw import CHALUPKI, SIENIAWKA, obal_imgw, zaznam_imgw
+from tests.test_imgw import CHALUPKI, obal_imgw, zaznam_imgw
 from tests.test_parse import vzorek_ciselnik
 
 UTC = timezone.utc
@@ -248,6 +248,9 @@ class TestZapisKomunikatu(SeSouborem):
         self.spojeni = pripoj_se_stanicemi(self.databaze)
         self.addCleanup(self.spojeni.close)
         self.stanice = {CHALUPKI, SLUBICE, GOZDOWICE}
+        pypdf_log = logging.getLogger("pypdf")      # knihovna by hlásila i soubory, které jsou v testu vadné schválně
+        pypdf_log.setLevel(logging.CRITICAL)
+        self.addCleanup(pypdf_log.setLevel, logging.NOTSET)
 
     def predpovedi(self):
         return self.spojeni.execute("SELECT station_id, tscon_id, origin_ts, ts, value FROM forecast ORDER BY 1, 3, 4").fetchall()
@@ -337,9 +340,22 @@ class TestVystrah(SeSouborem):
             obsah = parse.rozeber_obsah(obal_vystrah(vadna, VYSTRAHA_SUCHO))
         self.assertEqual(len(obsah["vystrahy"]), 1)
         self.assertIn("nejdou přečíst: 1", zpravy.output[0])
-        for spatna in (vadna, dict(VYSTRAHA_OLZA, **{"stopień": "I"}), dict(VYSTRAHA_OLZA, data_od="zítra"), "text"):
+        for spatna in (vadna, dict(VYSTRAHA_OLZA, numer=None), dict(VYSTRAHA_OLZA, numer=True),
+                       dict(VYSTRAHA_OLZA, **{"stopień": "I"}), dict(VYSTRAHA_OLZA, data_od="zítra"), "text"):
             with self.subTest(spatna), self.assertRaisesRegex(ChybaFormatu, "žádná z výstrah"):
                 parse.rozeber_obsah(obal_vystrah(spatna))
+
+    def test_vystraha_bez_konce_platnosti_a_podzimni_zmena_casu(self):
+        bez_konce = dict(VYSTRAHA_SUCHO, data_do=None)
+        prazdny_konec = dict(VYSTRAHA_SUCHO, numer="29", data_do="")
+        # 2026-10-25 02:30 ve Varšavě: konec platnosti bere druhou (zimní) hodinu 01:30 UTC, ne předčasnou 00:30 UTC
+        zmena = dict(VYSTRAHA_OLZA, numer="127", opublikowano="2026-10-25 00:10:00",
+                     data_od="2026-10-25 00:30:00", data_do="2026-10-25 02:30:00")
+        obsah = parse.rozeber_obsah(obal_vystrah(bez_konce, prazdny_konec, zmena))
+        podle = {v["number"]: v for v in obsah["vystrahy"]}
+        self.assertIsNone(podle["28"]["valid_to"])
+        self.assertIsNone(podle["29"]["valid_to"])
+        self.assertEqual(podle["127"]["valid_to"], "2026-10-25T01:30:00Z")
 
     def test_zapis_a_platnost(self):
         spojeni = db.pripoj(os.path.join(self.slozka, "hydro.sqlite"))
@@ -360,10 +376,11 @@ class TestVystrah(SeSouborem):
         self.assertEqual(platne(ted + timedelta(days=1)), ["28"])          # první skončila platnost
         zapis(VYSTRAHA_SUCHO, stazeno="2026-12-24T15:20:00Z")               # IMGW ji zrušil dřív
         self.assertEqual(platne(ted), ["28"])
-        zapis(VYSTRAHA_OLZA, stazeno="2026-12-24T15:05:00Z")                # import staršího souboru nic nezmění
+        # starší soubor nesmí přepsat ani textové sloupce novějšího záznamu
+        zapis(dict(VYSTRAHA_OLZA, przebieg="starší znění"), stazeno="2026-12-24T15:05:00Z")
         self.assertEqual(platne(ted), ["28"])
-        self.assertEqual(spojeni.execute("SELECT first_seen, last_seen FROM warning_imgw WHERE number = '126'").fetchone(),
-                         ("2026-12-24T15:00:00Z", "2026-12-24T15:10:00Z"))
+        self.assertEqual(spojeni.execute("SELECT first_seen, last_seen, course FROM warning_imgw WHERE number = '126'").fetchone(),
+                         ("2026-12-24T15:00:00Z", "2026-12-24T15:10:00Z", VYSTRAHA_OLZA["przebieg"]))
         zapis(stazeno="2026-12-24T15:30:00Z")
         self.assertEqual(dotazy.vystrahy(spojeni, ted), {"zkontrolovano": "2026-12-24T15:30:00Z", "vystrahy": []})
 
@@ -461,6 +478,10 @@ class TestStahovaniKomunikatu(SeServerem):
         self.assertEqual(imgw_komunikat.mesice_k_doplneni(self.s, TED), [])
         # v lednu chybí i konec prosince
         self.assertEqual(imgw_komunikat.mesice_k_doplneni(self.s, datetime(2027, 1, 3, 12, 0, tzinfo=UTC)), [(2026, 12)])
+        # když máme jednotlivé PDF až po mezeře za neúplným archivem (tady 14. 12. v taru a 20. 12. jednotlivě), doplní se po 9 dnech
+        self.vydej(date(2026, 12, 20))
+        imgw_komunikat.krok(self.prubeh, datetime(2026, 12, 20, 12, 0, tzinfo=UTC))
+        self.assertEqual(imgw_komunikat.mesice_k_doplneni(self.s, datetime(2026, 12, 28, 12, 0, tzinfo=UTC)), [(2026, 12)])
 
     def test_bez_knihovny_nebo_ciselniku_se_nic_nestahuje(self):
         with mock.patch.dict("sys.modules", {"pypdf": None}), self.assertLogs(imgw_komunikat.log, "WARNING") as zpravy:
@@ -525,13 +546,23 @@ class TestStahovaniVystrah(SeServerem):
         stav = dotazy.vystrahy(self.spojeni, TED)
         self.assertEqual((stav["zkontrolovano"], len(stav["vystrahy"])), ("2026-12-23T12:05:00Z", 1))
 
+    def test_404_bez_vystrah_bere_jako_prazdny_seznam(self):
+        self.server.pridej("warningshydro", [VYSTRAHA_SUCHO])
+        imgw_vystrahy.krok(self.prubeh, TED)
+        telo_404 = json.dumps({"status": False, "message": "No products were found"}).encode("utf-8")
+        with mock.patch.object(fetch, "_dotaz", return_value=(404, telo_404, None)):
+            imgw_vystrahy.krok(self.prubeh, TED + timedelta(minutes=10))
+        self.assertEqual(self.prubeh.chyb, 0)
+        stav = dotazy.vystrahy(self.spojeni, TED)
+        self.assertEqual((stav["zkontrolovano"], stav["vystrahy"]), ("2026-12-23T12:15:00Z", []))
+
 
 class TestKolo(SeServerem):
 
     def setUp(self):
         super().setUp()
         self.spojeni.close()
-        self.server.pridej("hydro/", [zaznam_imgw(CHALUPKI), zaznam_imgw(CHALUPKI, id_stacji=SLUBICE)])
+        self.server.pridej("hydro/", [zaznam_imgw(CHALUPKI, id_stacji=cislo) for cislo in (CHALUPKI, SLUBICE, GOZDOWICE)])
         self.server.pridej("warningshydro", [VYSTRAHA_OLZA])
         zaplata = mock.patch.object(run, "datetime", wraps=datetime)
         hodiny = zaplata.start()
@@ -652,6 +683,24 @@ class TestApi(SPokusnouDatabazi):
         self.assertEqual(predpoved["nazev"], "Předpověď vodního stavu z komunikátu IMGW")
         self.assertEqual((predpoved["nejvyssi"]["hodnota"], predpoved["nejvyssi"]["stav_nazev"]),
                          (650.0, "Stan alarmowy – poplachový stav"))
+        self.assertEqual(self.json(f"/api/stanice/{SLUBICE}/behy")["nazev"], "Předpověď vodního stavu z komunikátu IMGW")
+
+    def test_setrvalost_imgw_pouzije_mereni_presne_v_6_utc(self):
+        spojeni = pripoj_se_stanicemi(":memory:")
+        self.addCleanup(spojeni.close)
+        slubice = "IMGW-" + SLUBICE
+        with spojeni:
+            spojeni.executemany("INSERT INTO observation VALUES (?, 'H', ?, ?)", [
+                (slubice, "2026-10-10T06:00:00Z", 200.0),
+                (slubice, "2026-10-11T06:00:00Z", 215.0),
+            ])
+            spojeni.execute("INSERT INTO forecast VALUES (?, 'H_F', ?, ?, ?)",
+                            (slubice, "2026-10-10T06:00:00Z", "2026-10-11T06:00:00Z", 210.0))
+        p = dotazy.presnost(spojeni, slubice, "H")
+        self.assertEqual(p["predstih"][0]["setrvalost"], 15.0)
+        self.assertEqual(p["predstih"][0]["abs_chyba_setrvalost"], 5.0)
+        u = dotazy.presnost_uzemi(spojeni, dni=30)["stanice"]
+        self.assertEqual(u[0]["predstih"]["24"]["setrvalost"], 15.0)
 
     def test_vystrahy(self):
         v = self.json("/api/vystrahy")

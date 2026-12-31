@@ -2,7 +2,7 @@
 <html lang="cs">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="Vodní stavy, průtoky, teplota vody a předpovědi na stanicích povodí Odry v Česku a v Polsku. Data ČHMÚ a IMGW-PIB."
         data-en-content="Water levels, discharges, water temperature and forecasts at gauging stations in the Odra (Oder) basin in Czechia and Poland. Data from CHMI and IMGW-PIB.">
@@ -44,16 +44,16 @@
                 data-en-title="Search for a station" aria-controls="hledani"></button>
       </div>
       <div class="hledani-obal">
-        <label class="hledani">
+        <div class="hledani">
           <button id="zavrit-hledani" class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer zavrit-hledani"
                   type="button" title="Zavřít hledání" data-en-title="Close search"></button>
           <svg class="ikona lupa" viewBox="0 -960 960 960" aria-hidden="true"><path d="M378-329q-108.16 0-183.08-75Q120-479 120-585t75-181q75-75 181.5-75t181 75Q632-691 632-584.85 632-542 618-502q-14 40-42 75l242 240q9 8.56 9 21.78T818-143q-9 9-22.22 9-13.22 0-21.78-9L533-384q-30 26-69.96 40.5Q423.08-329 378-329Zm-1-60q81.25 0 138.13-57.5Q572-504 572-585t-56.87-138.5Q458.25-781 377-781q-82.08 0-139.54 57.5Q180-666 180-585t57.46 138.5Q294.92-389 377-389Z"/></svg>
-          <span class="pro-ctecku" data-en="Search for a station">Hledat stanici</span>
+          <label class="pro-ctecku" for="hledani" data-en="Search for a station">Hledat stanici</label>
           <input id="hledani" type="search" placeholder="Hledat stanici nebo tok" data-en-placeholder="Search station or river"
                  autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="naseptavac" aria-expanded="false">
           <button id="smazat-hledani" class="icon-btn icon-btn-standard icon-btn-xs ripple focus-ring-outer skryte" type="button"
                   title="Smazat hledání" data-en-title="Clear search"><svg class="ikona" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-438 270-228q-9 9-21 9t-21-9q-9-9-9-21t9-21l210-210-210-210q-9-9-9-21t9-21q9-9 21-9t21 9l210 210 210-210q9-9 21-9t21 9q9 9 9 21t-9 21L522-480l210 210q9 9 9 21t-9 21q-9 9-21 9t-21-9L480-438Z"/></svg></button>
-        </label>
+        </div>
         <ul id="naseptavac" class="naseptavac" role="listbox" aria-label="Nalezené stanice" data-en-aria-label="Stations found"
             hidden></ul>
       </div>

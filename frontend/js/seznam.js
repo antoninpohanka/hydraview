@@ -102,7 +102,9 @@ export class Seznam {
     if (filtr === "zeme") {
       // povodí ze země, která už není vybraná, by seznam jen vyprázdnila
       for (const kod of this.povodi) if (!this.#zemeVybrana(zdrojPovodi(kod))) this.povodi.delete(kod);
+      const melFokus = document.activeElement === cip;
       this.#vykresliFiltry();
+      if (melFokus) this.prvek.querySelector(`[data-filtr="zeme"] button[data-hodnota="${CSS.escape(hodnota)}"]`)?.focus();
     }
     this.#vykresliSeznam();
   }
@@ -151,11 +153,23 @@ export class Seznam {
   }
 
   viditelne() {
-    return this.stanice.filter((s) =>
+    const vybrane = this.stanice.filter((s) =>
       (!this.zeme.size || this.zeme.has(s.zdroj)) &&
       (!this.povodi.size || this.povodi.has(s.povodi)) &&
       (!this.stavy.size || this.stavy.has(s.stav)) &&
       (!this.dotaz || proHledani(`${s.nazev} ${s.tok ?? ""} ${s.dbc} ${s.povodi ?? ""}`).includes(this.dotaz)));
+    const poradi = (s) => PORADI.indexOf(s.stav);
+    const podle = {
+      stav: (a, b) => poradi(a) - poradi(b) || a.nazev.localeCompare(b.nazev, "cs"),
+      nazev: (a, b) => a.nazev.localeCompare(b.nazev, "cs"),
+      tok: (a, b) => (a.tok ?? "~").localeCompare(b.tok ?? "~", "cs") || a.nazev.localeCompare(b.nazev, "cs"),
+    }[this.razeni];
+    vybrane.sort(podle);
+    if (this.podleShody && this.dotaz) {
+      const shoda = (s) => { const k = shodaStanice(s, this.dotaz); return k < 0 ? 9 : k; };
+      vybrane.sort((a, b) => shoda(a) - shoda(b));
+    }
+    return vybrane;
   }
 
   // čerstvost dat zvlášť za ČHMÚ a IMGW, každý zdroj se aktualizuje jinak často
@@ -219,18 +233,6 @@ export class Seznam {
 
   #vykresliSeznam() {
     const viditelne = this.viditelne();
-    const poradi = (s) => PORADI.indexOf(s.stav);
-    const podle = {
-      stav: (a, b) => poradi(a) - poradi(b) || a.nazev.localeCompare(b.nazev, "cs"),
-      nazev: (a, b) => a.nazev.localeCompare(b.nazev, "cs"),
-      tok: (a, b) => (a.tok ?? "~").localeCompare(b.tok ?? "~", "cs") || a.nazev.localeCompare(b.nazev, "cs"),
-    }[this.razeni];
-    viditelne.sort(podle);
-    if (this.podleShody && this.dotaz) {
-      const shoda = (s) => { const k = shodaStanice(s, this.dotaz); return k < 0 ? 9 : k; };
-      viditelne.sort((a, b) => shoda(a) - shoda(b));
-    }
-
     const posun = this.prvek.closest(".pohled")?.scrollTop;
     this.seznamPrvek.innerHTML = viditelne.length ? viditelne.map((s) => this.#polozka(s)).join("")
       : `<li class="prazdny-seznam">${t("Zadanému dotazu nebo zvoleným filtrům neodpovídá žádná stanice.",

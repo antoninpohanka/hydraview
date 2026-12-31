@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import tarfile
+import zlib
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
@@ -113,7 +114,7 @@ def precti(soubor, jmeno: str, zdroj: str | None = None) -> Komunikat:
                 break
         else:
             nadpis = None
-    except (pypdf.errors.PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError) as chyba:
+    except (pypdf.errors.PyPdfError, zlib.error, ValueError, KeyError, TypeError, AttributeError, IndexError) as chyba:
         raise parse.ChybaFormatu(f"{zdroj}: PDF nejde přečíst ({chyba})") from chyba
     if nadpis is None:
         raise parse.ChybaFormatu(f"{zdroj}: v komunikátu není tabulka stanic v povodí Odry")
@@ -201,6 +202,8 @@ def _sloupce(radek: list[Kus], den: date, zdroj: str) -> list[tuple[float, date]
     if len(radek) < 2 or not all(data):
         return None
     sloupce = [(kus.pravy_okraj, _datum(datum, zdroj)) for kus, datum in zip(radek, data)]
+    if sloupce[1][0] - sloupce[0][0] <= 0:
+        return None
     ocekavane = [den + timedelta(days=i) for i in range(1, len(sloupce) + 1)]
     if [d for _, d in sloupce] != ocekavane:
         # IMGW občas nechá v hlavičce jiné datum, sloupce ale jdou vždy po dnech od zítřka
@@ -235,18 +238,22 @@ def _cas(den: date) -> str:
     return f"{den.isoformat()}T{HODINA_STAVU:02d}:00:00Z"
 
 
-# zapíše předpovědi pro zadané stanice (novější vydání téhož dne přepíše starší), vrací (stanic, hodnot)
-def zapis(spojeni, komunikat: Komunikat, stanice) -> tuple[int, int]:
+def _zapis_do_transakce(spojeni, komunikat: Komunikat, stanice) -> tuple[int, int]:
     pocatek = _cas(komunikat.den)
     radky = [{"station_id": parse.PREDPONA_IMGW + cislo, "tscon_id": UKAZATEL, "origin_ts": pocatek,
               "ts": _cas(den), "value": hodnota}
              for cislo, hodnoty in komunikat.predpovedi.items() if cislo in stanice
              for den, hodnota in hodnoty.items()]
-    with spojeni:
-        spojeni.executemany(SQL_SMAZ, [(parse.PREDPONA_IMGW + cislo, UKAZATEL, pocatek)
-                                       for cislo in komunikat.stavy if cislo in stanice])
-        spojeni.executemany(load.SQL_PREDPOVED, radky)
+    spojeni.executemany(SQL_SMAZ, [(parse.PREDPONA_IMGW + cislo, UKAZATEL, pocatek)
+                                   for cislo in komunikat.stavy if cislo in stanice])
+    spojeni.executemany(load.SQL_PREDPOVED, radky)
     return len({radek["station_id"] for radek in radky}), len(radky)
+
+
+# zapíše předpovědi pro zadané stanice (novější vydání téhož dne přepíše starší), vrací (stanic, hodnot)
+def zapis(spojeni, komunikat: Komunikat, stanice) -> tuple[int, int]:
+    with spojeni:
+        return _zapis_do_transakce(spojeni, komunikat, stanice)
 
 
 # zapíše komunikát (PDF) nebo měsíční archiv (TAR), volá pipeline i load.py
@@ -264,14 +271,13 @@ def zapis_soubor(spojeni, cesta: str, stanice, jmeno: str | None = None) -> str:
 
 
 def _zapis_archivu(spojeni, cesta: str, stanice, jmeno: str) -> str:
-    dni = hodnot = 0
-    se_stanicemi, vadne, nezname = Counter(), [], []
+    nactene, vadne, nezname = [], [], []
     try:
         with tarfile.open(cesta) as archiv:
             clenove = [(den, clen) for clen in archiv.getmembers()
                        if clen.isfile() and (den := den_komunikatu(clen.name)) is not None]
-            # opravené vydání ("aktualizacja") až po původním, zapíše se přes něj
-            clenove.sort(key=lambda c: (c[0], _je_oprava(c[1].name)))
+            # opravené vydání ("aktualizacja") až po původním, při více opravách podle jména
+            clenove.sort(key=lambda c: (c[0], _je_oprava(c[1].name), c[1].name))
             for _, clen in clenove:
                 kde = f"{jmeno}, {os.path.basename(clen.name)}"
                 try:
@@ -280,15 +286,20 @@ def _zapis_archivu(spojeni, cesta: str, stanice, jmeno: str) -> str:
                     vadne.append(str(chyba))
                     continue
                 nezname += komunikat.nezname
-                stanic, zapsano = zapis(spojeni, komunikat, stanice)
-                dni += 1
-                hodnot += zapsano
-                se_stanicemi[stanic > 0] += 1
+                nactene.append(komunikat)
     except (tarfile.TarError, EOFError) as chyba:
         raise parse.ChybaFormatu(f"{jmeno}: archiv TAR je poškozený nebo neúplný ({chyba})") from chyba
+    if vadne and not nactene:
+        raise parse.ChybaFormatu(f"{jmeno}: žádný komunikát v archivu nejde přečíst (první: {vadne[0]})")
+    dni = hodnot = 0
+    se_stanicemi = Counter()
+    with spojeni:
+        for komunikat in nactene:
+            stanic, zapsano = _zapis_do_transakce(spojeni, komunikat, stanice)
+            dni += 1
+            hodnot += zapsano
+            se_stanicemi[stanic > 0] += 1
     if vadne:
-        if not dni:
-            raise parse.ChybaFormatu(f"{jmeno}: žádný komunikát v archivu nejde přečíst (první: {vadne[0]})")
         log.warning("%s: komunikátů, které nejdou přečíst: %d (první: %s)", jmeno, len(vadne), vadne[0])
     _varuj_nezname(jmeno, nezname)
     return f"komunikátů: {dni}, z toho s předpovědí pro povodí Odry: {se_stanicemi[True]}, hodnot: {hodnot}"
@@ -403,16 +414,26 @@ def stahni_den(prubeh, den: date, stanice: set[str]) -> str:
     return stav
 
 
-# měsíce s chybějícími dny před posledním týdnem (den chybějící i v pozdějším archivu už nehledáme)
+# měsíce s chybějícími dny před posledním týdnem (včetně mezery mezi posledním neúplným TARem a prvními PDF)
 def mesice_k_doplneni(s: dict, ted: datetime) -> list[tuple[int, int]]:
     na_disku = dny_na_disku(s)
-    if not na_disku:
+    konec_archivu = _posledni_den_v_archivech(s)
+    if not na_disku and konec_archivu is None:
         return []
     dnes = ted.astimezone(timezone.utc).date()
+    mez = dnes - timedelta(days=ARCHIV_PO_DNECH)
     v_archivu = {}
     mesice = []
-    den = min(na_disku)
-    while den <= dnes - timedelta(days=ARCHIV_PO_DNECH):
+    starty = []
+    if na_disku:
+        starty.append(min(na_disku))
+    if konec_archivu is not None:
+        # kdyby poslední TAR končil před prvním jednotlivým PDF, doplníme i mezeru mezi nimi
+        dalsi = konec_archivu + timedelta(days=1)
+        if not na_disku or dalsi < min(na_disku):
+            starty.append(dalsi)
+    den = min(starty)
+    while den <= mez:
         mesic = (den.year, den.month)
         if den not in na_disku and mesic not in mesice:
             if mesic not in v_archivu:
@@ -421,6 +442,23 @@ def mesice_k_doplneni(s: dict, ted: datetime) -> list[tuple[int, int]]:
                 mesice.append(mesic)
         den += timedelta(days=1)
     return mesice
+
+
+def _posledni_den_v_archivech(s: dict) -> date | None:
+    slozka = os.path.join(s["imgw_archiv"], KOMUNIKATY)
+    if not os.path.isdir(slozka):
+        return None
+    archivy = []
+    for koren, _, jmena in os.walk(slozka):
+        for jmeno in jmena:
+            shoda = parse.VZOR_KOMUNIKATY_IMGW.fullmatch(jmeno)
+            if shoda is not None:
+                archivy.append(((int(shoda.group(1)), int(shoda.group(2))), os.path.join(koren, jmeno)))
+    if not archivy:
+        return None
+    _, posledni = max(archivy)
+    dny = _dny_v_archivu(posledni)
+    return max(dny) if dny else None
 
 
 def _dny_v_archivu(cesta: str) -> set[date]:

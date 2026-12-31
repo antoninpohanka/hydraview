@@ -70,7 +70,7 @@ export function predpovediChmuHtml(predpovedi, prvky, { posledni, radku, rozbale
   const nejmene = Math.max(radku, vazne.length);
   const dlouha = radky.length > nejmene + 2;
   const zobrazene = dlouha && !rozbaleno ? radky.slice(0, nejmene) : radky;
-  const jednotka = (r) => (r.velicina === "H" ? "" : ` ${f.jednotka(r.jednotka)}`);
+  const jednotka = (r) => (r.velicina === "H" ? "" : ` ${f.bezpecne(f.jednotka(r.jednotka))}`);
   const sucho = platne.filter((r) => r.sucho);
   const [pocatek, konec] = [platne.map((r) => r.pocatek).sort().at(-1), platne.map((r) => r.konec).sort().at(-1)];
   const stanic = f.pocet(platne.length, ["stanice", "stanice", "stanic"], ["station", "stations"]);
@@ -267,13 +267,16 @@ const chybaText = (x) => `${f.cislo(Math.round(x * 10) / 10)}\u00a0cm`;
 function blokPresnosti(zdroj, stanice, souhrn, nejvyssi, podleId) {
   const ustav = zdroj === "imgw" ? "IMGW" : t("ČHMÚ", "CHMI");
   const prvni = souhrn[0];
-  const zlepseni = Math.round((1 - prvni.chyba / prvni.setrvalost) * 100);
+  const dnu = prvni.hodin / 24;
+  const horizontCs = dnu === 1 ? "1 dne" : f.pocet(dnu, ["dne", "dnů", "dnů"], ["day", "days"]);
+  const horizontEn = `${dnu}-day`;
+  const zlepseni = prvni.setrvalost > 0 ? Math.round((1 - prvni.chyba / prvni.setrvalost) * 100) : 0;
   const veta = zlepseni > 0
-    ? t(`V horizontu 1 dne dosahuje předpověď o ${zlepseni}\u00a0% nižší chyby než model setrvalosti.`,
-      `At a 1-day lead time, the forecast reduces error by ${zlepseni}% compared with the persistence baseline.`)
-    : t("V horizontu 1 dne předpověď zatím nedosahuje nižší chyby než model setrvalosti.",
-      "At a 1-day lead time, the forecast does not yet outperform the persistence baseline.");
-  const pruh = (druh, hodnota) => `<span class="pruh ${druh}"><span style="width:${Math.max(1, (hodnota / nejvyssi) * 100)}%"></span>
+    ? t(`V horizontu ${horizontCs} dosahuje předpověď o ${zlepseni}\u00a0% nižší chyby než model setrvalosti.`,
+      `At a ${horizontEn} lead time, the forecast reduces error by ${zlepseni}% compared with the persistence baseline.`)
+    : t(`V horizontu ${horizontCs} předpověď zatím nedosahuje nižší chyby než model setrvalosti.`,
+      `At a ${horizontEn} lead time, the forecast does not yet outperform the persistence baseline.`);
+  const pruh = (druh, hodnota) => `<span class="pruh ${druh}"><span style="width:${nejvyssi > 0 ? Math.max(1, (hodnota / nejvyssi) * 100) : 1}%"></span>
     <b class="cisla">${chybaText(hodnota)}</b></span>`;
   const radky = [...stanice].filter((s) => podleId.has(s.stanice))
     .sort((a, b) => podleId.get(a.stanice).properties.nazev.localeCompare(podleId.get(b.stanice).properties.nazev, "cs"));

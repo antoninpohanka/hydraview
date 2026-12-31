@@ -214,7 +214,7 @@ def prirad(stanice: list[dict], jednotky, definice: list[dict]) -> dict[str, dic
         return {}
     body = gpd.GeoDataFrame({"id": [s["id"] for s in s_polohou]},
                             geometry=[Point(s["lon"], s["lat"]) for s in s_polohou], crs="EPSG:4326")
-    spojene = gpd.sjoin(body, jednotky, how="inner", predicate="within")
+    spojene = gpd.sjoin(body, jednotky, how="inner", predicate="covered_by")
 
     jednotky = jednotky.assign(povodi=[povodi_jednotky(p, definice) for p in jednotky["pfaf"]])
     obrysy = jednotky[jednotky["povodi"].notna()].dissolve(by="povodi").to_crs(METRICKY_CRS)

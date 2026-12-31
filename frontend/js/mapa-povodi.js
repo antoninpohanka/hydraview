@@ -2,7 +2,7 @@
 
 import * as f from "./format.js";
 import { t } from "./jazyk.js";
-import { ZakladMapy, popisPovodi } from "./zaklad-mapy.js";
+import { ZakladMapy, naVyber, popisPovodi } from "./zaklad-mapy.js";
 
 const L = window.L;
 
@@ -21,8 +21,8 @@ export function procento(cislo) {
 export class MapaPovodi extends ZakladMapy {
   constructor(prvek, { priVyberu }) {
     super(prvek, {
-      viditelnost: { stanice: 100, reka: 100, pritoky: 100 }, klic: "viditelnost-vrstev-analyza",
-      predpona: "povodi-",
+      viditelnost: { stanice: 70, reka: 100, pritoky: 50 }, klic: "viditelnost-vrstev-analyza",
+      predpona: "povodi-", dvojdotykZoom: false,
     });
     this.priVyberu = priVyberu;
     this.znacky = new Map();   // id stanice -> { znacka, stanice }
@@ -66,9 +66,9 @@ export class MapaPovodi extends ZakladMapy {
       if (minula) {
         minula.stanice = s;
       } else {
-        const znacka = L.marker([s.lat, s.lon], { icon: ikonaTridy(s.zdroj), keyboard: true, title: s.nazev, riseOnHover: true });
+        const znacka = L.marker([s.lat, s.lon], { icon: ikonaTridy(s.zdroj), keyboard: true, riseOnHover: true });
         znacka.bindTooltip(() => popisStanice(this.znacky.get(s.stanice).stanice), { direction: "top", offset: [0, -12], opacity: 1 });
-        znacka.on("click", () => this.priVyberu(s.stanice));
+        naVyber(znacka, () => this.priVyberu(s.stanice));
         znacka.on("add", () => this.#vzhled(s.stanice));
         this.znacky.set(s.stanice, { znacka, stanice: s });
         znacka.addTo(this.mapa);
@@ -124,7 +124,7 @@ export class MapaPovodi extends ZakladMapy {
     }
     for (const { znacka } of this.znacky.values()) hranice.extend(znacka.getLatLng());
     if (hranice.isValid()) {
-      // povodí má mapu vyplnit, proto jen tady povolíme i necelé přiblížení (tlačítka a kolečko dál skáčou po celých)
+      // povodí má mapu vyplnit, proto jen tady povolíme jemnější přiblížení (tlačítka a kolečko dál skáčou po půlkrocích)
       const volby = this.mapa.options;
       const { zoomSnap } = volby;
       volby.zoomSnap = 0.1;
@@ -135,6 +135,9 @@ export class MapaPovodi extends ZakladMapy {
 
   // mapa je uvnitř stránky, takže kolečko přibližuje jen s Ctrl a na mobilu dvěma prsty
   #setrnePosouvani() {
+    // Leaflet při stisku myši mapu zaostří, bez preventScroll by stránka odskočila a kliknutí by minulo značku
+    const zaostri = this.prvek.focus.bind(this.prvek);
+    this.prvek.focus = (volby) => zaostri({ preventScroll: true, ...volby });
     const napoveda = L.DomUtil.create("div", "mapa-napoveda", this.prvek);
     let casovac = null;
     const ukaz = (text) => {

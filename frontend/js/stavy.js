@@ -41,15 +41,20 @@ export function prevezmiNazvy(info) {
   for (const { kod, nazev } of info?.tendence ?? []) if (TENDENCE[kod]) TENDENCE[kod].cs = nazev;
 }
 
+export function kodStavu(kod) {
+  return Object.hasOwn(STAVY, kod) ? kod : "bez_dat";
+}
+
 export function stav(kod) {
-  return STAVY[kod] ?? STAVY.bez_dat;
+  return STAVY[kodStavu(kod)];
 }
 
 // polské stanice mají značku ve tvaru zaobleného čtverce, české kruh
 export function znacka(kod, zdroj = null) {
-  const s = stav(kod);
+  const k = kodStavu(kod);
+  const s = STAVY[k];
   const imgw = (zdroj ?? s.zdroj) === "imgw";
-  return `<span class="znacka ${kod}${imgw ? " imgw" : ""}" style="--barva-stavu: var(${s.barva})" aria-hidden="true">${s.znak}</span>`;
+  return `<span class="znacka ${k}${imgw ? " imgw" : ""}" style="--barva-stavu: var(${s.barva})" aria-hidden="true">${s.znak}</span>`;
 }
 
 export function stylBarvy(kod) {

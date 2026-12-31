@@ -71,6 +71,7 @@ export function pripojSirkuPanelu(plocha, panel, oddelovac, { jeUzky, klic = KLI
     oddelovac.setAttribute("aria-valuemin", String(min));
     oddelovac.setAttribute("aria-valuemax", String(max));
     if (jeUzky?.()) {
+      ukonciTazeni(false);
       plocha.style.removeProperty("--sirka-panelu");
       oddelovac.setAttribute("aria-valuenow", String(vychoziSirkaPanelu(okno)));
       return null;
@@ -134,6 +135,14 @@ export function pripojSirkuPanelu(plocha, panel, oddelovac, { jeUzky, klic = KLI
     if (tazeni && u.pointerId === tazeni.id) ukonciTazeni(true);
   }, { signal });
 
+  oddelovac.addEventListener("lostpointercapture", () => {
+    if (tazeni) ukonciTazeni(true);
+  }, { signal });
+
+  window.addEventListener("blur", () => {
+    if (tazeni) ukonciTazeni(true);
+  }, { signal });
+
   oddelovac.addEventListener("dblclick", () => {
     if (jeUzky?.()) return;
     obnovVychozi();
@@ -169,9 +178,10 @@ export function pripojStazeniPanelu(madlo, panel, clona, { priZavreni, jeUzky, t
   let tah = null;
   const ac = new AbortController();
   const { signal } = ac;
+  const koren = panel.parentElement ?? panel;
 
   const uklid = () => {
-    panel.classList.remove("taha-panel");
+    koren.classList.remove("taha-panel");
     panel.style.removeProperty("--posun-panelu");
     clona?.style.removeProperty("opacity");
   };
@@ -180,12 +190,16 @@ export function pripojStazeniPanelu(madlo, panel, clona, { priZavreni, jeUzky, t
     if (!jeUzky?.() || u.target.closest("button")) return;
     if (u.pointerType === "mouse" && u.button !== 0) return;
     tah = { id: u.pointerId, startY: u.clientY, startCas: ted(), dy: 0 };
-    panel.classList.add("taha-panel");
+    koren.classList.add("taha-panel");
     madlo.setPointerCapture?.(u.pointerId);
   }, { signal });
 
   madlo.addEventListener("pointermove", (u) => {
     if (!tah || u.pointerId !== tah.id) return;
+    if (!jeUzky?.()) {
+      konec(u, true);
+      return;
+    }
     const dy = Math.max(0, u.clientY - tah.startY);
     tah.dy = dy;
     panel.style.setProperty("--posun-panelu", `${Math.round(dy)}px`);
@@ -196,7 +210,7 @@ export function pripojStazeniPanelu(madlo, panel, clona, { priZavreni, jeUzky, t
   }, { signal });
 
   const konec = (u, zruseno = false) => {
-    if (!tah || u.pointerId !== tah.id) return;
+    if (!tah || (u && "pointerId" in u && u.pointerId !== tah.id)) return;
     const { id, dy, startCas } = tah;
     tah = null;
     if (madlo.hasPointerCapture?.(id)) madlo.releasePointerCapture(id);
@@ -209,6 +223,9 @@ export function pripojStazeniPanelu(madlo, panel, clona, { priZavreni, jeUzky, t
 
   madlo.addEventListener("pointerup", (u) => konec(u, false), { signal });
   madlo.addEventListener("pointercancel", (u) => konec(u, true), { signal });
+  madlo.addEventListener("lostpointercapture", () => konec(null, true), { signal });
+  window.addEventListener("blur", () => konec(null, true), { signal });
+  window.addEventListener("resize", () => { if (tah && !jeUzky?.()) konec(null, true); }, { passive: true, signal });
 
   return { znic: () => { tah = null; uklid(); ac.abort(); } };
 }

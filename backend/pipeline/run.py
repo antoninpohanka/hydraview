@@ -63,7 +63,8 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
          zkouska: bool = False, ted: datetime | None = None, hodinova: bool = False,
          bez_imgw: bool = False, jen_imgw: bool = False, imgw_denni: tuple[int, int] | None = None,
          imgw_telemetrie: tuple[int, int] | None = None, imgw_predpovedi: tuple[int, int] | None = None) -> int:
-    ted = ted or datetime.now(timezone.utc)
+    pevny_cas = ted is not None
+    aktualni_cas = (lambda: ted) if pevny_cas else (lambda: datetime.now(timezone.utc))
     archiv = bool(imgw_denni or imgw_telemetrie or imgw_predpovedi)
     s = slozky(koren)
     zacatek = time.monotonic()
@@ -85,22 +86,24 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
                     log.info("kolo stahování, jen IMGW: složka %s", s["koren"])
                 else:
                     try:
-                        _kolo(prubeh, historie, recent_od, zkouska, ted, hodinova)
+                        _kolo(prubeh, historie, recent_od, zkouska, aktualni_cas(), hodinova,
+                              aktualni_cas=aktualni_cas)
                     except Exception as chyba:
                         # zápisy běží přes with spojeni, po chybě nezůstane otevřená transakce
                         chyba_chmu = chyba
-                # stáhneme IMGW i po chybě ČHMÚ (API nedává data zpětně)
+                # stáhneme IMGW i po chybě ČHMÚ (API nedává data zpětně); vlastní čítač chyb v řadě
                 if not bez_imgw:
                     if chyba_chmu is not None:
                         log.info("kroky ČHMÚ skončily chybou (popis je níž), polská data se stáhnou i tak")
+                    prubeh.za_sebou = 0
                     imgw.krok(prubeh, zkouska)
                     if not zkouska:
                         krok_predpovedi_imgw(prubeh)
                     if archiv:
-                        krok_imgw_archiv(prubeh, imgw_denni, imgw_telemetrie, imgw_predpovedi, zkouska, ted)
+                        krok_imgw_archiv(prubeh, imgw_denni, imgw_telemetrie, imgw_predpovedi, zkouska, aktualni_cas())
                     elif not (jen_imgw or zkouska):
-                        doplnuj_telemetrii(prubeh, ted)
-                        doplnuj_rocni(prubeh, ted)
+                        doplnuj_telemetrii(prubeh, aktualni_cas())
+                        doplnuj_rocni(prubeh, aktualni_cas())
                 if chyba_chmu is not None:
                     raise chyba_chmu
                 zmeny = db.zmeny(spojeni) if sledovat else {}
@@ -125,7 +128,7 @@ def kolo(koren: str = SLOZKA_DAT, historie: bool = False, recent_od: date | None
 
 
 def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: datetime,
-          hodinova: bool = False) -> None:
+          hodinova: bool = False, aktualni_cas=None) -> None:
     s = prubeh.s
     log.info("kolo stahování: složka %s%s", s["koren"], ", ZKUŠEBNÍ PROVOZ" if zkouska else "")
     stav = None if zkouska else _nacti_stav(s)
@@ -147,7 +150,8 @@ def _kolo(prubeh, historie: bool, recent_od: date | None, zkouska: bool, ted: da
         log.info("stanic ke stažení: %d", len(prubeh.stanice))
 
         stahni_now(prubeh)
-        krok_recent(prubeh, ted, recent_od, zkouska, stav, nove_stanice=pridane)
+        krok_recent(prubeh, aktualni_cas() if aktualni_cas is not None else ted, recent_od, zkouska, stav,
+                    nove_stanice=pridane)
 
         if historie or zkouska or novy_katalog or _chybi_charakteristiky(s):
             stahni_charakteristiky(prubeh)
@@ -191,6 +195,7 @@ def _uloz_do_hlavniho_souboru(spojeni: sqlite3.Connection) -> None:
 # výstrahy a předpovědi IMGW, chyba jedné větve nezastaví druhou ani zbytek kola
 def krok_predpovedi_imgw(prubeh) -> None:
     for co, stahni in (("výstrahy", imgw_vystrahy.krok), ("předpovědi", imgw_komunikat.krok)):
+        prubeh.za_sebou = 0
         try:
             stahni(prubeh, datetime.now(timezone.utc))   # čas stažení, ne začátek kola
         except KoloPreruseno as chyba:
@@ -204,6 +209,7 @@ def krok_predpovedi_imgw(prubeh) -> None:
 # archiv IMGW za zadané hydrologické roky (při chybějících HD/QD/TD stáhne historický číselník ČHMÚ)
 def krok_imgw_archiv(prubeh, denni: tuple[int, int] | None, telemetrie: tuple[int, int] | None,
                      predpovedi: tuple[int, int] | None, zkouska: bool, ted: datetime) -> None:
+    prubeh.za_sebou = 0
     try:
         if denni and imgw_archiv.chybi_ukazatele(prubeh.spojeni, imgw_archiv.UKAZATELE_DENNI):
             log.info("IMGW denní data: v číselníku ukazatelů chybí denní ukazatele (HD, QD, TD), "
@@ -224,6 +230,7 @@ def krok_imgw_archiv(prubeh, denni: tuple[int, int] | None, telemetrie: tuple[in
 
 # v hodinovém kole doplní další vydaný měsíc telemetrie IMGW, chyba neshodí kolo
 def doplnuj_telemetrii(prubeh, ted: datetime) -> None:
+    prubeh.za_sebou = 0
     try:
         imgw_archiv.doplnuj_telemetrii(prubeh, ted)
     except KoloPreruseno as chyba:
@@ -236,6 +243,7 @@ def doplnuj_telemetrii(prubeh, ted: datetime) -> None:
 
 # v hodinovém kole jednou denně zkontroluje roční archiv IMGW, chyba neshodí kolo
 def doplnuj_rocni(prubeh, ted: datetime) -> None:
+    prubeh.za_sebou = 0
     try:
         imgw_archiv.doplnuj_rocni(prubeh, ted)
     except KoloPreruseno as chyba:

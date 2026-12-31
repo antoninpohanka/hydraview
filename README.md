@@ -7,7 +7,7 @@ Platforma stahuje otevřená data Českého hydrometeorologického ústavu (ČHM
 
 - **Mapa** — interaktivní mapa českých i polských stanic obarvených podle aktuálního stavu (u českých stanic normální stav, sucho, 1.–3. SPA a extrémní povodeň, u polských výstražný a poplachový stav IMGW a sucho), detail stanice s grafy vodního stavu, průtoku a teploty vody, předpovědi ČHMÚ a IMGW včetně vyhodnocení jejich přesnosti, dlouhodobé hydrologické charakteristiky, měrné křivky, ledové jevy polských stanic a export řad do CSV a XLSX.
 - **Přehled** — stav celého povodí, nebo jen jeho české či polské části (souhrn stavů, stoupající profily, výhled předpovědí ČHMÚ a IMGW, hydrologické výstrahy IMGW, přesnost předpovědí obou ústavů a grafy dvou závěrových profilů, Bohumína, kde Odra opouští Česko, a Gozdowic pod soutokem s Vartou).
-- **Analýza** — dlouhodobé denní a měsíční řady (úplnost dat, sezónnost, meziroční vývoj, povodně a sucha), srovnání libovolného počtu stanic v jednom grafu a aktuální průtok v celém povodí proti dlouhodobému normálu na mapě s řekami a s pokusnou interpolací mezi stanicemi, u polských stanic navíc kulminace a minima z charakteristik IMGW a ledové jevy po zimách.
+- **Analýza** — dlouhodobé denní a měsíční řady (úplnost dat, sezónnost, meziroční vývoj, povodně a sucha), srovnání libovolného počtu stanic v jednom grafu a aktuální průtok v celém povodí proti dlouhodobému normálu na mapě s řekami, u polských stanic navíc kulminace a minima z charakteristik IMGW a ledové jevy po zimách.
 
 Polská data stahuje platforma z 327 stanic IMGW z celého polského povodí Odry od české hranice po ústí do Baltu, včetně Varty, Noteće a ostatních přítoků, do stejné databáze. Kromě aktuálních dat (vodní stav, průtok a teplota vody) umí z archivu IMGW doplnit starší denní ověřená data od roku 1951, desetiminutová data od roku 2008, ledové jevy a měsíční a půlroční charakteristiky, vše po hydrologických letech. K tomu čte z denního komunikátu IMGW předpovědi vodního stavu na jeden až tři dny a stahuje platné hydrologické výstrahy. Polské stanice jsou rozdělené do 16 dílčích povodí podle vrstvy HydroBASINS, podrobnosti jsou v oddílu [Polská data IMGW](#polská-data-imgw).
 
@@ -78,9 +78,9 @@ python -m pip install -r requirements.txt
 python -m unittest
 ```
 
-Testy (737 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
+Testy (754 testů) nevyžadují připojení k internetu ani stažená data a na konci vypíšou `OK`. Testy prostorového vymezení povodí vyžadují knihovnu `geopandas`, bez ní jsou automaticky přeskočeny (`OK (skipped=…)`).
 
-Testy klientského JavaScriptu (71 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
+Testy klientského JavaScriptu (73 testů) lze po spuštění serveru (krok 5) otevřít v prohlížeči na adrese `http://127.0.0.1:8000/testy.html`.
 
 ### 4. Data
 
@@ -299,9 +299,9 @@ Na mapě je silnou čarou zvýrazněný celý tok Odry od pramene v Oderských v
 
 Tok pod myší se zvýrazní a popisek ukáže jeho jméno a cestu vody až do Odry nebo do moře, třeba Smědá (Witka) → Lužická Nisa → Odra. Kliknutí na řeku nebo jezero vybere povodí, které leží pod nimi. Obrysy povodí jsou šedé, aby se s řekami nepletly.
 
-Panel **Viditelnost vrstev** vpravo nahoře má posuvník pro stanice, pro Odru a pro přítoky s jezery od 0 do 100 % po pěti procentech, takže jde zobrazit jen řeky, jen stanice nebo cokoli mezi tím. Na 0 % se vrstva skryje úplně a její čáry nebo značky pak nejdou najet myší, značky stanic ani vybrat klávesnicí. Stanice otevřená v detailu zůstává vidět vždy. Nastavení si pamatuje prohlížeč (klíč `viditelnost-vrstev` v `localStorage`). Na počítači je panel otevřený jako legenda, na telefonu se otevírá tlačítkem s ikonou vrstev.
+Panel **Viditelnost vrstev** vpravo nahoře má posuvník pro stanice (výchozí 70 %), pro Odru (100 %) a pro přítoky s jezery (50 %) od 0 do 100 % po pěti procentech, takže jde zobrazit jen řeky, jen stanice nebo cokoli mezi tím. Na 0 % se vrstva skryje úplně a její čáry nebo značky pak nejdou najet myší, značky stanic ani vybrat klávesnicí. Stanice otevřená v detailu zůstává vidět vždy. Nastavení si pamatuje prohlížeč (klíč `viditelnost-vrstev` v `localStorage`). Na počítači je panel otevřený jako legenda, na telefonu se otevírá tlačítkem s ikonou vrstev. Přiblížení mapy používá jemný krok 0,5 zoomové úrovně.
 
-Stejné řeky, přítoky, jezera a stanice má i mapa v Analýze, jen značky stanic jsou na ní obarvené podle průtoku proti normálu. Obě mapy sdílejí kód v souboru `frontend/js/zaklad-mapy.js`. Panel na mapě v Analýze má navíc posuvník pro interpolaci mezi stanicemi (viz [další oddíl](#interpolace-mezi-stanicemi)) a jeho nastavení se ukládá zvlášť (klíč `viditelnost-vrstev-analyza`).
+Stejné řeky, přítoky, jezera a stanice má i mapa v Analýze, jen značky stanic jsou na ní obarvené podle průtoku proti normálu. Obě mapy sdílejí kód v souboru `frontend/js/zaklad-mapy.js` a nastavení viditelnosti vrstev v Analýze se ukládá zvlášť (klíč `viditelnost-vrstev-analyza`).
 
 Odra je v souboru `frontend/data/odra.geojson` (130 kB), přítoky a jezera v `frontend/data/pritoky.geojson` (1,9 MB, server ho posílá zkomprimovaný na 0,6 MB). Oba soubory vznikly jednorázově 22. a 23. 12. 2026 z OpenStreetMap přes otevřená data Overture Maps (vydání 2026-12-16.0, téma base, typ water). Tok se poskládal z úseků se jménem řeky, mezery bez jména a cesty přes jezera se doplnily podle vodní sítě. Odra je zjednodušená s tolerancí 2 m, přítoky 10 m. U každého přítoku soubor uvádí, kam se vlévá (vlastnost `do`) a jak je dlouhý (`km`).
 
@@ -309,34 +309,15 @@ Linie jsou zkontrolované proti stanicím. Ze 400 stanic se souřadnicemi jich 3
 
 Oba soubory jsou odvozené databáze z OpenStreetMap, a proto pro ně platí licence ODbL 1.0, ne MIT. Uvedení zdroje je přímo v souborech, v dialogu O platformě a v atribuci mapy (odkaz na OpenStreetMap). Když některý soubor chybí, mapa funguje dál, jen bez dané vrstvy a jejího posuvníku.
 
-## Interpolace mezi stanicemi
-
-Mapa v Analýze umí vybarvit i místa mezi stanicemi. Je to pokus a výsledek je odhad, ne měření. Vrstvu jde posuvníkem zeslabit nebo úplně skrýt.
-
-- **Co se interpoluje.** Průtok v procentech dlouhodobého průměru, tedy stejné číslo, podle kterého jsou obarvené značky stanic. Průtok v m³/s se mezi stanicemi interpolovat nedá, protože závisí hlavně na velikosti řeky. O kilometr vedle Odry se stovkami m³/s může téct potok, který má desetinu m³/s.
-- **Jak se počítá.** Metodou inverzních vzdáleností (IDW). Odhad je vážený průměr logaritmů poměrů všech stanic a váha stanice ve vzdálenosti d kilometrů je 1 / (d² + 5²). Díky logaritmům je polovina normálu od normálu stejně daleko jako jeho dvojnásobek. Poměry mimo 10 až 1 000 % se na tyto meze zkrátí, aby jedna nádrž nepřebila celé okolí.
-- **Kam barva sahá.** Jen dovnitř povodí a jen tam, kde je dost blízko stanice. Od 35 km k nejbližší stanici barva slábne a v 60 km končí. Bez polských obrysů, které si každý vytváří sám, se drží do 25 km od stanic.
-- **Přesnost.** Vyzkoušená na měsíčních průtocích 187 stanic IMGW z let 1991–2025 (418 měsíců, 76 516 hodnot) tak, že se každá stanice vynechala a odhadla z ostatních. Chyby jsou v procentních bodech. Pod mapou je stejná zkouška spočítaná z dat, která mapa zrovna ukazuje.
-
-| Odhad | Medián chyby | Průměrná absolutní chyba |
-|---|---|---|
-| průměr všech stanic | 19,5 | 30,4 |
-| hodnota nejbližší stanice | 17,4 | 27,8 |
-| IDW použitá na webu | 14,4 | 22,6 |
-| IDW s větší váhou stanic na stejné řece (jen zkouška, na webu není) | 11,3 | 19,3 |
-
-Interpolace podle vzdálenosti se nejvíc plete na velkých řekách, které určuje voda z celého povodí nad stanicí, ne počasí v okolí. U 19 stanic s průměrným průtokem aspoň 50 m³/s by větší váha stanic na stejné řece snížila medián chyby z 12,0 na 4,4 bodu.
-
 ## Souřadnice a mapové zobrazení
 
 Všechny podklady jsou v zeměpisných souřadnicích WGS 84 (EPSG:4326), tedy stanice ČHMÚ i IMGW, rozvodnice, obrysy povodí, řeky i jezera. Do roviny mapy je převádí až knihovna Leaflet při kreslení, a to do projekce Web Mercator (EPSG:3857), ve které jsou i dlaždice OpenStreetMap. Všechny vrstvy projdou stejným převodem, a proto na sebe sedí.
 
 - **Mercator a Web Mercator nejsou totéž.** Web Mercator počítá s koulí, i když do něj vstupují šířky měřené na elipsoidu WGS 84, kdežto Mercatorovo zobrazení (EPSG:3395) počítá s elipsoidem. Kdyby se obě projekce spletly, posunuly by se body v povodí Odry na mapě o 33 až 35 km severojižně, ve skutečnosti asi o 21 km.
 - **V rovině mapy se neměří.** Web Mercator natahuje délky, na 49,5° severní šířky 1,54krát a na 54° 1,70krát. Vzdálenosti mezi stanicemi se proto počítají po povrchu Země, skript pro polská povodí měří v projekci EPSG:3035 a měřítko na mapě platí pro její střed.
-- **Obrázek přes mapu.** Interpolace je obrázek, který mapa natáhne mezi severní a jižní okraj povodí. Jeho řádky jsou pravidelné v rovině Web Mercatoru. Kdyby byly pravidelné ve stupních, posunul by se střed povodí asi o 6 km.
 - **S-JTSK.** Česká data bývají i v Křovákově zobrazení (EPSG:5514), data ČHMÚ použitá tady ale ne. Kdyby taková vrstva přibyla, je potřeba ji nejdřív převést do WGS 84.
 
-Že nikde posun nevzniká, je vidět na řekách. Pocházejí z jiného zdroje než stanice, a přesto 390 ze 400 stanic leží do 100 m od svého toku. Převod do Web Mercatoru hlídají testy v `testy.html` proti hodnotám knihovny PROJ.
+Že nikde posun nevzniká, je vidět na řekách. Pocházejí z jiného zdroje než stanice, a přesto 390 ze 400 stanic leží do 100 m od svého toku.
 
 ## Přehled příkazů
 

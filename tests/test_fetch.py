@@ -444,6 +444,18 @@ class TestVypisSlozky(TestSeServerem):
         self.assertIsNone(fetch._cas_ve_vypisu("   21-Mai-2026 11:19"))
         self.assertIsNone(fetch._cas_ve_vypisu("   -"))
 
+    def test_cas_ve_vypisu_podzimni_zmena_casu(self):
+        # 2026-10-25 02:30 ve Varšavě nastává dvakrát (00:30 UTC v SELČ a 01:30 UTC v SEČ)
+        cas_vypisu = fetch._cas_ve_vypisu("<td>2026-10-25 02:30</td>", pasmo=fetch.ZoneInfo("Europe/Warsaw"))
+        self.assertEqual(cas_vypisu, datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc))
+        os.makedirs(os.path.dirname(self.cil), exist_ok=True)
+        for mtime in (datetime(2026, 10, 25, 0, 30, 12, tzinfo=timezone.utc),
+                      datetime(2026, 10, 25, 1, 30, 12, tzinfo=timezone.utc)):
+            with open(self.cil, "wb") as soubor:
+                soubor.write(b"{}")
+            os.utime(self.cil, (mtime.timestamp(), mtime.timestamp()))
+            self.assertTrue(fetch.je_aktualni(self.cil, cas_vypisu))
+
     def test_nejnovejsi_metadata(self):
         polozky = {"meta1-20241021.json": None, "meta1-20261010.json": None, "meta1-20261009.json": None,
                    "meta2-20261009.json": None, "meta3.json": None, "meta1-2026101.json": None}

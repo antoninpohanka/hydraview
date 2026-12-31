@@ -30,6 +30,7 @@ html,
 body {
   height: 100%;
   margin: 0;
+  touch-action: pan-x pan-y;
 }
 
 body {
@@ -117,7 +118,7 @@ body {
 }
 
 .cip[aria-pressed="true"]:hover {
-  background: hsl(from var(--md-sys-color-secondary-container) h s calc(l - 4));
+  background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
 }
 
 .cip:disabled {
@@ -175,7 +176,7 @@ body {
 }
 
 .skupina>button:hover {
-  background: hsl(from var(--md-sys-color-surface-container-highest) h s calc(l - 4));
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-highest));
 }
 
 .skupina>button:active {
@@ -529,17 +530,20 @@ body {
   box-shadow: var(--md-sys-elevation-shadow-3);
   transform: translate(-50%, 150%);
   opacity: 0;
-  transition: transform 400ms var(--pohyb-pruzina-mekka), opacity 150ms linear;
+  transition: transform 400ms var(--pohyb-pruzina-mekka), opacity 150ms linear, visibility 0s;
 }
 
-/* schovaný nesmí blokovat kliknutí na mobilní navigaci pod ním */
+/* schovaný nesmí blokovat kliknutí na mobilní navigaci ani zachytávat Tab */
 .snackbar:not(.zobrazeny) {
   pointer-events: none;
+  visibility: hidden;
+  transition: transform 400ms var(--pohyb-pruzina-mekka), opacity 150ms linear, visibility 0s 400ms;
 }
 
 .snackbar.zobrazeny {
   transform: translate(-50%, 0);
   opacity: 1;
+  visibility: visible;
 }
 
 .snackbar p {

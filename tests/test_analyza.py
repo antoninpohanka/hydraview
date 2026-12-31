@@ -212,6 +212,15 @@ class TestMesicu(SDatabazi):
         self.assertEqual((leden["let"], leden["median"], leden["dolni"], leden["horni"], leden["letos"]),
                          (11, 6.0, 2.0, 10.0, 12.0))
 
+    # nový rok nemá do 20. ledna žádný měsíční průměr, do té doby se s pásmem srovnává loňský
+    def test_zacatkem_ledna_zustava_lonsky_rok(self):
+        rada = [(den, 5.0, False) for den in dny(date(2025, 1, 1), date(2027, 1, 19))]
+        m = analyza._mesice(rada)
+        self.assertEqual((m["rok"], m["mesice"][11]["letos"]), (2026, 5.0))
+        m = analyza._mesice(rada + [(date(2027, 1, 20), 5.0, False)])
+        self.assertEqual((m["rok"], m["mesice"][0]["letos"], m["mesice"][11]["letos"]), (2027, 5.0, None))
+        self.assertEqual(analyza._mesice(rada[:3])["rok"], 2025)   # bez jediného měsíčního průměru
+
 
 class TestRoku(SDatabazi):
 
@@ -318,6 +327,62 @@ class TestPovodi(SDatabazi):
         p = analyza.povodi_proti_normalu(self.spojeni, 7)
         x = next(s for s in p["stanice"] if s["stanice"] == X)
         self.assertEqual((x["dni"], x["procent"]), (7, 50.0))
+
+    def test_srovnani_s_chmu_vraci_min_pokryti_i_pri_neplatnem_obdobi(self):
+        for obdobi in ("2020 - 1991", "neznámé"):
+            with self.subTest(obdobi=obdobi):
+                spojeni = db.pripoj(":memory:")
+                self.addCleanup(spojeni.close)
+                with spojeni:
+                    spojeni.execute("INSERT INTO station (station_id, dbc, name, source_created) "
+                                    "VALUES ('S1', '1', 'S', '2026-01-01T00:00:00Z')")
+                    spojeni.execute("INSERT INTO characteristic VALUES ('S1', 'QA', 0, 10.0, ?)", (obdobi,))
+                self.assertEqual(analyza._srovnani_s_chmu(spojeni, "S1", [])["min_pokryti"], analyza.MIN_POKRYTI_CHMU)
+
+    def test_normaly_imgw_vyzaduji_vsech_12_mesicu(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.execute("INSERT INTO station (station_id, dbc, name, source_created, provider) "
+                            "VALUES ('IMGW-1', '1', 'S', '2026-01-01T00:00:00Z', 'IMGW')")
+            spojeni.executemany("INSERT INTO period_imgw VALUES ('IMGW-1', 'Q', ?, ?, 2, 10.0, NULL, NULL, NULL)",
+                                [(rok, mesic) for rok in range(1991, 2021) for mesic in range(1, 12)])
+        self.assertEqual(analyza._normaly_imgw(spojeni), {})
+
+    def test_dostupne_veliciny_vynecha_mesicni_a_prazdne_rady(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'U', 'u', '2026-01-01T00:00:00Z')",
+                                [("QM", "Měsíční"), ("H", "Stav"), ("QD", "Denní")])
+            spojeni.execute("INSERT INTO station (station_id, dbc, name, source_created) "
+                            "VALUES ('S1', '1', 'S', '2026-01-01T00:00:00Z')")
+            spojeni.executemany("INSERT INTO observation VALUES ('S1', ?, '2026-01-01T00:00:00Z', ?)", [
+                ("QM", 10.0), ("H", None), ("QD", 5.0),
+            ])
+        self.assertEqual(analyza.dostupne_veliciny(spojeni, "S1"), ["Q"])
+
+    def test_povodi_proti_normalu_365_dni_vyzaduje_244_dni_a_pouzije_qd(self):
+        spojeni = db.pripoj(":memory:")
+        self.addCleanup(spojeni.close)
+        with spojeni:
+            spojeni.executemany("INSERT INTO indicator VALUES (?, ?, 'M3_S', 'm3/s', '2026-01-01T00:00:00Z')",
+                                [("Q", "Průtok"), ("QD", "Denní průtok")])
+            spojeni.execute("INSERT INTO station (station_id, dbc, name, chp_2, source_created) "
+                            "VALUES ('S1', '1', 'S', '2-01', '2026-01-01T00:00:00Z')")
+            spojeni.executemany("INSERT INTO characteristic VALUES ('S1', 'QM_AVG', ?, 10.0, '1991 - 2020')",
+                                [(m,) for m in range(1, 13)])
+            # 243 dní nestačí pro 365denní okno (ceil(365 * 2 / 3) == 244), 244 dní stačí
+            spojeni.execute("INSERT INTO observation VALUES ('S1', 'Q', '2026-02-09T12:00:00Z', 20.0)")
+            dny_qd = [date(2025, 2, 10) + timedelta(days=i) for i in range(242)]
+            spojeni.executemany("INSERT INTO observation VALUES ('S1', 'QD', ?, 20.0)",
+                                [(f"{d.isoformat()}T00:00:00Z",) for d in dny_qd])
+        p_malo = analyza.povodi_proti_normalu(spojeni, 365)["stanice"][0]
+        self.assertEqual((p_malo["dni"], p_malo["procent"]), (243, None))
+        with spojeni:
+            spojeni.execute("INSERT INTO observation VALUES ('S1', 'QD', '2025-11-01T00:00:00Z', 20.0)")
+        p_dost = analyza.povodi_proti_normalu(spojeni, 365)["stanice"][0]
+        self.assertEqual((p_dost["dni"], p_dost["procent"]), (244, 200.0))
 
     def test_prazdna_databaze(self):
         with tempfile.TemporaryDirectory() as slozka:

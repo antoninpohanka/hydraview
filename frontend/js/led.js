@@ -169,14 +169,14 @@ export function grafZim(canvas, zimy, { priVyberu = null } = {}) {
              ticks: { precision: 0 } },
       },
       plugins: { tooltip: { mode: "index", intersect: false,
-        filter: (p) => p.parsed.y > 0,
+        filter: (p) => p.parsed.y > 0 || (p.datasetIndex === 0 && Boolean(zimy[p.dataIndex]?.bez_zaznamu)),
         callbacks: {
           title: (p) => (p.length ? t(`zima ${nazevZimy(zimy[p[0].dataIndex].rok)}`, `winter ${nazevZimy(zimy[p[0].dataIndex].rok)}`) : ""),
-          label: (p) => `${p.dataset.label}: ${f.pocet(p.parsed.y, ["den", "dny", "dní"], ["day", "days"])}`,
+          label: (p) => (zimy[p.dataIndex]?.bez_zaznamu ? t("bez záznamu IMGW", "no IMGW record")
+            : `${p.dataset.label}: ${f.pocet(p.parsed.y, ["den", "dny", "dní"], ["day", "days"])}`),
           footer: (p) => {
             const z = zimy[p[0]?.dataIndex];
-            if (!z) return "";
-            if (z.bez_zaznamu) return t("bez záznamu IMGW", "no IMGW record");
+            if (!z || z.bez_zaznamu) return "";
             return z.max_tloustka ? t(`nejvyšší tloušťka ledu ${f.cislo(z.max_tloustka)} cm`,
               `maximum ice thickness ${f.cislo(z.max_tloustka)} cm`) : "";
           },

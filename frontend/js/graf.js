@@ -233,7 +233,7 @@ const pluginDotyk = {
   },
   beforeEvent(chart, { event }) {
     const stav = dotyky.get(chart);
-    if (stav && event.native?.isTrusted && event.native.type !== "mouseout" && stav.potlacenaMys()) {
+    if (stav && event.native?.isTrusted && event.native.type === "mousemove" && stav.potlacenaMys()) {
       return false;
     }
   },
@@ -728,6 +728,12 @@ export function grafPresnosti(canvas, presnost, ustav) {
             title: (p) => `${nazevPredstihu(p[0].parsed.x)} (${f.pocet(body[p[0].dataIndex]?.dvojic ?? 0,
               ["porovnání", "porovnání", "porovnání"], ["comparison", "comparisons"])})`,
             label: (p) => `${p.dataset.label}: ${f.cislo(p.parsed.y, presnost.velicina)} ${jednotka}`,
+            afterBody: (p) => {
+              const r = body[p[0]?.dataIndex];
+              if (!r || r.dvojic_setrvalost >= r.dvojic || r.abs_chyba_setrvalost === null || r.abs_chyba_setrvalost === undefined) return "";
+              return t(`Spárovaná chyba předpovědi (${r.dvojic_setrvalost} běhů se setrvalostí): ${f.cislo(r.abs_chyba_setrvalost, presnost.velicina)} ${jednotka}`,
+                `Paired forecast error (${r.dvojic_setrvalost} runs with persistence): ${f.cislo(r.abs_chyba_setrvalost, presnost.velicina)} ${jednotka}`);
+            },
           } },
         },
       },
@@ -790,7 +796,7 @@ export function grafMesicnich(canvas, mesicni, zvyraznenyMesic, { velicina = "Q"
       options: {
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
+          x: { ticks: { autoSkip: false, maxRotation: 0, font: (ctx) => ({ size: ctx.chart.width > 0 && ctx.chart.width < 360 ? 10 : 12 }) } },
           y: { beginAtZero: !stav, title: { display: true, text: jednotka },
                ticks: { callback: (h) => f.cislo(h, velicina) } },
         },
@@ -863,7 +869,7 @@ export function grafMesicu(canvas, mesice, { velicina, jednotka, rok, pasmo }) {
       options: {
         interaction: { mode: "index", intersect: false },
         scales: {
-          x: { ticks: { autoSkip: false, maxRotation: 0, font: { size: canvas.clientWidth < 360 ? 10 : 12 } } },
+          x: { ticks: { autoSkip: false, maxRotation: 0, font: (ctx) => ({ size: ctx.chart.width > 0 && ctx.chart.width < 360 ? 10 : 12 }) } },
           y: { beginAtZero: velicina === "Q", title: { display: true, text: jednotka },
                ticks: { callback: (h) => f.cislo(h, velicina) } },
         },
@@ -1081,7 +1087,10 @@ export class GrafSrovnani {
     // rok stačí jednou pod prvním měsícem a pod lednem
     const popisekMesice = (cas, i) => (i === 0 || new Date(cas).getMonth() === 0
       ? [formatCasu(cas, { month: "short" }), formatCasu(cas, "year")] : formatCasu(cas, { month: "short" }));
-    const sirka = popiskyUCar && this.canvas.parentElement.clientWidth >= MISTO_PRO_POPISKY ? this.#sirkaPopisku(rady) : 0;
+    const sirkaRodice = this.canvas.parentElement?.clientWidth || 0;
+    if (sirkaRodice > 0) this.posledniSirka = sirkaRodice;
+    const dostupnaSirka = sirkaRodice || this.posledniSirka || 0;
+    const sirka = popiskyUCar && dostupnaSirka >= MISTO_PRO_POPISKY ? this.#sirkaPopisku(rady) : 0;
     return {
       type: "line",
       plugins: [pluginBezPrekryvu, pluginPopiskyCar, this.pluginCteni],
@@ -1089,7 +1098,10 @@ export class GrafSrovnani {
         datasets: rady.map((rada) => {
           const body = osa.map((x, i) => ({ x, y: logaritmicka && rada.hodnoty[i] <= 0 ? null : rada.hodnoty[i] }));
           const zname = body.filter((b) => b.y !== null);
-          const polomery = new Map(polomeryOsamelych(zname, mezera).map((polomer, i) => [zname[i].x, polomer]));
+          const polomeryZname = polomeryOsamelych(zname, mezera);
+          const polomery = new Map(Array.isArray(polomeryZname)
+            ? polomeryZname.map((polomer, i) => [zname[i].x, polomer])
+            : zname.map((b) => [b.x, polomeryZname]));
           return { id: rada.id, label: rada.nazev, data: body, borderDash: rada.carkovani, spanGaps: mezera, clip: 6,
                    pointRadius: body.map((b) => polomery.get(b.x) ?? 0), pointHoverRadius: 4, ...this.#styl(rada) };
         }),

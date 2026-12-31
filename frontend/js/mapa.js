@@ -5,15 +5,15 @@ import { ikona } from "./ikony.js";
 import * as f from "./format.js";
 import { t } from "./jazyk.js";
 import { pojem } from "./pojmy.js";
-import { PORADI, STAVY, stav, znacka } from "./stavy.js";
-import { ZakladMapy, kodPovodi, popisPovodi } from "./zaklad-mapy.js";
+import { PORADI, STAVY, kodStavu, stav, znacka } from "./stavy.js";
+import { ZakladMapy, kodPovodi, naVyber, popisPovodi } from "./zaklad-mapy.js";
 
 const L = window.L;
 const ZDROJE = ["chmu", "imgw"];
 
 export class Mapa extends ZakladMapy {
   constructor(prvek, { priVyberu, priVyberuPovodi, odsazeni }) {
-    super(prvek, { viditelnost: { stanice: 100, reka: 100, pritoky: 100 }, klic: "viditelnost-vrstev" });
+    super(prvek, { viditelnost: { stanice: 70, reka: 100, pritoky: 50 }, klic: "viditelnost-vrstev" });
     this.priVyberu = priVyberu;
     this.priVyberuPovodi = priVyberuPovodi;
     this.odsazeni = odsazeni;
@@ -39,12 +39,19 @@ export class Mapa extends ZakladMapy {
     cast.on("click", () => this.priVyberuPovodi?.(kodPovodi(prvek.properties)));
   }
 
-  // klik na řeku nebo jezero vybere povodí, které leží pod nimi, ať v něm čáry nedělají hluchá místa
+  // klik na řeku nebo jezero vybere nejbližší povodí ležící pod nimi, ať v něm čáry nedělají hluchá místa
   naVode({ clientX, clientY }) {
     const podMysi = document.elementsFromPoint(clientX, clientY);
+    const casti = new Map();
     for (const vrstva of this.povodi.values()) {
-      const cast = vrstva.getLayers().find((c) => podMysi.includes(c.getElement()));
-      if (cast) this.priVyberuPovodi?.(kodPovodi(cast.feature.properties));
+      for (const cast of vrstva.getLayers()) casti.set(cast.getElement(), cast);
+    }
+    for (const uzel of podMysi) {
+      const cast = casti.get(uzel);
+      if (cast) {
+        this.priVyberuPovodi?.(kodPovodi(cast.feature.properties));
+        return;
+      }
     }
   }
 
@@ -69,11 +76,11 @@ export class Mapa extends ZakladMapy {
       let m = this.znacky.get(id);
       if (!m) {
         m = L.marker([lat, lon], {
-          icon: ikonaZnacky(v.stav, v.zdroj), keyboard: true, title: v.nazev,
+          icon: ikonaZnacky(v.stav, v.zdroj), keyboard: true,
           riseOnHover: true, zIndexOffset: vyska(v.stav)
         });
         m.bindTooltip(() => popisZnacky(this.vlastnosti.get(id)), { direction: "top", offset: [0, -14], opacity: 1 });
-        m.on("click", () => this.priVyberu(id));
+        naVyber(m, () => this.priVyberu(id));
         m.on("add", () => this.#tridy(id));
         m.addTo(this.mapa);
         this.znacky.set(id, m);
@@ -219,8 +226,8 @@ function ikonaZnacky(kodStavu, zdroj) {
 }
 
 // závažnější stavy kreslíme navrch
-function vyska(kodStavu) {
-  return (PORADI.length - PORADI.indexOf(kodStavu)) * 100;
+function vyska(kod) {
+  return (PORADI.length - PORADI.indexOf(kodStavu(kod))) * 100;
 }
 
 function popisZnacky(v) {

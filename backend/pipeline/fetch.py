@@ -106,10 +106,10 @@ def stahni(url: str, cil: str, zpracuj=None, cas_na_serveru: datetime | None = N
     return ZMENENY if existuje else NOVY
 
 
-# stažení JSONu jen do paměti pro API IMGW (soubor za celé kolo ukládá až imgw.py)
-def json_z_adresy(url: str):
-    kod, data, _ = _dotaz(url)
-    if kod != 200:
+# stažení JSONu jen do paměti pro API IMGW (soubor za celé kolo ukládá až imgw.py; pri_404=True přečte JSON i u 404)
+def json_z_adresy(url: str, pri_404: bool = False):
+    kod, data, _ = _dotaz(url, telo_404=pri_404)
+    if kod != 200 and not (pri_404 and kod == 404 and data):
         raise ChybaStahovani(f"{url}: server odpověděl {kod}" + (" (adresa neexistuje)" if kod == 404 else ""))
     try:
         return json.loads(data)
@@ -142,7 +142,7 @@ def nahrad_soubor(zdroj: str, cil: str) -> None:
             time.sleep(0.2)
 
 
-def _dotaz(url: str, zmeneno_po: datetime | None = None) -> tuple:
+def _dotaz(url: str, zmeneno_po: datetime | None = None, telo_404: bool = False) -> tuple:
     hlavicky = {"User-Agent": IDENTIFIKACE, "Accept-Encoding": "gzip"}
     if zmeneno_po is not None:
         hlavicky["If-Modified-Since"] = email.utils.format_datetime(zmeneno_po, usegmt=True)
@@ -159,11 +159,19 @@ def _dotaz(url: str, zmeneno_po: datetime | None = None) -> tuple:
                     data = gzip.decompress(data)
                 return 200, data, _cas_z_hlavicky(odpoved.headers.get("Last-Modified"))
         except urllib.error.HTTPError as chyba:
+            data_404 = None
+            if chyba.code == 404 and telo_404:
+                try:
+                    data_404 = chyba.read()
+                    if chyba.headers and chyba.headers.get("Content-Encoding", "").lower() == "gzip":
+                        data_404 = gzip.decompress(data_404)
+                except (OSError, zlib.error):
+                    data_404 = None
             chyba.close()
             if chyba.code == 304:
                 return 304, None, None
             if chyba.code == 404:
-                return 404, None, None
+                return 404, data_404, None
             if chyba.code not in OPAKOVAT_PRI_KODU:
                 raise ChybaStahovani(f"{url}: server odpověděl {chyba.code} {chyba.reason}") from None
             posledni_chyba = f"server odpověděl {chyba.code} {chyba.reason}"
@@ -239,12 +247,20 @@ def _je_stranka_404(data: bytes) -> bool:
     return zacatek.startswith((b"<!doctype html", b"<html")) and b"404 not found" in zacatek
 
 
-# porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí
+class _NejednoznacnyCas(datetime):
+    """UTC čas z výpisu složky v opakované hodině podzimního přechodu DST."""
+    alternativni: datetime
+
+
+# porovnáváme jen minuty, výpis složky na serveru sekundy neuvádí (u podzimního přechodu DST bereme oba foldy)
 def je_aktualni(cesta: str, cas_na_serveru: datetime | None) -> bool:
     if not os.path.exists(cesta) or cas_na_serveru is None:
         return False
     na_disku = datetime.fromtimestamp(int(os.path.getmtime(cesta)), timezone.utc).replace(second=0)
-    return na_disku == cas_na_serveru
+    if na_disku == cas_na_serveru:
+        return True
+    alternativni = getattr(cas_na_serveru, "alternativni", None)
+    return alternativni is not None and na_disku == alternativni
 
 
 # vrátí {jméno: čas_UTC} z HTML výpisu složky (slozky=True přidá podsložky, pasmo převede místní čas IMGW)
@@ -290,7 +306,14 @@ def _cas_ve_vypisu(text: str, pasmo: ZoneInfo | None = None) -> datetime | None:
         return None
     if pasmo is None:
         return cas.replace(tzinfo=timezone.utc)
-    return cas.replace(tzinfo=pasmo).astimezone(timezone.utc)
+    prvni = cas.replace(tzinfo=pasmo, fold=0).astimezone(timezone.utc)
+    druhy = cas.replace(tzinfo=pasmo, fold=1).astimezone(timezone.utc)
+    if prvni != druhy:
+        vysledek = _NejednoznacnyCas(prvni.year, prvni.month, prvni.day, prvni.hour, prvni.minute,
+                                     prvni.second, prvni.microsecond, tzinfo=timezone.utc)
+        vysledek.alternativni = druhy
+        return vysledek
+    return prvni
 
 
 def nejnovejsi_metadata(polozky: dict) -> dict:

@@ -131,7 +131,15 @@ def vymez(katalog: pd.DataFrame, povodi: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         print(f"  převádím stanice z {stanice.crs.to_string()} do {povodi.crs.to_string()}")
         stanice = stanice.to_crs(povodi.crs)
 
-    return gpd.sjoin(stanice, povodi, how="inner", predicate="within")
+    spojene = gpd.sjoin(stanice, povodi, how="inner", predicate="covered_by")
+    if "index_right" in spojene.columns:
+        spojene = spojene.sort_values("index_right")
+    sl_id = najdi_sloupec(spojene, ["objID"])
+    if sl_id:
+        spojene = spojene.drop_duplicates(subset=[sl_id], keep="first")
+    else:
+        spojene = spojene[~spojene.index.duplicated(keep="first")]
+    return spojene.sort_index()
 
 
 # Export pro lidi do Excelu (při ručním otevření CSV Excel přepisuje "2-01" na datum)

@@ -171,6 +171,8 @@ export function zapniVysvetlivky() {
 
   const najdi = (cil) => cil?.closest?.("[data-pojem]") ?? null;
 
+  let posledniPointer = null;
+  document.addEventListener("pointerdown", (u) => { posledniPointer = u.pointerType; }, { capture: true, passive: true });
   document.addEventListener("pointerover", (u) => {
     if (u.pointerType !== "mouse") return;
     const prvek = najdi(u.target);
@@ -182,14 +184,17 @@ export function zapniVysvetlivky() {
   }, { capture: true });
   document.addEventListener("click", (u) => {
     const prvek = najdi(u.target);
+    const typ = u.pointerType || posledniPointer;
     if (!prvek) {
       if (!bublina.contains(u.target)) skryj();
-    } else if (prvek === kotva && u.pointerType !== "mouse") {
+    } else if (prvek === kotva && typ !== "mouse") {
       skryj();
     } else {
       ukaz(prvek, u);
     }
   }, { capture: true });
+  document.documentElement.addEventListener("mouseleave", skryj);
+  window.addEventListener("blur", skryj);
   document.addEventListener("focusin", (u) => {
     if (u.target.matches?.("[data-pojem]:focus-visible")) ukaz(u.target);
   });

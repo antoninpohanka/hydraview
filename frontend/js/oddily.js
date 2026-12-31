@@ -4,7 +4,7 @@
 import * as f from "./format.js";
 import { ikona } from "./ikony.js";
 import { t } from "./jazyk.js";
-import { stav, stylBarvy } from "./stavy.js";
+import { kodStavu, stav, stylBarvy } from "./stavy.js";
 
 // hlavička stránky s rozcestníkem, oddily = [[kód, ikona, název, chybí]]
 export function hlavaStranky(nadpis, popis, oddily, ovladani = "") {
@@ -53,14 +53,15 @@ export const sloupec = (...karty) => `<div class="karty-sloupec">${karty.join(""
 
 // tlačítko v hlavičce stanice (na úzkém displeji zůstává jen ikona)
 export function tlacitkoHlavicky(ikonaTlacitka, text, atributy) {
-  return `<button type="button" class="btn btn-sm ripple focus-ring-outer" title="${text}" ${atributy}>
+  return `<button type="button" class="btn btn-sm ripple focus-ring-outer" title="${f.bezpecne(text)}" ${atributy}>
     ${ikona(ikonaTlacitka)}<span class="text-tlacitka">${text}</span></button>`;
 }
 
 // stavová značka v hlavičce stanice
 export function znackaStanice(udaje) {
-  const s = stav(udaje.stav);
-  return `<span class="znacka ${udaje.stav ?? "bez_dat"}${udaje.zdroj === "imgw" ? " imgw" : ""}" style="${stylBarvy(udaje.stav)}"
+  const kod = kodStavu(udaje.stav);
+  const s = stav(kod);
+  return `<span class="znacka ${kod}${udaje.zdroj === "imgw" ? " imgw" : ""}" style="${stylBarvy(kod)}"
     title="${f.bezpecne(s.nazev)}">${s.znak || ikona("vlny")}<span class="pro-ctecku">${f.bezpecne(s.nazev)}</span></span>`;
 }
 

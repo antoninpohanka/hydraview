@@ -69,7 +69,7 @@ def _spoj(stanice: list[dict], vrstva: str):
     stanice_vrstvy = gpd.GeoDataFrame({"station_id": [s["station_id"] for s in body]},
                                       geometry=[Point(s["lon"], s["lat"]) for s in body],
                                       crs="EPSG:4326").to_crs(povodi.crs)
-    spojene = gpd.sjoin(stanice_vrstvy, povodi, how="inner", predicate="within")
+    spojene = gpd.sjoin(stanice_vrstvy, povodi, how="inner", predicate="covered_by")
     return spojene, ["index_right"] + [sloupec for sloupec in povodi.columns if sloupec != "geometry"]
 
 
