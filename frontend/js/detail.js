@@ -2,13 +2,13 @@
 // charakteristiky, měrná křivka a přesnost předpovědí. U polských stanic (IMGW) charakteristiky IMGW,
 // ledové jevy, výstražný a poplachový stav a povinné uvedení zdroje.
 
-import { api, ChybaApi } from "./api.js";
+import { api } from "./api.js";
 import * as f from "./format.js";
 import { GrafRady, grafKrivky, grafMesicnich, grafPresnosti } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { jazyk, locale, t } from "./jazyk.js";
 import { doplnZimy, grafZim, hydrologickyRok, kalendarZimy, legendaLedu, nazevZimy, vetaZimy } from "./led.js";
-import { SIPKA } from "./ovladani.js";
+import { SIPKA, chybaNacteni, popisChyby } from "./ovladani.js";
 import { pojem, pojemVeliciny } from "./pojmy.js";
 import { POVODNOVE, TENDENCE, kodStavu, stav, stylBarvy } from "./stavy.js";
 
@@ -71,6 +71,8 @@ export class Detail {
     this.prerusitLed = null;
     this.rokLedu = null;        // vybraná zima v kartě ledových jevů
     this.mesicniVelicina = "Q"; // měsíční charakteristiky IMGW: průtok nebo vodní stav
+    this.nenactene = new Map(); // co se v detailu nepodařilo načíst -> funkce, která to zkusí znovu
+    prvek.addEventListener("click", (u) => { if (u.target.closest('[data-akce="znovu"]')) this.#znovu(); });
   }
 
   async otevri(id, nastaveni = {}) {
@@ -135,6 +137,25 @@ export class Detail {
     this.prvek.querySelector("[data-akce=zpet]")?.addEventListener("click", () => this.priZavreni());
   }
 
+  // hláška přímo na místě chybějící části, plátno grafu pod ní zůstává pro další pokus
+  #ukazChybu(cast, misto, text, chyba, znovu) {
+    this.nenactene.set(cast, znovu);
+    for (const prvek of [...misto.children]) if (prvek.tagName !== "CANVAS") prvek.remove();
+    misto.insertAdjacentHTML("beforeend", chybaNacteni(text, chyba));
+  }
+
+  // jedno kliknutí zkusí znovu všechno, co se v detailu nenačetlo
+  #znovu() {
+    if (!this.detail) {
+      this.otevri(this.id, this.nastaveni);
+      return;
+    }
+    for (const hlaska of this.prvek.querySelectorAll(".chyba-nacteni")) hlaska.setAttribute("aria-busy", "true");
+    const casti = [...this.nenactene.values()];
+    this.nenactene.clear();
+    for (const nacti of casti) nacti();
+  }
+
   // překreslí detail v novém jazyce z už načtených dat bez ztráty rozbalených karet a scrollu
   async preloz() {
     if (this.id && this.chyba) { this.#zobrazChybu(); return; }
@@ -166,8 +187,8 @@ export class Detail {
       // starou předpověď necháme do načtení nové, ať karta neposkočí
       novyHrdina.querySelector(".predpoved-stavu").innerHTML = stary?.querySelector(".predpoved-stavu")?.innerHTML ?? "";
       stary?.replaceWith(novyHrdina);
-      this.#nactiPredpovedStavu();
-      if (!this.nastaveni.od && !this.nastaveni.do) await this.#nactiGraf();
+      this.#nactiPredpovedStavu({ potichu: true });
+      if (!this.nastaveni.od && !this.nastaveni.do) await this.#nactiGraf({ potichu: true });
     } catch { /* obnova v pozadí, chyba až při akci uživatele */ }
   }
 
@@ -176,6 +197,7 @@ export class Detail {
     this.prerusitGraf?.abort();
     this.prerusitPredpoved?.abort();
     this.prerusitLed?.abort();
+    this.nenactene.clear();
     for (const graf of this.grafy) graf.znic();
     this.grafy = [];
     this.grafRady = null;
@@ -187,6 +209,7 @@ export class Detail {
 
   #vykresli() {
     const d = this.detail;
+    this.nenactene.clear();
     for (const graf of this.grafy) graf.znic();
     this.grafy = [];
     this.grafRady = null;
@@ -284,7 +307,8 @@ export class Detail {
       </section>`;
   }
 
-  async #nactiPredpovedStavu() {
+  // potichu = při obnově na pozadí necháme po chybě předchozí předpověď
+  async #nactiPredpovedStavu({ potichu = false } = {}) {
     const d = this.detail;
     const velicina = d.spa_podle && d.predpovedi[d.spa_podle] ? d.spa_podle : d.predpovedi.H ? "H" : null;
     if (!velicina) return;
@@ -293,9 +317,20 @@ export class Detail {
     const signal = this.prerusitPredpoved.signal;
     const id = this.id;
     let p;
-    try { p = await api.predpoved(id, velicina, signal); } catch { return; }
+    try {
+      p = await api.predpoved(id, velicina, signal);
+    } catch (chyba) {
+      const misto = this.prvek.querySelector(".predpoved-stavu");
+      if (chyba.name === "AbortError" || (potichu && !misto.querySelector(".chyba-nacteni"))) return;
+      this.#ukazChybu("predpoved", misto, t("Předpověď se nepodařilo načíst.", "The forecast could not be loaded."), chyba,
+        () => this.#nactiPredpovedStavu());
+      return;
+    }
     const misto = this.prvek.querySelector(".predpoved-stavu");
-    if (signal.aborted || id !== this.id || !misto || !p.nejvyssi) return;
+    if (signal.aborted || id !== this.id || !misto) return;
+    this.nenactene.delete("predpoved");
+    misto.replaceChildren();
+    if (!p.nejvyssi) return;
     const konec = p.body.length ? p.body[p.body.length - 1].cas : null;
     const budoucnost = p.body.filter((b) => b.hodnota !== null && b.hodnota !== undefined
       && (!d.aktualni.cas || b.cas > d.aktualni.cas));
@@ -368,10 +403,10 @@ export class Detail {
         <div class="graf-pata">
           <span class="graf-popis"></span>
           <span class="export" role="group" aria-label="${t("Stáhnout zobrazená data", "Download the displayed data")}">${ikona("stahnout")}
-            <a class="btn btn-tonal btn-xs ripple focus-ring-outer" data-format="csv" download
+            <a class="btn btn-tonal btn-xs ripple focus-ring-outer disabled" data-format="csv" download
                title="${t("CSV: oddělovač čárka, desetinná tečka, kódování UTF-8 (pro strojové zpracování)",
                           "CSV: comma-separated, decimal point, UTF-8 encoding (for programmatic processing)")}">CSV</a>
-            <a class="btn btn-tonal btn-xs ripple focus-ring-outer" data-format="xlsx" download
+            <a class="btn btn-tonal btn-xs ripple focus-ring-outer disabled" data-format="xlsx" download
                title="${t("XLSX: formátované hodnoty a časové údaje pro Microsoft Excel", "XLSX: formatted numeric and date-time values for Microsoft Excel")}">Excel</a>
           </span>
         </div>
@@ -381,6 +416,7 @@ export class Detail {
   #napojOvladaniGrafu() {
     const karta = this.prvek.querySelector(".karta-grafu");
     if (!karta.querySelector("canvas")) return;
+    karta.querySelector(".export").addEventListener("click", (u) => this.#stahni(u));
     karta.querySelector(".skupina")?.addEventListener("click", (u) => {
       const b = u.target.closest("button[data-velicina]");
       if (b) this.#zmen({ velicina: b.dataset.velicina });
@@ -471,7 +507,8 @@ export class Detail {
     return null;
   }
 
-  async #nactiGraf() {
+  // potichu = při obnově na pozadí necháme po chybě předchozí graf
+  async #nactiGraf({ potichu = false } = {}) {
     const karta = this.prvek.querySelector(".karta-grafu");
     if (!karta?.querySelector("canvas")) return;
     this.prerusitGraf?.abort();
@@ -480,7 +517,7 @@ export class Detail {
     const n = this.nastaveni;
     const d = this.detail;
     const obal = karta.querySelector(".graf-obal");
-    obal.querySelector(".nacitani-blok")?.remove();
+    for (const prvek of obal.querySelectorAll(".nacitani-blok, .chyba-nacteni")) prvek.remove();
     obal.insertAdjacentHTML("beforeend", '<div class="nacitani-blok"><div class="nacitani"></div></div>');
 
     const maPredpoved = ["H", "Q"].includes(n.velicina) && !!d.predpovedi[n.velicina];
@@ -507,16 +544,61 @@ export class Detail {
         if (predpoved) behy = behy.filter((b) => b.pocatek !== predpoved.pocatek);
       }
       this.okno = { od: rada.od, do: rada.do };
-      for (const odkaz of karta.querySelectorAll("[data-format]")) {
-        odkaz.href = api.exportUrl(this.id, { velicina: n.velicina, od: rada.od, do: rada.do, krok: rada.krok,
-                                              format: odkaz.dataset.format, jazyk: jazyk() });
-      }
+      this.nenactene.delete("graf");
+      this.#nastavExport({ velicina: n.velicina, od: rada.od, do: rada.do, krok: rada.krok });
       this.#zobrazGraf(rada, predpoved, behy);
     } catch (chyba) {
-      if (chyba.name === "AbortError") return;
-      this.priChybe(chyba instanceof ChybaApi ? chyba.message : t("Graf se nepodařilo načíst.", "The chart could not be loaded."));
+      if (chyba.name === "AbortError" || (potichu && this.grafRady)) return;
+      this.#skryjGraf();
+      this.#ukazChybu("graf", obal, t("Graf se nepodařilo načíst.", "The chart could not be loaded."), chyba, () => this.#nactiGraf());
     } finally {
       if (!signal.aborted) obal.querySelector(".nacitani-blok")?.remove();
+    }
+  }
+
+  // graf předchozího období nebo veličiny by pod novým nastavením klamal
+  #skryjGraf() {
+    const karta = this.prvek.querySelector(".karta-grafu");
+    this.#znicGraf(this.grafRady);
+    this.grafRady = null;
+    karta.querySelector("canvas").setAttribute("aria-label", t("Graf časové řady", "Time series chart"));
+    karta.querySelector(".graf-legenda").replaceChildren();
+    karta.querySelector(".graf-popis").replaceChildren();
+    this.#nastavExport(null);
+  }
+
+  #znicGraf(graf) {
+    graf?.znic();
+    this.grafy = this.grafy.filter((g) => g !== graf);
+  }
+
+  // odkazy na stažení platí pro zobrazený graf, bez něj jsou vypnuté
+  #nastavExport(parametry) {
+    for (const odkaz of this.prvek.querySelectorAll(".export [data-format]")) {
+      odkaz.classList.toggle("disabled", !parametry);
+      if (parametry) odkaz.href = api.exportUrl(this.id, { ...parametry, format: odkaz.dataset.format, jazyk: jazyk() });
+      else odkaz.removeAttribute("href");
+    }
+  }
+
+  // Během přípravy souboru je vidět, že se na něm pracuje, a když se to nepovede, tak i proč. Otevření v novém panelu
+  // a uložení přes nabídku prohlížeče nechává na samotném odkazu.
+  async #stahni(u) {
+    const odkaz = u.target.closest("a[href]");
+    if (!odkaz || u.ctrlKey || u.metaKey || u.shiftKey || u.altKey) return;
+    u.preventDefault();
+    const skupina = u.currentTarget;
+    if (skupina.hasAttribute("aria-busy")) return;
+    skupina.setAttribute("aria-busy", "true");
+    try {
+      const { jmeno, obsah } = await api.soubor(odkaz.href);
+      ulozSoubor(obsah, jmeno);
+    } catch (chyba) {
+      this.priChybe(chyba.kod === 504
+        ? t("Soubor se nestihl připravit, zkuste prosím kratší období.", "The file could not be prepared in time, please try a shorter period.")
+        : popisChyby(t("Soubor se nepodařilo stáhnout.", "The file could not be downloaded."), chyba));
+    } finally {
+      skupina.removeAttribute("aria-busy");
     }
   }
 
@@ -709,10 +791,7 @@ export class Detail {
     const ch = this.detail.charakteristiky;
     const canvas = this.prvek.querySelector('.karta-charakteristik canvas[data-graf="mesicni"]');
     if (!canvas) return;
-    if (this.grafMesicni && this.grafy.includes(this.grafMesicni)) {
-      this.grafMesicni.znic();
-      this.grafy = this.grafy.filter((g) => g !== this.grafMesicni);
-    }
+    this.#znicGraf(this.grafMesicni);
     const velicina = this.mesicniVelicina;
     const mesic = this.detail.aktualni.cas ? new Date(this.detail.aktualni.cas).getMonth() + 1 : null;
     canvas.setAttribute("aria-label", velicina === "H"
@@ -749,15 +828,11 @@ export class Detail {
       this.rokLedu = data.rok;
       this.#vykresliLed(details);
     } catch (chyba) {
-      if (chyba.name !== "AbortError") {
-        if (this.grafLedu && this.grafy.includes(this.grafLedu)) {
-          this.grafLedu.znic();
-          this.grafy = this.grafy.filter((g) => g !== this.grafLedu);
-          this.grafLedu = null;
-        }
-        obsah.innerHTML = `<p class="popis">${t("Ledové jevy se nepodařilo načíst", "Ice phenomena could not be loaded")}
-          (${f.bezpecne(chyba.message)}).</p>`;
-      }
+      if (chyba.name === "AbortError") return;
+      this.#znicGraf(this.grafLedu);
+      this.grafLedu = null;
+      this.#ukazChybu("led", obsah, t("Ledové jevy se nepodařilo načíst.", "The ice phenomena could not be loaded."), chyba,
+        () => this.#nactiLed(details));
     }
   }
 
@@ -799,10 +874,7 @@ export class Detail {
         po najetí myší nebo klepnutí. U prázdných dnů ani u zim bez záznamu IMGW žádný ledový jev neuvádí.`,
         `Each calendar cell represents one day, coloured by ice phenomenon group. Hover over or tap a day to view
         details. IMGW reports no ice phenomenon for empty days or for winters without a record.`)}</p>` : ""}`;
-    if (this.grafLedu && this.grafy.includes(this.grafLedu)) {
-      this.grafLedu.znic();
-      this.grafy = this.grafy.filter((g) => g !== this.grafLedu);
-    }
+    this.#znicGraf(this.grafLedu);
     const canvas = obsah.querySelector('canvas[data-graf="zimy"]');
     if (canvas) {
       this.grafLedu = grafZim(canvas, zimy, { priVyberu: (rok) => this.#vyberZimu(details, rok) });
@@ -877,10 +949,15 @@ export class Detail {
     const id = this.id;
     try {
       const krivka = await api.krivka(id, this.prerusit?.signal);
-      if (id !== this.id || !details.isConnected || !krivka.body.length) return;
-      this.grafy.push(grafKrivky(details.querySelector("canvas"), krivka, this.detail.aktualni, this.detail.limity?.H));
+      if (id !== this.id || !details.isConnected) return;
+      details.querySelector(".chyba-nacteni")?.remove();
+      if (krivka.body.length) {
+        this.grafy.push(grafKrivky(details.querySelector("canvas"), krivka, this.detail.aktualni, this.detail.limity?.H));
+      }
     } catch (chyba) {
-      if (chyba.name !== "AbortError") this.priChybe(t("Měrnou křivku se nepodařilo načíst.", "The rating curve could not be loaded."));
+      if (chyba.name === "AbortError") return;
+      this.#ukazChybu("krivka", details.querySelector(".maly-graf"), t("Měrnou křivku se nepodařilo načíst.", "The rating curve could not be loaded."),
+        chyba, () => this.#nactiKrivku(details));
     }
   }
 
@@ -943,10 +1020,9 @@ export class Detail {
           model also achieves low error.`)}</p>`;
       this.grafy.push(grafPresnosti(obsah.querySelector("canvas"), p, kdo));
     } catch (chyba) {
-      if (chyba.name !== "AbortError") {
-        obsah.innerHTML = `<p class="popis">${t("Přesnost se nepodařilo spočítat", "The accuracy could not be calculated")}
-          (${f.bezpecne(chyba.message)}).</p>`;
-      }
+      if (chyba.name === "AbortError") return;
+      this.#ukazChybu("presnost", obsah, t("Přesnost předpovědí se nepodařilo načíst.", "The forecast accuracy could not be loaded."), chyba,
+        () => this.#nactiPresnost(details));
     }
   }
 
@@ -1115,14 +1191,22 @@ function kostra() {
     <div class="kostra" style="height:420px;border-radius:var(--md-sys-shape-corner-xl)"></div>`;
 }
 
+// uloží data ze serveru jako soubor mezi stažené
+function ulozSoubor(obsah, jmeno) {
+  const odkaz = document.createElement("a");
+  odkaz.href = URL.createObjectURL(obsah);
+  odkaz.download = jmeno;
+  odkaz.click();
+  setTimeout(() => URL.revokeObjectURL(odkaz.href), 60_000);
+}
+
 function chybaHtml(chyba, zpet) {
-  const text = chyba.kod === 404 ? t("Požadovaná stanice nebyla v databázi nalezena.", "The requested station was not found in the database.")
-                                 : f.bezpecne(chyba.message);
+  const text = chyba.kod === 404 ? t("Požadovaná stanice nebyla v databázi nalezena.", "The requested station was not found in the database.") : "";
   return `
     <div class="detail-hlava"><button class="icon-btn icon-btn-standard icon-btn-sm ripple focus-ring-outer" type="button"
       data-akce="zpet" title="${zpet}">${ikona("zpet", zpet)}</button><div class="nazev">
       <h2>${t("Stanici nelze zobrazit", "Station cannot be displayed")}</h2></div></div>
-    <div class="upozorneni">${ikona("chyba")}<p>${text}</p></div>`;
+    ${chybaNacteni(text, chyba)}`;
 }
 
 // malé první písmeno doprostřed věty (zkratky jako SPA zůstávají velké)

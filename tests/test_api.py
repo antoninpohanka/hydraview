@@ -12,7 +12,9 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -916,6 +918,34 @@ class TestExportu(SPokusnouDatabazi):
         odpoved = self.get("/api/stanice/999999/export")
         self.assertEqual(odpoved.headers["content-disposition"], 'attachment; filename="999999_H_puvodni.csv"')
         self.assertEqual(odpoved.content.decode("utf-8"), "cas_utc,cas_mistni,hodnota,overeno\r\n")
+
+    def test_po_limitu_export_skonci_a_dalsi_uz_jde(self):
+        adresa = "/api/stanice/294000/export?od=2026-10-18T11:00Z&do=2026-10-18T12:00Z&krok=puvodni&format="
+        for format_souboru in ("csv", "xlsx"):
+            with mock.patch.object(api, "LIMIT_EXPORTU_S", -1):   # vyprší hned, i s hrubšími hodinami na Windows
+                chyba = self.json(adresa + format_souboru, kod=504)
+            self.assertIn("zvolte kratší období", chyba["detail"])
+            self.get(adresa + format_souboru)
+
+    def test_limit_prerusi_i_dlouhy_dotaz(self):
+        dlouhy = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 50000000) SELECT count(*) FROM n"
+        with mock.patch.object(dotazy, "rada", lambda spojeni, *_, **__: spojeni.execute(dlouhy).fetchone()):
+            with self.assertRaises(export.VyprselLimit):
+                export.vytvor(self.databaze, {"id": A, "dbc": "294000"}, "H", None, None, "puvodni", "csv", 1000,
+                              limit_s=0.05)
+
+    def test_jina_chyba_databaze_neni_limit(self):
+        with mock.patch.object(dotazy, "rada", lambda spojeni, *_, **__: spojeni.execute("SELECT * FROM neni")):
+            with self.assertRaises(sqlite3.OperationalError):
+                export.vytvor(self.databaze, {"id": A, "dbc": "294000"}, "H", None, None, "puvodni", "csv", 1000,
+                              limit_s=60)
+
+    def test_export_zalozi_novy_proces_kdyz_stary_mezitim_skoncil(self):
+        skonceny = mock.Mock(**{"submit.side_effect": BrokenProcessPool()})
+        with mock.patch.object(api, "_proces", skonceny):
+            self.get("/api/stanice/294000/export?od=2026-10-18T11:00Z&do=2026-10-18T12:00Z&krok=puvodni")
+            self.assertIsNot(api._proces, skonceny)
+            api._zrus_proces_exportu()
 
 
 class SPolskymiStanicemi(SPokusnouDatabazi):

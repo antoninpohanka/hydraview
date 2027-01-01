@@ -733,6 +733,47 @@ html[lang="en"] [data-jazyk="cs"] {
   margin: 0;
 }
 
+/* co se nepodařilo načíst, tlačítko na další pokus se na úzké kartě zalomí pod text */
+.chyba-nacteni {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.chyba-nacteni p {
+  flex: 1 1 180px;
+}
+
+.chyba-nacteni .btn {
+  margin-inline-start: auto;
+}
+
+:is(.graf-obal, .maly-graf) > .chyba-nacteni {
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+}
+
+/* Čeká se na odpověď serveru, místo ikony se točí načítání a tlačítka zatím nejdou použít */
+:is(.export, .chyba-nacteni)[aria-busy="true"] > .ikona {
+  display: none;
+}
+
+:is(.export, .chyba-nacteni)[aria-busy="true"]::before {
+  content: "";
+  flex: none;
+  width: var(--velikost-ikony);
+  height: var(--velikost-ikony);
+  border-radius: 30%;
+  background: var(--md-sys-color-primary);
+  animation: nacitani-tvar 2.4s var(--md-sys-motion-easing-emphasized) infinite,
+    nacitani-otoc 4.8s linear infinite;
+}
+
+:is(.export, .chyba-nacteni)[aria-busy="true"] .btn {
+  opacity: 0.38;
+  pointer-events: none;
+}
+
 /* Graf */
 .graf-ovladani {
   display: flex;
@@ -2161,6 +2202,10 @@ html[lang="en"] [data-jazyk="cs"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.srovnani-poznamky .chyba-nacteni {
+  margin-block-end: 8px;
 }
 
 @media (max-width: 699px) {

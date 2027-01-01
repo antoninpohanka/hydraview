@@ -11,7 +11,6 @@ import signal
 import sqlite3
 import sys
 import threading
-import weakref
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
@@ -30,8 +29,7 @@ log = logging.getLogger(__name__)
 
 VERZE = "1.4"
 MAX_RADKU_EXPORTU = 1_000_000        # limit listu v Excelu je 1 048 576
-MAX_SOUBEZNYCH_EXPORTU = 4
-LIMIT_EXPORTU_S = 120
+LIMIT_EXPORTU_S = 120                # čekání na předchozí export se do limitu nepočítá
 
 POPIS_API = """
 Data o vodních stavech, průtocích a teplotě vody na stanicích povodí Odry v Česku (ČHMÚ) a v Polsku (IMGW-PIB).
@@ -259,46 +257,35 @@ async def export_rady(stanice_id: OznaceniStanice, request: Request,
     finally:
         spojeni.close()
 
-    async with _semafor_exportu():
-        pool, uloha = _odesli_export(export.vytvor, request.app.state.databaze, s, velicina, od, do,
-                                     krok, format_souboru, MAX_RADKU_EXPORTU, jazyk)
-        try:
-            obsah, typ, jmeno = await asyncio.wait_for(asyncio.wrap_future(uloha), timeout=LIMIT_EXPORTU_S)
-        except asyncio.TimeoutError:
-            uloha.cancel()
-            raise HTTPException(status_code=504,
-                                detail="export trval příliš dlouho; zvolte kratší období nebo delší krok") from None
-        except BrokenProcessPool:
-            _zrus_proces_exportu(pool)
-            raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
-                                                        "příkazem python -m backend.api a export zkuste znovu") from None
+    pool, uloha = _odesli_export(export.vytvor, request.app.state.databaze, s, velicina, od, do,
+                                 krok, format_souboru, MAX_RADKU_EXPORTU, jazyk, LIMIT_EXPORTU_S)
+    try:
+        obsah, typ, jmeno = await asyncio.wrap_future(uloha)
+    except BrokenProcessPool:
+        _zrus_proces_exportu(pool)
+        raise HTTPException(status_code=500, detail="proces pro export nejde spustit nebo spadl; API spouštějte "
+                                                    "příkazem python -m backend.api a export zkuste znovu") from None
     return Response(content=obsah, media_type=typ,
                     headers={"Content-Disposition": f'attachment; filename="{jmeno}"'})
 
 
 # Worker pro exporty (vznikne až při prvním exportu, aby se zbytečně nespouštěl při startu)
+# Připravuje jeden soubor po druhém, ostatní čekají ve frontě.
 _proces = None
 _zamek_procesu = threading.Lock()
-_semafory_exportu: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-
-
-def _semafor_exportu() -> asyncio.Semaphore:
-    smycka = asyncio.get_running_loop()
-    semafor = _semafory_exportu.get(smycka)
-    if semafor is None:
-        semafor = asyncio.Semaphore(MAX_SOUBEZNYCH_EXPORTU)
-        _semafory_exportu[smycka] = semafor
-    return semafor
 
 
 def _odesli_export(*args):
     global _proces
     with _zamek_procesu:
-        if _proces is None:
-            _proces = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-                                          initializer=_bez_ctrl_c)
-        pool = _proces
-        return pool, pool.submit(*args)
+        if _proces is not None:
+            try:
+                return _proces, _proces.submit(*args)
+            except BrokenProcessPool:
+                pass   # proces mezi exporty skončil (třeba ve Správci úloh), založíme nový
+        _proces = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+                                      initializer=_bez_ctrl_c)
+        return _proces, _proces.submit(*args)
 
 
 def _zrus_proces_exportu(jen_pool=None) -> None:
@@ -330,7 +317,8 @@ def _chyba_databaze(request: Request, chyba: Exception) -> JSONResponse:
 
 
 def _chyba_exportu(request: Request, chyba: Exception) -> JSONResponse:
-    return JSONResponse(status_code=500, content={"detail": str(chyba)})
+    kod = 504 if isinstance(chyba, export.VyprselLimit) else 500
+    return JSONResponse(status_code=kod, content={"detail": str(chyba)})
 
 
 def _na_dokumentaci():

@@ -12,8 +12,7 @@ export class ChybaApi extends Error {
 
   get message() {
     if (this.kod === 0) {
-      return t("Nepodařilo se spojit se serverem.",
-               "Could not connect to the server.");
+      return t("Server neodpovídá.", "The server is not responding.");
     }
     if (this.kod >= 500) {
       return t("Data jsou momentálně nedostupná.",
@@ -31,10 +30,10 @@ function adresa(cesta, parametry = {}) {
   return url;
 }
 
-async function nacti(cesta, parametry, signal) {
+async function stahni(url, signal) {
   let odpoved;
   try {
-    odpoved = await fetch(adresa(cesta, parametry), { signal });
+    odpoved = await fetch(url, { signal });
   } catch (chyba) {
     if (chyba.name === "AbortError") throw chyba;
     throw new ChybaApi(0);
@@ -42,9 +41,21 @@ async function nacti(cesta, parametry, signal) {
   if (!odpoved.ok) {
     let detail = null;
     try { detail = (await odpoved.json()).detail; } catch { /* není JSON */ }
+    signal?.throwIfAborted();
     throw new ChybaApi(odpoved.status, typeof detail === "string" ? detail : null);
   }
-  return odpoved.json();
+  return odpoved;
+}
+
+async function nacti(cesta, parametry, signal) {
+  return (await stahni(adresa(cesta, parametry), signal)).json();
+}
+
+// hotový soubor i se jménem, které mu dal server
+async function soubor(url) {
+  const odpoved = await stahni(url);
+  const jmeno = odpoved.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "";
+  return { jmeno, obsah: await odpoved.blob() };
 }
 
 const stanice = (id) => `stanice/${encodeURIComponent(id)}`;
@@ -59,6 +70,7 @@ export const api = {
   presnost: (id, velicina, signal) => nacti(`${stanice(id)}/presnost`, { velicina }, signal),
   krivka: (id, signal) => nacti(`${stanice(id)}/merna-krivka`, {}, signal),
   exportUrl: (id, parametry) => adresa(`${stanice(id)}/export`, parametry).toString(),
+  soubor,
   predpovediUzemi: (signal) => nacti("predpovedi", {}, signal),
   presnostUzemi: (dni, signal) => nacti("predpovedi/presnost", { dni }, signal),
   vystrahy: (signal) => nacti("vystrahy", {}, signal),

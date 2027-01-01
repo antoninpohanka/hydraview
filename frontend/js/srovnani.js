@@ -7,7 +7,7 @@ import { GrafSrovnani } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { anglicky, t } from "./jazyk.js";
 import { Naseptavac, pripojPole } from "./naseptavac.js";
-import { skupinaTlacitek } from "./ovladani.js";
+import { chybaNacteni, skupinaTlacitek } from "./ovladani.js";
 import { pojem } from "./pojmy.js";
 
 const HODINA = 36e5;
@@ -159,7 +159,7 @@ export class Srovnani {
     this.stav = null;            // co je potřeba k vykreslení, viz zobraz
     this.klicKarty = null;
     this.odpovedi = new Map();   // klíč dotazu -> body z API, null = načítá se
-    this.chyby = new Set();      // klíče dotazů, které selhaly
+    this.chyby = new Map();      // klíč dotazu, který selhal -> chyba
     this.mista = new Map();      // stanice -> místo řady (barva a čárkování)
     this.skryte = new Set();
     this.rady = [];              // vykreslené řady i se souhrny
@@ -270,14 +270,21 @@ export class Srovnani {
         const { body } = await api.rada(id, parametry, ac.signal);
         if (ac.signal.aborted) return;
         this.odpovedi.set(klic, body);
-      } catch {
+      } catch (chyba) {
         if (ac.signal.aborted) return;
         this.odpovedi.delete(klic);
-        this.chyby.add(klic);
+        this.chyby.set(klic, chyba);
       }
       this.bezi.delete(klic);
       this.#vypln();
     }));
+  }
+
+  // další pokus o řady, které se nepodařilo načíst
+  znovu() {
+    if (!this.chyby.size || !this.prvek.isConnected) return;
+    this.chyby.clear();
+    this.#nacti();
   }
 
   // Ovládání
@@ -306,8 +313,7 @@ export class Srovnani {
     } else if (akce === "odebrat-prazdne") {
       this.#odeber(this.#bezDat());
     } else if (akce === "znovu") {
-      this.chyby.clear();
-      this.#nacti();
+      this.znovu();
     }
   }
 
@@ -580,14 +586,15 @@ export class Srovnani {
     const nazvy = (stanice) => stanice.map((id) => f.bezpecne(this.#nazev(id))).join(", ");
     const stanic = (n) => f.pocet(n, ["stanice", "stanice", "stanic"], ["station", "stations"]);
     const chybne = this.#stanice.filter((id) => this.chyby.has(this.#klic(id)));
+    const nenactene = chybne.map((id) => this.#nazev(id)).join(", ");
+    const chyba = chybne.length ? chybaNacteni(t(`Nepodařilo se načíst: ${nenactene}.`, `Could not be loaded: ${nenactene}.`),
+      this.chyby.get(this.#klic(chybne[0]))) : "";
     const bezPlochy = this.#meritko === "km2" ? this.rady.filter((r) => !r.prepocet.plocha).map((r) => r.id) : [];
     const tlacitko = (akce, text) => ` <button type="button" class="odkaz-stanice" data-akce="${akce}">${text}</button>`;
     const zdroje = Object.entries({ chmu: t("ČHMÚ (CC BY 4.0)", "CHMI (CC BY 4.0)"), imgw: t("IMGW-PIB (zpracováno)", "IMGW-PIB (processed)") })
       .filter(([zdroj]) => this.rady.some((r) => r.udaje.zdroj === zdroj)).map(([, nazev]) => nazev).join(t(" a ", " and "));
     this.prvek.querySelector(".veta").innerHTML = this.#veta();
-    this.prvek.querySelector(".srovnani-poznamky").innerHTML = [
-      chybne.length ? `${t(`Nepodařilo se načíst: ${nazvy(chybne)}.`, `Could not be loaded: ${nazvy(chybne)}.`)}${
-        tlacitko("znovu", t("Zkusit znovu", "Try again"))}` : "",
+    this.prvek.querySelector(".srovnani-poznamky").innerHTML = chyba + [
       bezDat.length ? `${t(`Ve zvoleném období nemá ${f.nazevVeliciny(this.#velicina).toLowerCase()} ${stanic(bezDat.length)} (${nazvy(bezDat)}).`,
         `No ${f.nazevVeliciny(this.#velicina).toLowerCase()} data in this period at ${stanic(bezDat.length)} (${nazvy(bezDat)}).`)}${
         bezDat.some((id) => id !== this.stav.stanice) ? tlacitko("odebrat-prazdne", t("Odebrat je", "Remove them")) : ""}` : "",

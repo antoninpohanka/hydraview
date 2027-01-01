@@ -3,7 +3,10 @@
 
 import csv
 import io
+import math
 import re
+import sqlite3
+import time
 from datetime import datetime, timezone
 
 from backend import dotazy
@@ -12,6 +15,7 @@ ZDROJ_DAT = "Český hydrometeorologický ústav (ČHMÚ), otevřená data, lice
 ZDROJ_DAT_IMGW = ("IMGW-PIB, dane publiczne. " + " ".join(dotazy.ATRIBUCE_IMGW))
 TYP_CSV = "text/csv; charset=utf-8"
 TYP_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+KROKU_MEZI_KONTROLAMI = 100_000       # po kolika krocích SQLite se během dotazu hlídá limit (jednotky ms)
 
 TEXTY = {
     "cs": {
@@ -59,20 +63,30 @@ class ChybaExportu(Exception):
     pass
 
 
+class VyprselLimit(ChybaExportu):
+    pass
+
+
+# limit si hlídá export sám a po vypršení opravdu skončí, jinak by na něj čekaly všechny další exporty
 def vytvor(databaze: str, stanice: dict, velicina: str, od, do, krok: str, format_souboru: str,
-           max_radku: int, jazyk: str = "cs") -> tuple[bytes, str, str]:
+           max_radku: int, jazyk: str = "cs", limit_s: float = math.inf) -> tuple[bytes, str, str]:
+    konec = time.monotonic() + limit_s
     spojeni = dotazy.otevri_pro_cteni(databaze)
+    spojeni.set_progress_handler(lambda: time.monotonic() > konec, KROKU_MEZI_KONTROLAMI)
     try:
         vysledek = dotazy.rada(spojeni, stanice["id"], velicina, od, do, krok, max_bodu=max_radku)
+    except sqlite3.OperationalError:
+        _zkontroluj_limit(konec)   # přerušený dotaz hlásí SQLite jako svoji chybu
+        raise
     finally:
         spojeni.close()
 
-    praha = _praha()
+    radky = _radky(vysledek, _praha(), konec)
     texty = TEXTY[jazyk]
     if format_souboru == "csv":
-        obsah, typ = _csv(vysledek, praha, texty), TYP_CSV
+        obsah, typ = _csv(vysledek, radky, texty), TYP_CSV
     else:
-        obsah, typ = _xlsx(stanice, vysledek, praha, texty), TYP_XLSX
+        obsah, typ = _xlsx(stanice, vysledek, radky, texty), TYP_XLSX
 
     bezpecne_dbc = re.sub(r"[^0-9A-Za-z._-]", "_", str(stanice["dbc"])) or "stanice"
     jmeno = f"{bezpecne_dbc}_{velicina}_{vysledek['krok']}"
@@ -90,25 +104,31 @@ def _praha():
         raise ChybaExportu("chybí časová pásma pro místní čas: pip install tzdata") from None
 
 
-def _radky(vysledek: dict, praha):
+def _zkontroluj_limit(konec: float) -> None:
+    if time.monotonic() > konec:
+        raise VyprselLimit("soubor se nestihl připravit včas, zvolte kratší období nebo delší krok") from None
+
+
+def _radky(vysledek: dict, praha, konec: float):
     puvodni = vysledek["krok"] == "puvodni"
     for bod in vysledek["body"]:
+        _zkontroluj_limit(konec)
         utc = dotazy.z_textu(bod["cas"])
         hodnoty = [bod["hodnota"]] if puvodni else [bod["hodnota"], bod["min"], bod["max"]]
         yield bod["cas"], utc, utc.astimezone(praha), hodnoty, bod["overeno"]
 
 
-def _csv(vysledek: dict, praha, texty: dict) -> bytes:
+def _csv(vysledek: dict, radky, texty: dict) -> bytes:
     vystup = io.StringIO()
     zapisovac = csv.writer(vystup, lineterminator="\r\n")
     zapisovac.writerow(texty["csv"] if vysledek["krok"] == "puvodni" else texty["csv_prumery"])
-    for text_utc, _, mistni, hodnoty, overeno in _radky(vysledek, praha):
+    for text_utc, _, mistni, hodnoty, overeno in radky:
         zapisovac.writerow([text_utc, mistni.isoformat(), *hodnoty, int(overeno)])
     return vystup.getvalue().encode("utf-8")
 
 
 # pro Excel je zvlášť XLSX, v CSV si české nastavení občas plete desetinnou tečku s datem
-def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
+def _xlsx(stanice: dict, vysledek: dict, radky, texty: dict) -> bytes:
     try:
         from openpyxl import Workbook
         from openpyxl.cell import WriteOnlyCell
@@ -127,13 +147,18 @@ def _xlsx(stanice: dict, vysledek: dict, praha, texty: dict) -> bytes:
         hodnoty_nadpis = [f"{texty['prumer']} [{jednotka}]", texty["minimum"], texty["maximum"]]
     data.append([texty["cas_utc"], texty["cas_mistni"], *hodnoty_nadpis, texty["overeno"]])
 
-    for _, utc, mistni, hodnoty, overeno in _radky(vysledek, praha):
-        casy = []
-        for cas in (utc, mistni):
-            bunka = WriteOnlyCell(data, value=cas.replace(tzinfo=None))   # Excel nebere timezone
-            bunka.number_format = texty["format_casu"]
-            casy.append(bunka)
-        data.append([*casy, *hodnoty, texty["ano"] if overeno else texty["ne"]])
+    try:
+        for _, utc, mistni, hodnoty, overeno in radky:
+            casy = []
+            for cas in (utc, mistni):
+                bunka = WriteOnlyCell(data, value=cas.replace(tzinfo=None))   # Excel nebere timezone
+                bunka.number_format = texty["format_casu"]
+                casy.append(bunka)
+            data.append([*casy, *hodnoty, texty["ano"] if overeno else texty["ne"]])
+    except VyprselLimit:
+        data.close()   # openpyxl píše list průběžně do dočasného souboru, nedopsaný by na disku zůstal
+        data._writer.cleanup()
+        raise
 
     popis = kniha.create_sheet(texty["informace"])
     popis.column_dimensions["A"].width = 20

@@ -9,7 +9,7 @@ import { GrafRady } from "./graf.js";
 import { ikona } from "./ikony.js";
 import { t } from "./jazyk.js";
 import { hlavaStranky, oddil, ramecekStanice, skocNaOddil, sloupec, spojene, tlacitkoHlavicky, vedleSebe } from "./oddily.js";
-import { prepinacUzemi } from "./ovladani.js";
+import { chybaNacteni, prepinacUzemi } from "./ovladani.js";
 import { pojem, pojemVeliciny } from "./pojmy.js";
 import { predpovediChmuHtml, predpovediImgwHtml, presnostHtml, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
 import { PORADI, POVODNOVE, TENDENCE, kodStavu, stav, stylBarvy, znacka } from "./stavy.js";
@@ -37,6 +37,7 @@ const DNI_PRESNOSTI = 365;
 const PLATNOST_PRESNOSTI = 36e5;   // přesnost se mění jen s novým dnem, častěji než jednou za hodinu ji nepočítáme
 
 const jePolska = (p) => p?.properties.zdroj === "imgw";
+const chybi = (data) => !data || data instanceof Error;
 
 export class Prehled {
   constructor(prvek, { priVyberu, priZmene, priAnalyze }) {
@@ -44,11 +45,11 @@ export class Prehled {
     this.info = null;
     this.vsechny = [];           // stanice celého povodí
     this.uzemi = "vse";          // "vse", "chmu" (Česko), nebo "imgw" (Polsko)
-    this.predpovedi = null;      // null = načítá se, false = chyba (stejně výstrahy a přesnost)
+    this.predpovedi = null;      // null = načítá se, Error = chyba (stejně výstrahy a přesnost)
     this.vystrahy = null;
     this.presnost = null;
     this.presnostNactena = 0;
-    this.zavery = new Map();     // dbc -> null (načítá se), false (chyba), nebo načtená data
+    this.zavery = new Map();     // dbc -> null (načítá se), Error (chyba), nebo načtená data
     this.grafy = new Map();      // dbc -> GrafRady
     this.prerusit = new Map();   // klíč zdroje -> AbortController běžícího dotazu
     this.rozbalene = new Set();  // delší seznamy (stavy, výstrahy, předpovědi), které chce uživatel vidět celé
@@ -66,6 +67,10 @@ export class Prehled {
         this.#rozbal(rozbal.dataset.rozbal);
         return;
       }
+      if (u.target.closest('[data-akce="znovu"]')) {
+        this.#nactiData();
+        return;
+      }
       const analyza = u.target.closest("[data-analyza]");
       if (analyza) priAnalyze(analyza.dataset.analyza);
       const cil = u.target.closest("[data-stanice]");
@@ -78,18 +83,23 @@ export class Prehled {
     this.vsechny = prvky;
     this.uzemi = uzemi;
     this.#vykresli();
+    await this.#nactiData(znovu);
+  }
+
+  // bez znovu načte jen to, co chybí nebo se minule nepodařilo
+  async #nactiData(znovu = false) {
     const ulohy = [];
-    if (znovu || this.predpovedi === null || this.predpovedi === false) {
+    if (znovu || chybi(this.predpovedi)) {
       ulohy.push(this.#nacti("predpovedi", api.predpovediUzemi, () => { this.#vyplnPredpovedi(); this.#vyplnPredpovediImgw(); }, znovu));
     }
-    if (znovu || this.vystrahy === null || this.vystrahy === false) {
+    if (znovu || chybi(this.vystrahy)) {
       ulohy.push(this.#nacti("vystrahy", api.vystrahy, () => this.#vyplnVystrahy(), znovu));
     }
-    if (znovu || this.presnost === null || this.presnost === false || Date.now() - this.presnostNactena > PLATNOST_PRESNOSTI) {
+    if (znovu || chybi(this.presnost) || Date.now() - this.presnostNactena > PLATNOST_PRESNOSTI) {
       ulohy.push(this.#nacti("presnost", (signal) => api.presnostUzemi(DNI_PRESNOSTI, signal), () => this.#vyplnPresnost(), znovu));
     }
     for (const zaver of this.#zavery()) {
-      if (znovu || !this.zavery.has(zaver.dbc) || this.zavery.get(zaver.dbc) === false) ulohy.push(this.#nactiZaver(zaver, znovu));
+      if (znovu || chybi(this.zavery.get(zaver.dbc))) ulohy.push(this.#nactiZaver(zaver, znovu));
     }
     await Promise.all(ulohy);
   }
@@ -99,7 +109,7 @@ export class Prehled {
     this.prerusit.get(co)?.abort();
     const ac = new AbortController();
     this.prerusit.set(co, ac);
-    if (this[co] === false) {
+    if (this[co] instanceof Error) {
       this[co] = null;
       vypln();
     }
@@ -110,7 +120,7 @@ export class Prehled {
       if (co === "presnost") this.presnostNactena = Date.now();
     } catch (chyba) {
       if (chyba.name === "AbortError" || ac.signal.aborted) return;
-      this[co] = false;
+      this[co] = chyba;
     } finally {
       if (this.prerusit.get(co) === ac) this.prerusit.delete(co);
     }
@@ -384,14 +394,14 @@ export class Prehled {
   }
 
   // obsah karty čekající na API bez poskočení stránky
-  #vyplnKartu(trida, data, chyba, obsah) {
+  #vyplnKartu(trida, data, textChyby, obsah) {
     const misto = this.prvek.querySelector(`.${trida} .obsah`);
     if (!misto) return;
     const stranka = this.prvek.closest(".stranka");
     const posun = stranka?.scrollTop;
     const rozbalene = [...misto.querySelectorAll("details")].map((d) => d.open);
     misto.innerHTML = data === null ? '<div class="nacitani-blok"><div class="nacitani"></div></div>'
-      : data === false ? `<p class="prazdna-karta">${chyba}</p>` : obsah();
+      : data instanceof Error ? chybaNacteni(textChyby, data) : obsah();
     misto.querySelectorAll("details").forEach((d, i) => { if (rozbalene[i]) d.open = true; });
     if (stranka && posun !== undefined) stranka.scrollTop = posun;
   }
@@ -432,7 +442,7 @@ export class Prehled {
     const ac = new AbortController();
     this.prerusit.set(klic, ac);
     const { prvek } = zaver;
-    if (!this.zavery.get(zaver.dbc)) {
+    if (chybi(this.zavery.get(zaver.dbc))) {
       this.zavery.set(zaver.dbc, null);   // při obnově zůstanou vidět předchozí data
       this.#vyplnZaver(zaver);
     }
@@ -447,7 +457,7 @@ export class Prehled {
       this.zavery.set(zaver.dbc, { detail, velicina, rada, predpoved });
     } catch (chyba) {
       if (chyba.name === "AbortError" || ac.signal.aborted) return;
-      this.zavery.set(zaver.dbc, false);
+      this.zavery.set(zaver.dbc, chyba);
     } finally {
       if (this.prerusit.get(klic) === ac) this.prerusit.delete(klic);
     }
@@ -462,9 +472,8 @@ export class Prehled {
     this.grafy.get(zaver.dbc)?.znic();
     this.grafy.delete(zaver.dbc);
     const data = this.zavery.get(zaver.dbc);
-    if (!data) {
-      misto.innerHTML = data === false
-        ? `<p class="prazdna-karta">${t("Data stanice se nepodařilo načíst.", "The station data could not be loaded.")}</p>`
+    if (chybi(data)) {
+      misto.innerHTML = data ? chybaNacteni(t("Data stanice se nepodařilo načíst.", "The station data could not be loaded."), data)
         : '<div class="nacitani-blok"><div class="nacitani"></div></div>';
       return;
     }

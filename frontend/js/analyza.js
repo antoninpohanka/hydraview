@@ -1,6 +1,6 @@
 // Záložka Analýza: průtok v povodí vůči dlouhodobému normálu, dlouhé řady vybrané stanice a srovnání stanic.
 
-import { api, ChybaApi } from "./api.js";
+import { api } from "./api.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, grafDnu, grafMesicu, grafRoku, grafUplnosti, radyDnu } from "./graf.js";
 import { ikona } from "./ikony.js";
@@ -9,7 +9,7 @@ import { desetiletiZim, doplnZimy, grafZim, legendaLedu, nazevZimy, prumerDniLed
 import { MapaPovodi, TRIDY, procento, tridaProcent } from "./mapa-povodi.js";
 import { hlavaStranky, oddil, ramecekStanice, skocNaOddil, spojene, tlacitkoHlavicky, ukazOddil, vedleSebe,
   znackaStanice } from "./oddily.js";
-import { prepinacUzemi, skupinaTlacitek } from "./ovladani.js";
+import { chybaNacteni, prepinacUzemi, skupinaTlacitek } from "./ovladani.js";
 import { pojem } from "./pojmy.js";
 import { Srovnani } from "./srovnani.js";
 
@@ -231,15 +231,22 @@ export class Analyza {
     const akce = cil.closest("[data-akce]")?.dataset.akce;
     if (akce === "hledat") this.priHledani();
     else if (akce === "mapa") this.priVyberuNaMape(this.id);
-    else if (akce === "znovu-analyza") {
-      this.data = null;
-      this.#vykresli();
-      this.#nactiAnalyzu();
-    } else if (akce === "znovu-povodi") {
+    else if (akce === "znovu") this.#znovu();
+  }
+
+  // jedno kliknutí zkusí znovu všechno, co se na stránce nenačetlo
+  #znovu() {
+    if (this.povodi instanceof Error) {
       this.povodi = null;
       this.#vyplnPovodi();
       this.#nactiPovodi();
     }
+    if (this.data instanceof Error) {
+      this.data = null;
+      this.#vykresli();
+      this.#nactiAnalyzu();
+    }
+    this.srovnani.znovu();
   }
 
   #vyberStanici(id) {
@@ -332,11 +339,9 @@ export class Analyza {
         ${t("Probíhá výpočet z denních dat…", "Computing statistics from daily data…")}</div></section>`;
     }
     if (d instanceof Error) {
-      const text = d instanceof ChybaApi && d.kod === 404 ? t("Požadovaná stanice nebyla v databázi nalezena.", "The requested station was not found in the database.")
-        : d.message;
-      const znovu = !(d instanceof ChybaApi && d.kod === 404)
-        ? ` <button type="button" class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="znovu-analyza">${t("Zkusit znovu", "Try again")}</button>` : "";
-      return `<section class="karta"><div class="upozorneni">${ikona("chyba")}<p>${f.bezpecne(text)}${znovu}</p></div></section>`;
+      return `<section class="karta">${chybaNacteni(d.kod === 404
+        ? t("Požadovaná stanice nebyla v databázi nalezena.", "The requested station was not found in the database.")
+        : t("Analýzu stanice se nepodařilo načíst.", "The station analysis could not be loaded."), d)}</section>`;
     }
     if (!d.dni) {
       return `<section class="karta"><p class="prazdna-karta">${t(`Pro veličinu ${f.nazevVeliciny(d.velicina).toLowerCase()} nejsou u této stanice k dispozici žádná data.`,
@@ -379,8 +384,7 @@ export class Analyza {
       return;
     }
     if (p instanceof Error) {
-      misto.innerHTML = `<p class="prazdna-karta">${f.bezpecne(p.message)} <button type="button"
-        class="btn btn-tonal btn-xs ripple focus-ring-outer" data-akce="znovu-povodi">${t("Zkusit znovu", "Try again")}</button></p>`;
+      misto.innerHTML = chybaNacteni(t("Průtoky v povodí se nepodařilo načíst.", "The discharges in the basin could not be loaded."), p);
       return;
     }
     const zdroje = Object.keys(p);

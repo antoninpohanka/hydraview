@@ -2,9 +2,10 @@
 // Časové testy vyžadují zónu Europe/Prague, v jiném pásmu se přeskočí.
 
 import { Analyza, legendaDnu, median, useky } from "./analyza.js";
+import { ChybaApi } from "./api.js";
 import { _vnitrek as osa, formatCasu } from "./casova-osa.js";
 import { jsouStara, posledniMereni } from "./cerstvost.js";
-import { dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
+import { Detail, dnyPrekroceni, jeKratkeObdobi, prvniMalym } from "./detail.js";
 import * as f from "./format.js";
 import { MESICE, MESICE_EN, bodyPredpovedi, caryLimitu, mezeraRady, nazevPredstihu, okrajOsy, polomeryOsamelych, pripojDotyk,
   radyDnu, rozestup, vyberBezPrekryvu } from "./graf.js";
@@ -14,9 +15,11 @@ import { desetiletiZim, doplnZimy, hydrologickyRok, nazevZimy, prumerDniLedu } f
 import { Naseptavac } from "./naseptavac.js";
 import { procento, tridaProcent } from "./mapa-povodi.js";
 import { hlavaStranky, ramecekStanice } from "./oddily.js";
+import { chybaNacteni } from "./ovladani.js";
 import { mezeSirkyPanelu, omezSirkuPanelu, pripojSirkuPanelu, pripojStazeniPanelu, sirkaPaneluZTextu } from "./panel.js";
 import { POJMY, pojem, polohaVysvetlivky } from "./pojmy.js";
 import { predpovediChmuHtml, souhrnPresnosti, tabulkaChmu, tabulkaImgw, vystrahyHtml } from "./predpovedi.js";
+import { Prehled } from "./prehled.js";
 import { Seznam, proHledani, shodaStanice } from "./seznam.js";
 import { Srovnani, casovaOsa, nazvyReky, oknoObdobi, platneMeritko, pridelMista, souhrnRady, srovnejNaOsu, staniceNaRece,
   vMeritku, vzdalenost, vzhledRady } from "./srovnani.js";
@@ -27,6 +30,15 @@ const vysledky = [];
 function test(nazev, telo) {
   try {
     telo();
+    vysledky.push({ nazev, ok: true });
+  } catch (chyba) {
+    vysledky.push({ nazev, ok: false, zprava: chyba.message });
+  }
+}
+// totéž pro test, který čeká na odpovědi (volá se s await)
+async function testCeka(nazev, telo) {
+  try {
+    await telo();
     vysledky.push({ nazev, ok: true });
   } catch (chyba) {
     vysledky.push({ nazev, ok: false, zprava: chyba.message });
@@ -982,6 +994,165 @@ test("analýza: ovládání srovnání funguje i po prvním vykreslení", () => 
   rovno(prvek.querySelector('button[data-meritko="procenta"]').getAttribute("aria-pressed"), "true", "měřítko");
   rovno(dotazy(), ["A", "B", "C"], "nic se nezrušilo");
 }));
+
+// Výpadek serveru a další pokus
+
+const hlasky = (prvek) => [...prvek.querySelectorAll(".chyba-nacteni p")].map((p) => p.textContent);
+const zkusZnovu = (prvek) => prvek.querySelector('.chyba-nacteni [data-akce="znovu"]').click();
+
+async function dockej(podminka) {
+  for (let i = 0; i < 200 && !podminka(); i++) await new Promise((hotovo) => { setTimeout(hotovo, 10); });
+  if (!podminka()) throw new Error("nedočkal se");
+}
+
+// falešný server: odpovez(cesta) vrátí data, číslo znamená chybu s tímto kódem, null nikdy neodpoví
+async function seServerem(odpovez, telo) {
+  const puvodni = window.fetch;
+  const dotazy = [];
+  window.fetch = async (adresa) => {
+    const cesta = new URL(adresa).pathname.split("/api/")[1];
+    dotazy.push(cesta);
+    const data = odpovez(cesta);
+    if (data === null) return new Promise(() => {});
+    return typeof data === "number" ? Response.json({ detail: "zkouška" }, { status: data }) : Response.json(data);
+  };
+  try { await telo(dotazy); } finally { window.fetch = puvodni; }
+}
+
+test("hláška o nenačtených datech řekne důvod a nabídne další pokus, u chybného dotazu ne", () => {
+  const hlaska = (text, chyba) => {
+    const prvek = document.createElement("div");
+    prvek.innerHTML = chybaNacteni(text, chyba);
+    return [...hlasky(prvek), !!prvek.querySelector("button")];
+  };
+  rovno(hlaska("Graf se nepodařilo načíst.", new ChybaApi(0)), ["Graf se nepodařilo načíst. Server neodpovídá.", true]);
+  rovno(hlaska("Graf se nepodařilo načíst.", new ChybaApi(503, "zamčená databáze")),
+    ["Graf se nepodařilo načíst. Data jsou momentálně nedostupná.", true]);
+  rovno(hlaska("Graf se nepodařilo načíst.", new TypeError("vnitřní chyba")), ["Graf se nepodařilo načíst.", true]);
+  rovno(hlaska("Graf se nepodařilo načíst.", new ChybaApi(422, "od <b> není datum")), ["Graf se nepodařilo načíst. od <b> není datum", false]);
+  rovno(hlaska("Stanice v databázi není.", new ChybaApi(404, "neznámá stanice")), ["Stanice v databázi není.", false]);
+});
+
+const stanicniDetail = {
+  id: "A", dbc: "1", nazev: "Zkušební", tok: "Odra", zdroj: "chmu", povodi: null, povodi_nazev: null, lat: null, lon: null,
+  aktualni: { cas: "2026-12-21T12:00:00Z", stav: "normalni", H: 150, Q: null, T: null, tendence: null, zmena_3h: null, posledni: {} },
+  veliciny: [{ velicina: "H", jednotka: "cm", od: "2026-12-01T00:00:00Z", do: "2026-12-21T12:00:00Z" }],
+  spa_podle: "H", limity: {}, predpovedi: { H: true }, charakteristiky: null, merna_krivka: null, rady: [],
+};
+const stanicniRada = {
+  velicina: "H", jednotka: "cm", krok: "puvodni", od: "2026-12-14T12:00:00Z", do: "2026-12-21T12:00:00Z", zdroje: [],
+  body: [{ cas: "2026-12-21T11:50:00Z", hodnota: 149, overeno: false }, { cas: "2026-12-21T12:00:00Z", hodnota: 150, overeno: false }],
+};
+
+await testCeka("detail: výpadek při načítání grafu a předpovědi, další pokus, obnova na pozadí a změna období", async () => {
+  const chybi = new Set(["stanice/A/rada", "stanice/A/predpoved"]);
+  let { cas: mereni } = stanicniDetail.aktualni;
+  await seServerem((cesta) => (chybi.has(cesta) ? 503 : cesta.endsWith("/rada") ? stanicniRada
+    : cesta.endsWith("/predpoved") ? { pocatek: null, jednotka: "cm", nejvyssi: null, body: [] }
+      : { ...stanicniDetail, aktualni: { ...stanicniDetail.aktualni, cas: mereni } }), async (dotazy) => {
+    const prvek = document.createElement("div");
+    const detail = new Detail(prvek, { priZavreni: () => {}, priZmene: () => {}, priChybe: () => {} });
+    const odkazy = () => [...prvek.querySelectorAll(".export a")].map((a) => a.hasAttribute("href") && !a.classList.contains("disabled"));
+    try {
+      detail.otevri("A");
+      await dockej(() => hlasky(prvek).length === 2);
+      rovno(hlasky(prvek).map((h) => h.split(".")[0]), ["Předpověď se nepodařilo načíst", "Graf se nepodařilo načíst"]);
+      rovno([odkazy(), prvek.querySelector(".graf-legenda").textContent], [[false, false], ""], "bez grafu není co stáhnout");
+      chybi.delete("stanice/A/predpoved");
+      zkusZnovu(prvek);
+      await dockej(() => hlasky(prvek).length === 1 && !prvek.querySelector(".graf-obal .nacitani"));
+      rovno(hlasky(prvek), ["Graf se nepodařilo načíst. Data jsou momentálně nedostupná."], "předpověď už je, graf ještě ne");
+      chybi.clear();
+      dotazy.length = 0;
+      zkusZnovu(prvek);
+      await dockej(() => odkazy()[0]);
+      rovno([dotazy, hlasky(prvek), odkazy(), !!detail.grafRady], [["stanice/A/rada", "stanice/A/predpoved"], [], [true, true], true],
+        "znovu jen graf");
+
+      chybi.add("stanice/A/rada").add("stanice/A/predpoved");
+      mereni = "2026-12-21T12:10:00Z";
+      await detail.obnov();
+      rovno([detail.detail.aktualni.cas, hlasky(prvek), odkazy(), !!detail.grafRady], [mereni, [], [true, true], true], "obnova na pozadí nechá předchozí graf");
+      prvek.querySelector('[data-obdobi="1r"]').click();
+      await dockej(() => hlasky(prvek).length);
+      rovno([detail.grafRady, odkazy(), prvek.querySelector(".graf-legenda").textContent], [null, [false, false], ""], "pod novým obdobím starý graf nezůstane");
+    } finally {
+      detail.zavri();
+    }
+  });
+});
+
+await testCeka("detail: nezdařené stažení řekne proč a tlačítka jdou zase použít", () => seServerem((cesta) => (cesta.endsWith("/export") ? 504
+  : cesta.endsWith("/rada") ? stanicniRada : { ...stanicniDetail, predpovedi: {} }), async () => {
+  const prvek = document.createElement("div");
+  const zpravy = [];
+  const detail = new Detail(prvek, { priZavreni: () => {}, priZmene: () => {}, priChybe: (text) => zpravy.push(text) });
+  try {
+    await detail.otevri("A");
+    const klik = new MouseEvent("click", { bubbles: true, cancelable: true });
+    prvek.querySelector('.export [data-format="csv"]').dispatchEvent(klik);
+    rovno([klik.defaultPrevented, prvek.querySelector(".export").getAttribute("aria-busy")], [true, "true"], "připravuje se");
+    await dockej(() => zpravy.length);
+    rovno([zpravy, prvek.querySelector(".export").hasAttribute("aria-busy")], [["Soubor se nestihl připravit, zkuste prosím kratší období."], false]);
+    const novyPanel = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    prvek.addEventListener("click", (u) => { rovno(u.defaultPrevented, false, "Ctrl a klik patří prohlížeči"); u.preventDefault(); }, { once: true });
+    prvek.querySelector('.export [data-format="csv"]').dispatchEvent(novyPanel);
+    rovno(prvek.querySelector(".export").hasAttribute("aria-busy"), false);
+  } finally {
+    detail.zavri();
+  }
+}));
+
+await testCeka("přehled a analýza: jedno kliknutí zopakuje všechny nezdařené dotazy", async () => {
+  let kod = 503;
+  await seServerem(() => kod, async (dotazy) => {
+    const prehled = document.createElement("div");
+    new Prehled(prehled, { priVyberu: () => {}, priZmene: () => {}, priAnalyze: () => {} }).zobraz({}, [
+      { id: "B", geometry: null, properties: { dbc: "294000", nazev: "Bohumín", tok: "Odra", zdroj: "chmu", stav: "normalni" } }]);
+    await dockej(() => hlasky(prehled).length === 3);   // výstrahy IMGW se bez polských stanic neukazují
+    kod = null;
+    const nezdarene = dotazy.splice(0);
+    rovno([...nezdarene].sort(), ["predpovedi", "predpovedi/presnost", "stanice/B", "vystrahy"]);
+    zkusZnovu(prehled);
+    rovno([hlasky(prehled).length, [...dotazy].sort()], [0, [...nezdarene].sort()], "přehled");
+
+    kod = 503;
+    dotazy.length = 0;
+    const stranka = document.createElement("div");
+    stranka.className = "stranka";
+    const prvek = stranka.appendChild(document.createElement("div"));
+    const analyza = new Analyza(prvek, { priZmene: () => {}, priVyberuNaMape: () => {}, priHledani: () => {} });
+    analyza.nastavStanice(naOdre, null);
+    analyza.otevri("A");
+    await dockej(() => hlasky(prvek).length === 2);
+    kod = null;
+    dotazy.length = 0;
+    zkusZnovu(prvek);
+    rovno([hlasky(prvek).length, dotazy], [0, ["analyza/povodi", "stanice/A/analyza"]], "analýza");
+  });
+});
+
+await testCeka("srovnání: znovu se ptá jen na řady, které se nenačetly", async () => {
+  const chybi = new Set(["B"]);
+  await seServerem((cesta) => (chybi.has(cesta.split("/")[1]) ? 500 : { body: [{ cas: "2026-12-20T00:00:00Z", hodnota: 1 }] }), async (dotazy) => {
+    const srovnani = new Srovnani({ priZmene: () => {} });
+    document.body.append(srovnani.prvek);
+    try {
+      srovnani.zobraz({ prvky: naOdre, info: null, stanice: "A", data: dataAnalyzy, jednotka: "m³/s",
+        nastaveni: { srovnani: ["B", "C"], obdobi: "12m", meritko: "hodnoty", log: false } });
+      await dockej(() => hlasky(srovnani.prvek).length === 1 && !srovnani.bezi.size);
+      rovno(hlasky(srovnani.prvek), ["Nepodařilo se načíst: B. Data jsou momentálně nedostupná."]);
+      chybi.clear();
+      dotazy.length = 0;
+      zkusZnovu(srovnani.prvek);
+      await dockej(() => !srovnani.bezi.size);
+      rovno([dotazy, hlasky(srovnani.prvek), srovnani.rady.length], [["stanice/B/rada"], [], 3]);
+    } finally {
+      srovnani.odpoj();
+      srovnani.prvek.remove();
+    }
+  });
+});
 
 test("popisky na konci čar se nepřekryjí a zůstanou v grafu", () => {
   rovno(rozestup([10, 12, 80], 16, 8, 100), [10, 26, 80]);
